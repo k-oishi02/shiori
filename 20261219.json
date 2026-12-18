@@ -9,8 +9,8 @@
   "archived": false,
   "theme": {
     "mode": "auto",
-    "accent": "#2b59c3",
-    "atmosphere": "night"
+    "accent": "#1976d2",
+    "atmosphere": "ocean"
   },
   "features": {
     "nowMode": true,
