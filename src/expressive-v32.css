@@ -2768,6 +2768,82 @@
     border-color: var(--sh-accent);
     color: var(--sh-accent);
   }
+
+  /* Account Sync Bar (Portal, Welcome & Settings) */
+  .welcome-google-box {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--sh-line);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .welcome-google-divider {
+    text-align: center;
+    font-size: .74rem;
+    font-weight: 600;
+    color: var(--sh-muted);
+  }
+  .portal-account-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 0 18px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: var(--sh-surface-glass);
+    border: 1px solid var(--sh-border-glass);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.04);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .portal-account-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 180px;
+  }
+  .portal-account-info strong {
+    font-size: .86rem;
+    font-weight: 700;
+    color: var(--sh-ink);
+    word-break: break-word;
+  }
+  .portal-account-info span {
+    font-size: .73rem;
+    line-height: 1.45;
+    color: var(--sh-muted);
+    word-break: break-word;
+  }
+  .portal-account-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .v2-settings-account {
+    margin-top: 8px;
+    padding-top: 14px;
+    border-top: 1px solid var(--sh-line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .v2-settings-account strong {
+    font-size: .84rem;
+    font-weight: 700;
+    color: var(--sh-ink);
+  }
+  .v2-settings-account-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+  }
 }
 
 @layer themes {

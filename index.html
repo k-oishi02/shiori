@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="src/discussion.css?v=420">
     <link rel="stylesheet" href="src/theme-v31.css?v=420">
     <link rel="stylesheet" href="src/design-v31.css?v=420">
-    <link rel="stylesheet" href="src/expressive-v32.css?v=420">
+    <link rel="stylesheet" href="src/expressive-v32.css?v=421">
 
     <style>
         @layer reset, legacy, tokens, base, components, expressive, themes, utilities;
@@ -60,6 +60,10 @@
                 </label>
                 <button type="submit" class="welcome-submit-btn" aria-label="登録してしおり棚を開く">しおり棚を開く →</button>
             </form>
+            <div class="welcome-google-box">
+                <span class="welcome-google-divider">すでにGoogle同期している方</span>
+                <button type="button" id="btn-welcome-google-login" class="j-btn" onclick="window._handleGoogleAccountSync?.(this)" aria-label="Googleアカウントで同期してはじめる">Googleアカウントで同期してはじめる</button>
+            </div>
         </div>
     </div>
 
@@ -69,6 +73,18 @@
             <span class="portal-badge">旅のしおり</span>
             <h1 class="portal-title">SHIORI</h1>
             <p class="portal-sub">旅のしおりを選択してください</p>
+
+            <div id="portal-account-bar" class="portal-account-bar" aria-live="polite">
+                <div class="portal-account-info">
+                    <strong id="portal-account-label">ゲスト利用（この端末のみ）</strong>
+                    <span id="portal-account-sub">Google連携するとPC・スマホ間でしおり棚を同期できます</span>
+                </div>
+                <div class="portal-account-actions">
+                    <button type="button" id="btn-portal-google-sync" class="j-btn primary" onclick="window._handleGoogleAccountSync?.(this)" aria-label="Googleアカウントで端末同期">Googleで同期</button>
+                    <a href="./admin.html" id="btn-portal-admin-link" class="j-btn" hidden aria-label="管理画面を開く">管理画面</a>
+                    <button type="button" id="btn-portal-google-logout" class="j-btn" onclick="window._handleGoogleSignOut?.(this)" hidden aria-label="Google連携を解除">解除</button>
+                </div>
+            </div>
 
             <div class="portal-tab-bar" role="tablist" aria-label="しおり分類">
                 <button type="button" class="portal-tab-btn active" id="portal-tab-upcoming" role="tab" aria-selected="true" onclick="switchPortalCategory('upcoming')" aria-label="これからの旅">これからの旅</button>
@@ -413,12 +429,12 @@
     <div id="error-boundary-root" class="shiori-error-boundary-container" hidden></div>
 
     <!-- MAIN SHIORI ROUTER & BUILDER SCRIPT -->
-    <script type="module" src="src/viewer-app.js?v=412"></script>
+    <script type="module" src="src/viewer-app.js?v=421"></script>
 
     <!-- External Dynamic Enhancements and Auth/Sync modules -->
-    <script src="src/enhancements.js?v=412"></script>
-    <script type="module" src="src/recap.js?v=412"></script>
-    <script type="module" src="src/firebase-sync.js?v=412"></script>
+    <script src="src/enhancements.js?v=421"></script>
+    <script type="module" src="src/recap.js?v=421"></script>
+    <script type="module" src="src/firebase-sync.js?v=421"></script>
 </body>
 </html>
 

@@ -2,13 +2,23 @@
 import { initializeApp, getApp, getApps } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-app.js';
 import {
     getAuth,
-    signInAnonymously
+    signInAnonymously,
+    GoogleAuthProvider,
+    linkWithPopup,
+    linkWithRedirect,
+    signInWithPopup,
+    signInWithRedirect,
+    signInWithCredential,
+    getRedirectResult,
+    signOut,
+    onAuthStateChanged
 } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js';
 import {
     collection,
     deleteDoc,
     doc,
     getDoc,
+    getDocs,
     onSnapshot,
     serverTimestamp,
     setDoc,
@@ -29,6 +39,13 @@ import {
     persistentMultipleTabManager
 } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { createSuggestionSyncService } from './suggestion-sync.js';
+import {
+    normalizeAccountState,
+    resolveGoogleLinkAction,
+    classifyGoogleAuthError,
+    mergeShelfAccessEntries,
+    selectLatestActiveDistributions
+} from './trip-store.js';
 import {
     enqueueOfflineExpense,
     getPendingExpenses,
@@ -405,6 +422,12 @@ export async function redeemAccessId(value) {
         throw error;
     }
     await registerParticipantPresence(db, grant.roomId, uid);
+    const currentUser = auth.currentUser;
+    if (currentUser && !currentUser.isAnonymous && typeof window !== 'undefined') {
+        window.setTimeout(() => {
+            checkIsAdminUser(db, currentUser.uid).then(isAdmin => pushLocalShelfToCloud(db, currentUser, isAdmin)).catch(() => {});
+        }, 0);
+    }
     return { tripId: grant.tripId, ledgerToken: grant.ledgerToken, grantId, trip };
 }
 
@@ -482,10 +505,10 @@ export async function initSyncEngine(tripId) {
         } catch (e) {
             db = getFirestore(app);
         }
-        await signInAnonymously(auth);
+        const authedUser = await ensureAuthenticatedUser(auth);
         if (currentRunId !== syncRunId) return;
-        const uid = auth.currentUser?.uid;
-        if (!uid) throw new Error('Anonymous authentication failed');
+        const uid = authedUser?.uid;
+        if (!uid) throw new Error('Authentication failed');
 
         const { roomRef } = await createOrJoinRoom(db, uid, roomId, accessId);
         if (currentRunId !== syncRunId) return;
@@ -773,30 +796,36 @@ export function stopSyncEngine() {
     setIdentityControlLocked(false);
 }
 
+async function ensureAuthenticatedUser(auth) {
+    if (!auth) return null;
+    if (typeof auth.authStateReady === 'function') {
+        try { await auth.authStateReady(); } catch {}
+    }
+    if (auth.currentUser) return auth.currentUser;
+    const cred = await signInAnonymously(auth);
+    return cred?.user || auth.currentUser;
+}
+
+function getFirebaseAuthAndDb() {
+    const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+    let db;
+    try {
+        db = initializeFirestore(app, {
+            localCache: persistentLocalCache({
+                tabManager: persistentMultipleTabManager()
+            })
+        });
+    } catch (e) {
+        db = getFirestore(app);
+    }
+    const auth = getAuth(app);
+    return { app, db, auth };
+}
+
 async function getDbInstance() {
     try {
-        let app;
-        if (getApps().length === 0) {
-            app = initializeApp(firebaseConfig);
-        } else {
-            app = getApp();
-        }
-
-        let db;
-        try {
-            db = initializeFirestore(app, {
-                localCache: persistentLocalCache({
-                    tabManager: persistentMultipleTabManager()
-                })
-            });
-        } catch (e) {
-            db = getFirestore(app);
-        }
-
-        const auth = getAuth(app);
-        if (!auth.currentUser) {
-            await signInAnonymously(auth);
-        }
+        const { db, auth } = getFirebaseAuthAndDb();
+        await ensureAuthenticatedUser(auth);
         return db;
     } catch (e) {
         console.error("Error initializing general db instance:", e);
@@ -812,6 +841,157 @@ const failedInboxGrantIds = new Set();
 let inboxSyncPromise = null;
 let lastVisibilityInboxCheck = 0;
 let lastInboxSyncAt = 0;
+let authListenerInitialized = false;
+let currentIsAdmin = false;
+
+function readAllStoredTripAccess() {
+    try {
+        const parsed = JSON.parse(localStorage.getItem(TRIP_ACCESS_KEY) || '{}');
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+async function checkIsAdminUser(db, uid) {
+    const cleanUid = String(uid || '').trim();
+    if (!db || !cleanUid) return false;
+    try {
+        const snap = await getDoc(doc(db, 'admins', cleanUid));
+        return snap.exists() && snap.data()?.active === true;
+    } catch {
+        return false;
+    }
+}
+
+function renderPortalAccountBar(snapshot) {
+    if (typeof document === 'undefined') return;
+    const labelEl = document.getElementById('portal-account-label');
+    const subEl = document.getElementById('portal-account-sub');
+    const syncBtn = document.getElementById('btn-portal-google-sync');
+    const logoutBtn = document.getElementById('btn-portal-google-logout');
+    const adminLink = document.getElementById('btn-portal-admin-link');
+    if (!labelEl && !syncBtn) return;
+
+    if (snapshot?.isGoogleLinked) {
+        const name = snapshot.displayName || snapshot.email || 'Googleアカウント';
+        if (labelEl) labelEl.textContent = snapshot.isAdmin ? `${name}（管理者）` : name;
+        if (subEl) {
+            subEl.textContent = snapshot.email
+                ? `${snapshot.email} と端末同期中`
+                : 'Googleアカウントと端末同期中';
+        }
+        if (syncBtn) syncBtn.textContent = '今すぐ同期';
+        if (logoutBtn) logoutBtn.hidden = false;
+        if (adminLink) adminLink.hidden = !snapshot.isAdmin;
+    } else {
+        if (labelEl) labelEl.textContent = 'ゲスト利用（この端末のみ）';
+        if (subEl) subEl.textContent = 'Google連携するとPC・スマホ間でしおり棚を同期できます';
+        if (syncBtn) syncBtn.textContent = 'Googleで同期';
+        if (logoutBtn) logoutBtn.hidden = true;
+        if (adminLink) adminLink.hidden = true;
+    }
+}
+
+function publishAccountState(user, isAdmin = false) {
+    const snapshot = normalizeAccountState(user, { isAdmin });
+    currentIsAdmin = snapshot.isAdmin;
+    if (typeof window !== 'undefined') {
+        window.currentAccountState = snapshot;
+        renderPortalAccountBar(snapshot);
+        window.dispatchEvent(new CustomEvent('shiori-account-changed', { detail: snapshot }));
+    }
+    return snapshot;
+}
+
+function setPortalStatusMessage(message = '') {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById('portal-status');
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = !message;
+}
+
+function buildShelfItemsPayload(accessMap) {
+    const nowIso = new Date().toISOString();
+    const items = {};
+    Object.entries(accessMap || {}).forEach(([tripId, entry]) => {
+        if (!entry || typeof entry !== 'object') return;
+        const accessId = normalizeAccessId(entry.accessId || entry.invite);
+        const ledgerToken = String(entry.ledger || entry.ledgerToken || '').trim();
+        if (!/^[a-zA-Z0-9_-]{1,40}$/.test(tripId) || !ACCESS_ID_PATTERN.test(accessId) || !/^[A-Za-z0-9_-]{43}$/.test(ledgerToken)) return;
+        items[tripId] = {
+            tripId,
+            accessId,
+            ledgerToken,
+            grantId: String(entry.grantId || ''),
+            sharedAt: nowIso
+        };
+    });
+    return items;
+}
+
+async function pushLocalShelfToCloud(db, user, isAdmin = false) {
+    if (!db || !user || user.isAnonymous) return { pushed: false };
+    const items = buildShelfItemsPayload(readAllStoredTripAccess());
+    if (Object.keys(items).length === 0) return { pushed: false };
+    let pushed = false;
+
+    if (isAdmin) {
+        try {
+            const inboxId = await inboxGrantIdForUid(user.uid);
+            if (inboxId) {
+                await setDoc(doc(db, 'accessGrants', inboxId), {
+                    kind: 'memberInbox',
+                    status: 'active',
+                    items,
+                    updatedAt: serverTimestamp()
+                }, { merge: true });
+                pushed = true;
+            }
+        } catch {
+            // Best-effort mirror for admin accounts
+        }
+    }
+
+    try {
+        const nickname = String(localStorage.getItem('user_nickname') || user.displayName || '').trim().slice(0, 40);
+        await setDoc(doc(db, 'userShelves', user.uid), {
+            items,
+            nickname,
+            updatedAt: serverTimestamp()
+        }, { merge: true });
+        pushed = true;
+    } catch (err) {
+        if (!String(err?.code || '').includes('permission-denied')) {
+            // Optional collection until deployed in Firestore rules
+        }
+    }
+    return { pushed };
+}
+
+async function redeemAndPersistCandidate(candidate, addedSet) {
+    if (candidate.grantId && failedInboxGrantIds.has(candidate.grantId)) return;
+    const saved = storedAccessForTrip(candidate.tripId);
+    if (saved && normalizeAccessId(saved.accessId) === candidate.accessId && saved.ledger === candidate.ledgerToken) return;
+    try {
+        const redeemed = await redeemAccessId(candidate.accessId);
+        const allAccess = readAllStoredTripAccess();
+        allAccess[redeemed.tripId] = {
+            ledger: redeemed.ledgerToken,
+            accessId: candidate.accessId,
+            grantId: redeemed.grantId
+        };
+        localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(allAccess));
+        localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${redeemed.tripId}:${redeemed.grantId}`, JSON.stringify(redeemed.trip));
+        addedSet.add(redeemed.tripId);
+    } catch (err) {
+        const code = String(err?.code || '');
+        if ((code.includes('access/revoked') || code.includes('access/invalid')) && candidate.grantId) {
+            failedInboxGrantIds.add(candidate.grantId);
+        }
+    }
+}
 
 async function registerParticipantPresence(db, roomId, uid) {
     if (typeof localStorage === 'undefined') return;
@@ -836,85 +1016,299 @@ export async function inboxGrantIdForUid(uid) {
     return sha256(`shiori-member-inbox-v1:${cleanUid}`);
 }
 
-export async function syncAssignedTripsFromCloud(force = false) {
+export async function syncAccountShelfFromCloud(force = false) {
     if (!force && Date.now() - lastInboxSyncAt < 5000) return { added: [] };
     if (inboxSyncPromise) return inboxSyncPromise;
     inboxSyncPromise = (async () => {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return { added: [] };
         const db = await getDbInstance();
         if (!db) return { added: [] };
-        const uid = getAuth().currentUser?.uid || '';
+        const user = getAuth().currentUser;
+        const uid = user?.uid || '';
         const inboxId = await inboxGrantIdForUid(uid);
         if (!inboxId) return { added: [], uid };
-        const inboxRef = doc(db, 'accessGrants', inboxId);
         lastInboxSyncAt = Date.now();
-        let snap;
+        const addedSet = new Set();
+
+        // Tier 1: Direct member inbox (all users: anonymous & Google)
+        const inboxRef = doc(db, 'accessGrants', inboxId);
+        let snap = null;
         try {
             snap = await getDocFromServer(inboxRef);
         } catch (err) {
-            if (String(err?.code || '').includes('permission-denied')) return { added: [], uid };
-            try { snap = await getDoc(inboxRef); } catch { return { added: [], uid }; }
-        }
-        if (!snap?.exists()) return { added: [], uid };
-        const rawItems = snap.data()?.items;
-        if (!rawItems || typeof rawItems !== 'object') return { added: [], uid };
-
-        const latestByTrip = new Map();
-        Object.values(rawItems).forEach(entry => {
-            if (!entry || typeof entry !== 'object') return;
-            const tripId = String(entry.tripId || '').trim();
-            const accessId = normalizeAccessId(entry.accessId);
-            const ledgerToken = String(entry.ledgerToken || '').trim();
-            if (!/^[a-zA-Z0-9_-]{1,40}$/.test(tripId) || !ACCESS_ID_PATTERN.test(accessId) || !/^[A-Za-z0-9_-]{43}$/.test(ledgerToken)) return;
-            const ts = Date.parse(entry.sharedAt || '') || 0;
-            const prev = latestByTrip.get(tripId);
-            if (!prev || ts >= prev.ts) {
-                latestByTrip.set(tripId, { tripId, accessId, ledgerToken, grantId: String(entry.grantId || ''), ts });
+            if (!String(err?.code || '').includes('permission-denied')) {
+                try { snap = await getDoc(inboxRef); } catch { snap = null; }
             }
-        });
-
-        const added = [];
-        for (const candidate of latestByTrip.values()) {
-            if (candidate.grantId && failedInboxGrantIds.has(candidate.grantId)) continue;
-            const saved = storedAccessForTrip(candidate.tripId);
-            if (saved && normalizeAccessId(saved.accessId) === candidate.accessId && saved.ledger === candidate.ledgerToken) continue;
-            try {
-                const redeemed = await redeemAccessId(candidate.accessId);
-                let allAccess = {};
-                try {
-                    const parsed = JSON.parse(localStorage.getItem(TRIP_ACCESS_KEY) || '{}');
-                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) allAccess = parsed;
-                } catch {}
-                allAccess[redeemed.tripId] = { ledger: redeemed.ledgerToken, accessId: candidate.accessId, grantId: redeemed.grantId };
-                localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(allAccess));
-                localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${redeemed.tripId}:${redeemed.grantId}`, JSON.stringify(redeemed.trip));
-                added.push(redeemed.tripId);
-            } catch (err) {
-                const code = String(err?.code || '');
-                if ((code.includes('access/revoked') || code.includes('access/invalid')) && candidate.grantId) {
-                    failedInboxGrantIds.add(candidate.grantId);
+        }
+        if (snap?.exists()) {
+            const rawItems = snap.data()?.items;
+            if (rawItems && typeof rawItems === 'object') {
+                const latestByTrip = new Map();
+                Object.values(rawItems).forEach(entry => {
+                    if (!entry || typeof entry !== 'object') return;
+                    const tripId = String(entry.tripId || '').trim();
+                    const accessId = normalizeAccessId(entry.accessId);
+                    const ledgerToken = String(entry.ledgerToken || '').trim();
+                    if (!/^[a-zA-Z0-9_-]{1,40}$/.test(tripId) || !ACCESS_ID_PATTERN.test(accessId) || !/^[A-Za-z0-9_-]{43}$/.test(ledgerToken)) return;
+                    const ts = Date.parse(entry.sharedAt || '') || 0;
+                    const prev = latestByTrip.get(tripId);
+                    if (!prev || ts >= prev.ts) {
+                        latestByTrip.set(tripId, { tripId, accessId, ledgerToken, grantId: String(entry.grantId || ''), ts });
+                    }
+                });
+                for (const candidate of latestByTrip.values()) {
+                    await redeemAndPersistCandidate(candidate, addedSet);
                 }
             }
         }
+
+        // Tier 2: Google-authenticated admins automatically pull all active published trips
+        const isGoogleUser = Boolean(user && !user.isAnonymous);
+        let isAdmin = false;
+        if (isGoogleUser) {
+            isAdmin = await checkIsAdminUser(db, uid);
+            publishAccountState(user, isAdmin);
+            if (isAdmin) {
+                try {
+                    const distSnap = await getDocs(collection(db, 'adminDistributions'));
+                    const dists = distSnap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
+                    const activeDists = selectLatestActiveDistributions(dists);
+                    for (const candidate of activeDists) {
+                        await redeemAndPersistCandidate(candidate, addedSet);
+                    }
+                } catch {
+                    // Ignore transient network errors
+                }
+            }
+
+            // Tier 3: Optional per-user shelf sync for all Google-linked accounts
+            let remoteItems = null;
+            try {
+                const shelfSnap = await getDocFromServer(doc(db, 'userShelves', uid));
+                if (shelfSnap.exists() && shelfSnap.data()?.items && typeof shelfSnap.data().items === 'object') {
+                    remoteItems = shelfSnap.data().items;
+                }
+            } catch (err) {
+                if (!String(err?.code || '').includes('permission-denied')) {
+                    remoteItems = null;
+                }
+            }
+            const localAccess = readAllStoredTripAccess();
+            if (remoteItems) {
+                const { merged, addedTripIds, changed } = mergeShelfAccessEntries(localAccess, remoteItems);
+                if (changed) {
+                    for (const tripId of addedTripIds) {
+                        const entry = merged[tripId];
+                        if (entry) {
+                            await redeemAndPersistCandidate({
+                                tripId,
+                                accessId: entry.accessId,
+                                ledgerToken: entry.ledger,
+                                grantId: entry.grantId
+                            }, addedSet);
+                        }
+                    }
+                }
+                const localMissingInRemote = Object.keys(localAccess).some(id => !remoteItems[id]);
+                if (localMissingInRemote || isAdmin) {
+                    await pushLocalShelfToCloud(db, user, isAdmin);
+                }
+            } else {
+                await pushLocalShelfToCloud(db, user, isAdmin);
+            }
+        }
+
+        const added = [...addedSet];
         if (added.length > 0 && typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('shiori-assigned-trips-updated', { detail: { added } }));
         }
-        return { added, uid };
+        return { added, uid, isAdmin };
     })().finally(() => { inboxSyncPromise = null; });
     return inboxSyncPromise;
 }
 
+export async function syncAssignedTripsFromCloud(force = false) {
+    return syncAccountShelfFromCloud(force);
+}
+
+async function finalizeGoogleAuth(db, user, previousUid = '') {
+    if (!user) return { status: 'error', account: publishAccountState(null, false) };
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem('user_nickname') && user.displayName) {
+        localStorage.setItem('user_nickname', String(user.displayName).trim().slice(0, 15));
+    }
+    const isAdmin = await checkIsAdminUser(db, user.uid);
+    const account = publishAccountState(user, isAdmin);
+    const syncResult = await syncAccountShelfFromCloud(true);
+    await pushLocalShelfToCloud(db, user, isAdmin);
+    if (typeof document !== 'undefined' && document.getElementById('welcome-overlay')?.classList.contains('active') && localStorage.getItem('user_nickname')) {
+        window.backToPortal?.();
+    }
+    if (typeof window !== 'undefined' && window.currentTripId && previousUid !== user.uid) {
+        initSyncEngine(window.currentTripId).catch(() => {});
+    }
+    return { status: 'linked', account, added: syncResult?.added || [] };
+}
+
+export async function linkOrSignInWithGoogle() {
+    const { auth, db } = getFirebaseAuthAndDb();
+    if (typeof auth.authStateReady === 'function') {
+        try { await auth.authStateReady(); } catch {}
+    }
+    const previousUid = auth.currentUser?.uid || '';
+    const action = resolveGoogleLinkAction(auth.currentUser);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    if (action === 'already-linked') {
+        const isAdmin = await checkIsAdminUser(db, auth.currentUser.uid);
+        const account = publishAccountState(auth.currentUser, isAdmin);
+        const syncResult = await syncAccountShelfFromCloud(true);
+        await pushLocalShelfToCloud(db, auth.currentUser, isAdmin);
+        return { status: 'synced', account, added: syncResult?.added || [] };
+    }
+
+    if (action === 'link') {
+        try {
+            const result = await linkWithPopup(auth.currentUser, provider);
+            return finalizeGoogleAuth(db, result.user || auth.currentUser, previousUid);
+        } catch (err) {
+            const kind = classifyGoogleAuthError(err);
+            if (kind === 'fallback-credential') {
+                const cred = GoogleAuthProvider.credentialFromError(err);
+                const result = cred
+                    ? await signInWithCredential(auth, cred)
+                    : await signInWithPopup(auth, provider);
+                return finalizeGoogleAuth(db, result.user || auth.currentUser, previousUid);
+            }
+            if (kind === 'fallback-redirect') {
+                await linkWithRedirect(auth.currentUser, provider);
+                return { status: 'redirecting' };
+            }
+            if (kind === 'cancelled') return { status: 'cancelled' };
+            throw err;
+        }
+    }
+
+    try {
+        const result = await signInWithPopup(auth, provider);
+        return finalizeGoogleAuth(db, result.user || auth.currentUser, previousUid);
+    } catch (err) {
+        const kind = classifyGoogleAuthError(err);
+        if (kind === 'fallback-redirect') {
+            await signInWithRedirect(auth, provider);
+            return { status: 'redirecting' };
+        }
+        if (kind === 'cancelled') return { status: 'cancelled' };
+        throw err;
+    }
+}
+
+export async function signOutGoogleAccount() {
+    const { auth } = getFirebaseAuthAndDb();
+    await signOut(auth);
+    const cred = await signInAnonymously(auth);
+    const account = publishAccountState(cred?.user || auth.currentUser, false);
+    if (typeof window !== 'undefined' && window.currentTripId) {
+        initSyncEngine(window.currentTripId).catch(() => {});
+    }
+    return { status: 'signed-out', account };
+}
+
+async function handleGoogleAccountSync(buttonEl) {
+    const originalText = buttonEl?.textContent || '';
+    if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = '同期中…';
+    }
+    try {
+        const res = await linkOrSignInWithGoogle();
+        if (res.status === 'redirecting' || res.status === 'cancelled') return res;
+        const addedCount = Array.isArray(res.added) ? res.added.length : 0;
+        if (addedCount > 0) {
+            setPortalStatusMessage(`Google同期が完了し、${addedCount}件のしおりを追加しました！`);
+        } else {
+            setPortalStatusMessage('Googleアカウントと同期しました。');
+        }
+        return res;
+    } catch (err) {
+        console.error('Google account sync error:', err);
+        setPortalStatusMessage('Google連携に失敗しました。ポップアップ許可と通信状態を確認してください。');
+        return { status: 'error', error: err };
+    } finally {
+        if (buttonEl) {
+            buttonEl.disabled = false;
+            const snapshot = typeof window !== 'undefined' ? window.currentAccountState : null;
+            buttonEl.textContent = snapshot?.isGoogleLinked ? '今すぐ同期' : (originalText || 'Googleで同期');
+        }
+    }
+}
+
+async function handleGoogleSignOut(buttonEl) {
+    if (buttonEl) buttonEl.disabled = true;
+    try {
+        await signOutGoogleAccount();
+        setPortalStatusMessage('Google連携を解除しました（端末内のしおりは保持されます）。');
+    } catch (err) {
+        console.error('Google sign-out error:', err);
+        setPortalStatusMessage('Google連携の解除に失敗しました。');
+    } finally {
+        if (buttonEl) buttonEl.disabled = false;
+    }
+}
+
+function initAuthSyncLifecycle() {
+    if (authListenerInitialized || typeof window === 'undefined' || typeof document === 'undefined') return;
+    authListenerInitialized = true;
+    try {
+        const { auth, db } = getFirebaseAuthAndDb();
+        getRedirectResult(auth)
+            .then(result => {
+                if (result?.user) return finalizeGoogleAuth(db, result.user);
+            })
+            .catch(async err => {
+                if (classifyGoogleAuthError(err) === 'fallback-credential') {
+                    const cred = GoogleAuthProvider.credentialFromError(err);
+                    if (cred) {
+                        try {
+                            const signed = await signInWithCredential(auth, cred);
+                            await finalizeGoogleAuth(db, signed.user || auth.currentUser);
+                        } catch {}
+                    }
+                }
+            });
+        onAuthStateChanged(auth, async user => {
+            if (!user) {
+                publishAccountState(null, false);
+                return;
+            }
+            const isAdmin = !user.isAnonymous ? await checkIsAdminUser(db, user.uid) : false;
+            publishAccountState(user, isAdmin);
+            if (!user.isAnonymous || localStorage.getItem('user_nickname')) {
+                syncAccountShelfFromCloud(false).catch(() => {});
+            }
+        });
+    } catch {
+        // Defer safely if Firebase cannot initialize immediately
+    }
+}
+
 window._stopSyncEngine = stopSyncEngine;
 window._syncAssignedTrips = syncAssignedTripsFromCloud;
+window._syncAccountShelf = syncAccountShelfFromCloud;
+window._linkOrSignInWithGoogle = linkOrSignInWithGoogle;
+window._signOutGoogleAccount = signOutGoogleAccount;
+window._handleGoogleAccountSync = handleGoogleAccountSync;
+window._handleGoogleSignOut = handleGoogleSignOut;
 
+initAuthSyncLifecycle();
 if (typeof localStorage !== 'undefined' && localStorage.getItem('user_nickname')) {
-    syncAssignedTripsFromCloud().catch(() => {});
+    syncAccountShelfFromCloud().catch(() => {});
 }
 if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && localStorage.getItem('user_nickname') && Date.now() - lastVisibilityInboxCheck > 15000) {
             lastVisibilityInboxCheck = Date.now();
-            syncAssignedTripsFromCloud(true).catch(() => {});
+            syncAccountShelfFromCloud(true).catch(() => {});
         }
     });
 }

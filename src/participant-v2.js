@@ -123,9 +123,25 @@ function ensureSettingsDialog() {
       <label class="v2-settings-toggle"><input id="participant-notifications" type="checkbox"><span>予定前の通知を受け取る</span></label>
       <small>無料運用の端末内通知です。通知許可が必要で、しおりを開いている間だけ予定時刻をお知らせします。</small>
       <small>「毎回選ぶ」では、MAPを押すたびにGoogle Maps・Yahoo!カーナビ・Wazeから選択できます。</small>
+      <div class="v2-settings-account">
+        <strong id="settings-account-status">ゲスト利用（この端末のみ）</strong>
+        <small>Google連携するとPC・スマホ間でしおり棚を同期できます。</small>
+        <div class="v2-settings-account-actions">
+          <button type="button" id="settings-google-sync-btn" class="j-btn primary">Googleで同期</button>
+          <button type="button" id="settings-google-logout-btn" class="j-btn" hidden>連携解除</button>
+        </div>
+      </div>
     </div>`;
   document.body.append(dialog);
   dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+  dialog.querySelector('#settings-google-sync-btn').addEventListener('click', event => {
+    window._handleGoogleAccountSync?.(event.currentTarget);
+  });
+  dialog.querySelector('#settings-google-logout-btn').addEventListener('click', event => {
+    window._handleGoogleSignOut?.(event.currentTarget);
+  });
+  window.addEventListener('shiori-account-changed', () => refreshSettingsAccountUi(dialog));
+  refreshSettingsAccountUi(dialog);
   dialog.querySelector('#participant-theme').addEventListener('change', event => {
     safeStorage.set(settingKey('theme'), event.target.value);
     applyTheme(activeTrip);
@@ -262,12 +278,31 @@ function handleMapButtonClick(event) {
   else openNavigationTarget(preference, source);
 }
 
+function refreshSettingsAccountUi(dialog) {
+  if (!dialog) return;
+  const statusEl = dialog.querySelector('#settings-account-status');
+  const syncBtn = dialog.querySelector('#settings-google-sync-btn');
+  const logoutBtn = dialog.querySelector('#settings-google-logout-btn');
+  const account = typeof window !== 'undefined' ? window.currentAccountState : null;
+  if (account?.isGoogleLinked) {
+    const label = account.displayName || account.email || 'Googleアカウント';
+    if (statusEl) statusEl.textContent = account.isAdmin ? `${label}（管理者・同期中）` : `${label}（同期中）`;
+    if (syncBtn) syncBtn.textContent = '今すぐ同期';
+    if (logoutBtn) logoutBtn.hidden = false;
+  } else {
+    if (statusEl) statusEl.textContent = 'ゲスト利用（この端末のみ）';
+    if (syncBtn) syncBtn.textContent = 'Googleで同期';
+    if (logoutBtn) logoutBtn.hidden = true;
+  }
+}
+
 function openSettingsDialog() {
   if (!activeTrip) return;
   const dialog = ensureSettingsDialog();
   dialog.querySelector('#participant-theme').value = safeStorage.get(settingKey('theme'), activeTrip.theme?.mode || 'auto');
   dialog.querySelector('#participant-map').value = navigationPreference(safeStorage.get(settingKey('navigation-app'), 'ask'));
   dialog.querySelector('#participant-notifications').checked = activeTrip.features?.notifications === true && 'Notification' in window && Notification.permission === 'granted';
+  refreshSettingsAccountUi(dialog);
   dialog.showModal();
 }
 

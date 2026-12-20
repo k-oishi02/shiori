@@ -173,3 +173,147 @@ export function createTripStore(initialState = createInitialTripState()) {
     }
   };
 }
+
+const SHELF_TRIP_ID_RE = /^[a-zA-Z0-9_-]{1,40}$/;
+const SHELF_ACCESS_ID_RE = /^[A-Z2-9]{12}$/;
+const SHELF_LEDGER_RE = /^[A-Za-z0-9_-]{43}$/;
+
+function normalizeShelfAccessId(value) {
+  return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function toTimestampMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value && typeof value.seconds === 'number') return value.seconds * 1000;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function normalizeShelfEntry(tripId, raw) {
+  if (!SHELF_TRIP_ID_RE.test(tripId) || !raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const accessId = normalizeShelfAccessId(raw.accessId || raw.invite);
+  const ledger = String(raw.ledger || raw.ledgerToken || '').trim();
+  if (!SHELF_ACCESS_ID_RE.test(accessId) || !SHELF_LEDGER_RE.test(ledger)) return null;
+  const grantId = String(raw.grantId || '').trim();
+  const updatedAtMs = Math.max(toTimestampMs(raw.updatedAtMs), toTimestampMs(raw.updatedAt), toTimestampMs(raw.sharedAt));
+  return { ledger, accessId, grantId, updatedAtMs };
+}
+
+export function normalizeAccountState(user, { isAdmin = false } = {}) {
+  if (!user || !user.uid) {
+    return {
+      signedIn: false,
+      isAnonymous: true,
+      isGoogleLinked: false,
+      isAdmin: false,
+      uid: '',
+      email: '',
+      displayName: '',
+      photoURL: '',
+      providerIds: []
+    };
+  }
+  const providerIds = Array.isArray(user.providerData)
+    ? user.providerData.map(p => String(p?.providerId || '')).filter(Boolean)
+    : [];
+  const isAnonymous = user.isAnonymous === true && !providerIds.includes('google.com');
+  const isGoogleLinked = !isAnonymous && (providerIds.includes('google.com') || Boolean(user.email));
+  return {
+    signedIn: true,
+    isAnonymous,
+    isGoogleLinked,
+    isAdmin: Boolean(isAdmin && isGoogleLinked),
+    uid: String(user.uid),
+    email: String(user.email || ''),
+    displayName: String(user.displayName || '').slice(0, 60),
+    photoURL: String(user.photoURL || ''),
+    providerIds
+  };
+}
+
+export function resolveGoogleLinkAction(user) {
+  if (!user || !user.uid) return 'sign-in';
+  const providerIds = Array.isArray(user.providerData)
+    ? user.providerData.map(p => String(p?.providerId || '')).filter(Boolean)
+    : [];
+  if (user.isAnonymous === true && !providerIds.includes('google.com')) return 'link';
+  return 'already-linked';
+}
+
+export function classifyGoogleAuthError(error) {
+  const code = String(error?.code || '');
+  if (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use') return 'fallback-credential';
+  if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') return 'fallback-redirect';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return 'cancelled';
+  return 'error';
+}
+
+export function mergeShelfAccessEntries(localMap = {}, remoteMap = {}) {
+  const merged = {};
+  const addedTripIds = [];
+  let changed = false;
+
+  const safeLocal = (localMap && typeof localMap === 'object' && !Array.isArray(localMap)) ? localMap : {};
+  const safeRemote = (remoteMap && typeof remoteMap === 'object' && !Array.isArray(remoteMap)) ? remoteMap : {};
+
+  for (const [tripId, raw] of Object.entries(safeLocal)) {
+    if (BLOCKED_KEYS.has(tripId)) continue;
+    const entry = normalizeShelfEntry(tripId, raw);
+    if (entry) merged[tripId] = entry;
+  }
+
+  for (const [tripId, raw] of Object.entries(safeRemote)) {
+    if (BLOCKED_KEYS.has(tripId)) continue;
+    const remote = normalizeShelfEntry(tripId, raw);
+    if (!remote) continue;
+    const existing = merged[tripId];
+    if (!existing) {
+      merged[tripId] = remote;
+      addedTripIds.push(tripId);
+      changed = true;
+      continue;
+    }
+    const sameCredentials = existing.accessId === remote.accessId && existing.ledger === remote.ledger;
+    if (sameCredentials) {
+      if (remote.updatedAtMs > existing.updatedAtMs || (!existing.grantId && remote.grantId)) {
+        merged[tripId] = {
+          ledger: existing.ledger,
+          accessId: existing.accessId,
+          grantId: existing.grantId || remote.grantId,
+          updatedAtMs: Math.max(existing.updatedAtMs, remote.updatedAtMs)
+        };
+      }
+      continue;
+    }
+    if (remote.updatedAtMs >= existing.updatedAtMs) {
+      merged[tripId] = remote;
+      changed = true;
+    }
+  }
+
+  return { merged, addedTripIds, changed };
+}
+
+export function selectLatestActiveDistributions(distributions = []) {
+  const byTrip = new Map();
+  const list = Array.isArray(distributions) ? distributions : [];
+  for (const d of list) {
+    if (!d || typeof d !== 'object' || d.status !== 'active') continue;
+    const tripId = String(d.tripId || '').trim();
+    const accessId = normalizeShelfAccessId(d.accessId);
+    const ledgerToken = String(d.ledgerToken || '').trim();
+    const grantId = String(d.grantId || '').trim();
+    if (!SHELF_TRIP_ID_RE.test(tripId) || !SHELF_ACCESS_ID_RE.test(accessId) || !SHELF_LEDGER_RE.test(ledgerToken) || !grantId) {
+      continue;
+    }
+    const updatedAtMs = Math.max(toTimestampMs(d.updatedAt), toTimestampMs(d.createdAt));
+    const prev = byTrip.get(tripId);
+    if (!prev || updatedAtMs >= prev.updatedAtMs) {
+      byTrip.set(tripId, { tripId, accessId, ledgerToken, grantId, updatedAtMs });
+    }
+  }
+  return [...byTrip.values()];
+}
