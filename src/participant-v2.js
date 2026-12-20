@@ -1,5 +1,5 @@
 import { getTripNowState, migrateTripToV2, settlementTransfers } from './trip-v2-index.js';
-import { resolveMapFields, mapHref, mapSearchQuery } from './map-links.js';
+import { resolveMapFields, mapHref, mapSearchQuery, renderInteractiveRouteMap } from './map-links.js';
 import { createDiscussionPanel } from './discussion-ui.js';
 import { createLiveItineraryController } from './live-itinerary.js';
 import { appleMapsUrl, buildNavigationTargets, navigationLaunchUrl, navigationPreference } from './navigation-picker.js';
@@ -13,6 +13,7 @@ let nowTimer = null;
 let notificationTimers = [];
 const liveItinerary = createLiveItineraryController();
 let navigationPicker = null;
+let routeMapControllers = [];
 
 const safeStorage = {
   get(key, fallback = '') {
@@ -454,12 +455,78 @@ function activateDiscussion() {
   refreshParticipantDiscussion();
 }
 
+function destroyRouteMaps() {
+  routeMapControllers.forEach(ctrl => ctrl?.destroy?.());
+  routeMapControllers = [];
+}
+
+function installDayRouteMaps(trip) {
+  destroyRouteMaps();
+  if (!trip?.days || typeof document === 'undefined') return;
+  Object.entries(trip.days).forEach(([dayKey, cards]) => {
+    const panel = document.getElementById(dayKey);
+    if (!panel || !Array.isArray(cards) || !cards.length) return;
+    panel.querySelectorAll('.route-map-disclosure[data-route-map-day]').forEach(el => el.remove());
+
+    const details = document.createElement('details');
+    details.className = 'route-map-disclosure';
+    details.dataset.routeMapDay = dayKey;
+    const summary = document.createElement('summary');
+    summary.className = 'route-map-summary';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = '🗺 ルートマップ';
+    const metaSmall = document.createElement('small');
+    metaSmall.textContent = `${cards.length}スポットの移動順を俯瞰`;
+    summary.append(titleSpan, metaSmall);
+
+    const mount = document.createElement('div');
+    mount.className = 'route-map-mount';
+    details.append(summary, mount);
+
+    const strip = panel.querySelector('.journey-strip');
+    if (strip) strip.after(details);
+    else panel.prepend(details);
+
+    let mountedCtrl = null;
+    details.addEventListener('toggle', () => {
+      if (!details.open || mountedCtrl) return;
+      mountedCtrl = renderInteractiveRouteMap(mount, {
+        trip,
+        dayKey,
+        cards,
+        onSelectCard(cardId) {
+          const target = panel.querySelector(`.j-card[data-card-id="${cardId}"]`);
+          if (target) {
+            target.classList.add('is-expanded');
+            target.setAttribute('aria-expanded', 'true');
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        },
+        onNavigateCard(card) {
+          const preference = navigationPreference(safeStorage.get(settingKey('navigation-app'), 'ask'));
+          const source = {
+            title: card?.title || '',
+            mapQuery: card?.mapQuery || '',
+            mapUrl: card?.mapUrl || '',
+            routeHint: card?.routeHint || '',
+            waypoints: card?.waypoints || ''
+          };
+          if (preference === 'ask') showNavigationPicker(source);
+          else openNavigationTarget(preference, source);
+        }
+      });
+      routeMapControllers.push(mountedCtrl);
+    });
+  });
+}
+
 export function activateParticipantV2(raw) {
   activeTrip = raw === activeTrip ? activeTrip : migrateParticipantTrip(raw);
   const savedNotifications = safeStorage.get(settingKey('notifications'));
   if (savedNotifications) activeTrip.features.notifications = savedNotifications === '1';
   applyTheme(activeTrip);
   applyMapPreference();
+  installDayRouteMaps(activeTrip);
   installSettingsButton();
   document.removeEventListener('click', handleMapButtonClick);
   document.addEventListener('click', handleMapButtonClick);
@@ -500,6 +567,7 @@ export function deactivateParticipantV2() {
   window.removeEventListener('shiori-members-changed', renderExpenseParticipants);
   document.removeEventListener('click', handleMapButtonClick);
   if (navigationPicker?.open) navigationPicker.close();
+  destroyRouteMaps();
   liveItinerary.deactivate();
   activeTrip = null;
 }

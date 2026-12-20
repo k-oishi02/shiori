@@ -7,6 +7,7 @@
 
 import { $, makeElement, showToast, deepClone } from './admin-ui.js';
 import { parseTimeRange, formatMinute } from './trip-v2-index.js';
+import { renderInteractiveRouteMap } from './map-links.js';
 import {
   planCardReorder,
   planCardMoveDay,
@@ -326,7 +327,33 @@ export function undoLastDayPlan(store, callbacks = {}) {
   showToast('直前の日程変更を取り消しました。');
 }
 
+let adminRouteMapCtrl = null;
+let adminRouteMapSig = '';
+
+function syncAdminRouteMap(store, force = false) {
+  const details = $('admin-route-map-disclosure');
+  const mount = $('admin-route-map-mount');
+  if (!details || !mount) return;
+  if (!details.open) {
+    if (adminRouteMapCtrl) { adminRouteMapCtrl.destroy(); adminRouteMapCtrl = null; adminRouteMapSig = ''; }
+    return;
+  }
+  const state = store.getState();
+  const trip = state.activeTrip;
+  const dayKey = state.activeDayKey || 'day1';
+  const cards = trip?.days?.[dayKey] || [];
+  const sig = `${trip?.tripId || ''}:${dayKey}:${cards.map(c => `${c.cardId || ''}|${c.mapQuery || ''}|${c.mapUrl || ''}|${c.title || ''}`).join(',')}`;
+  if (!force && sig === adminRouteMapSig && adminRouteMapCtrl) return;
+  if (adminRouteMapCtrl) adminRouteMapCtrl.destroy();
+  adminRouteMapSig = sig;
+  adminRouteMapCtrl = renderInteractiveRouteMap(mount, { trip, dayKey, cards });
+}
+
 export function initDayPlannerUI({ store, callbacks = {} }) {
+  if ($('admin-route-map-disclosure')) {
+    $('admin-route-map-disclosure').addEventListener('toggle', () => syncAdminRouteMap(store, true));
+    if (typeof store.subscribe === 'function') store.subscribe(() => syncAdminRouteMap(store));
+  }
   if ($('undo-day-plan')) $('undo-day-plan').addEventListener('click', () => undoLastDayPlan(store, callbacks));
 
   if ($('close-move-day-dialog')) $('close-move-day-dialog').addEventListener('click', () => $('move-day-dialog').close());

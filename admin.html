@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="src/discussion.css?v=420">
     <link rel="stylesheet" href="src/theme-v31.css?v=420">
     <link rel="stylesheet" href="src/design-v31.css?v=420">
-    <link rel="stylesheet" href="src/expressive-v32.css?v=420">
+    <link rel="stylesheet" href="src/expressive-v32.css?v=422">
 </head>
 <body>
     <section id="admin-auth" class="auth-shell" aria-labelledby="auth-title">
@@ -166,6 +166,10 @@
                                 <label class="span-2">当日の集合場所・ひとことメモ（任意）<input id="editor-day-note" maxlength="160" placeholder="例: 07:30 駅ロータリー集合・ETCカード忘れずに"></label>
                             </div>
                             <p class="field-help">💡 カードはドラッグ＆ドロップまたは「↑」「↓」ボタンで並べ替えできます。編集後は上部の「🚀 参加者へ公開」を押すと本番に反映されます。</p>
+                            <details id="admin-route-map-disclosure" class="route-map-disclosure admin-route-map">
+                                <summary class="route-map-summary"><span>🗺 この日のルートを地図で確認</span><small>ピン番号と動線のムダを俯瞰</small></summary>
+                                <div id="admin-route-map-mount" class="route-map-mount"></div>
+                            </details>
                             <div id="editor-card-list" class="editor-card-list"></div>
                         </section>
 
