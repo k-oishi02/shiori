@@ -216,6 +216,54 @@ select {
   box-shadow: 0 3px 10px rgba(223, 90, 144, 0.16);
 }
 
+/* Participant suggestion pins (pastel amber/peach) */
+.shiori-suggestion-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transform-origin: bottom center;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  user-select: none;
+  font-family: var(--font-sans);
+}
+
+.shiori-suggestion-pin:hover {
+  transform: scale(1.15) translateY(-3px);
+  z-index: 65 !important;
+}
+
+.shiori-suggestion-pin-bubble {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 2.5px solid #ffffff;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 13px;
+  box-shadow: 0 6px 16px rgba(245, 158, 11, 0.32);
+}
+
+.shiori-suggestion-pin-label {
+  margin-top: 2px;
+  max-width: 144px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 9999px;
+  background: rgba(255, 251, 235, 0.96);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  padding: 1px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #92400e;
+  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.16);
+}
+
 @keyframes drawerSlideIn {
   from {
     opacity: 0;

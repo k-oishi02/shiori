@@ -11,6 +11,7 @@ import {
   type PlaceSearchResult,
   type Planning,
   type PublishHistoryEntry,
+  type RoomSuggestion,
   type Trip,
   type TripCard,
   type TripRecord,
@@ -35,7 +36,17 @@ import {
   haversineDistanceKm,
   type GooglePlaceDetail,
 } from '../lib/googlePlaces';
-import { saveOrPublishTrip } from '../lib/firestoreAdmin';
+import {
+  saveOrPublishTrip,
+  subscribeTripSuggestions,
+  updateSuggestionStatus,
+} from '../lib/firestoreAdmin';
+import { getStoredGoogleMapsApiKey } from '../lib/googleMaps';
+import {
+  computeDayRoutes,
+  type RouteLegResult,
+  type TravelMode,
+} from '../lib/googleRoutes';
 import { GoogleMapCanvas, type SearchPinItem } from './GoogleMapCanvas';
 import { MapSearchBar } from './MapSearchBar';
 import { ItinerarySheet } from './ItinerarySheet';
@@ -104,6 +115,17 @@ export function StudioWorkspace({
   const [activeAreaQuery, setActiveAreaQuery] = useState('');
   const [expandedBeyondView, setExpandedBeyondView] = useState(false);
   const [lastSearchCenter, setLastSearchCenter] = useState<{ lat: number; lng: number } | null>(null);
+
+  // Google Routes API v2 state
+  const [travelMode, setTravelMode] = useState<TravelMode>('STRAIGHT');
+  const [routePath, setRoutePath] = useState<Array<{ lat: number; lng: number }>>([]);
+  const [routeLegsByToCardId, setRouteLegsByToCardId] = useState<Record<string, RouteLegResult>>({});
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [routeApiNotEnabled, setRouteApiNotEnabled] = useState(false);
+
+  // Participant suggestions state (synced from rooms/{roomId}/suggestions)
+  const [suggestions, setSuggestions] = useState<RoomSuggestion[]>([]);
+  const [suggestionGeo, setSuggestionGeo] = useState<Record<string, GeoPoint>>({});
 
   const needsAreaRefresh = Boolean(
     activeAreaQuery &&
@@ -204,6 +226,160 @@ export function StudioWorkspace({
       cancelled = true;
     };
   }, [activeDayKey, googleReady, activeCards.map((c) => `${c.cardId}:${c.mapQuery || ''}:${c.mapUrl || ''}`).join('|')]);
+
+  // Compute real routes & travel times via Google Routes API v2 Essentials
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      if (travelMode === 'STRAIGHT') {
+        setRouteLegsByToCardId({});
+        setRoutePath([]);
+        setRouteApiNotEnabled(false);
+        setRouteLoading(false);
+        return;
+      }
+      const key = getStoredGoogleMapsApiKey();
+      if (!key) {
+        setRouteLegsByToCardId({});
+        setRoutePath([]);
+        setRouteLoading(false);
+        return;
+      }
+      setRouteLoading(true);
+      try {
+        const res = await computeDayRoutes({
+          cards: activeCards,
+          geoByCardId,
+          mode: travelMode,
+          apiKey: key,
+        });
+        if (cancelled) return;
+        const byTo: Record<string, RouteLegResult> = {};
+        res.legs.forEach((leg) => {
+          byTo[leg.toCardId] = leg;
+        });
+        setRouteLegsByToCardId(byTo);
+        setRoutePath(res.fullPath);
+        setRouteApiNotEnabled(res.apiNotEnabled);
+      } finally {
+        if (!cancelled) setRouteLoading(false);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    travelMode,
+    activeDayKey,
+    activeCards.map((c) => `${c.cardId}:${geoByCardId[c.cardId]?.lat ?? ''},${geoByCardId[c.cardId]?.lng ?? ''}`).join('|'),
+  ]);
+
+  // Subscribe to participant suggestions across active rooms of this trip
+  useEffect(() => {
+    if (session.mode !== 'cloud') {
+      setSuggestions([]);
+      return;
+    }
+    return subscribeTripSuggestions(distributions, trip.tripId, setSuggestions);
+  }, [session.mode, distributions, trip.tripId]);
+
+  // Geocode open participant suggestions so they appear on the map
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      for (const s of suggestions) {
+        if (s.status !== 'open') continue;
+        const key = `${s.roomId}:${s.id}`;
+        if (suggestionGeo[key]) continue;
+        const pt = await geocodeCard({
+          cardId: key,
+          title: s.title,
+          mapQuery: s.mapQuery,
+          mapUrl: s.mapUrl,
+        });
+        if (cancelled) return;
+        if (pt) {
+          setSuggestionGeo((prev) => ({ ...prev, [key]: pt }));
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [suggestions, googleReady]);
+
+  const suggestionPins = useMemo(
+    () =>
+      suggestions
+        .filter((s) => s.status === 'open')
+        .map((s) => ({ suggestion: s, point: suggestionGeo[`${s.roomId}:${s.id}`] }))
+        .filter((item): item is { suggestion: RoomSuggestion; point: GeoPoint } => Boolean(item.point)),
+    [suggestions, suggestionGeo]
+  );
+
+  const handleApplyComputedTravelTimes = () => {
+    const legKeys = Object.keys(routeLegsByToCardId);
+    if (!legKeys.length) return;
+    const nextCards = activeCards.map((card) => {
+      const leg = routeLegsByToCardId[card.cardId];
+      return leg ? { ...card, travelMinutesFromPrevious: leg.durationMinutes } : card;
+    });
+    updateActiveDayCards(nextCards);
+    onNotify(`${legKeys.length}区間の実測移動時間を日程に反映しました！`, 'success');
+  };
+
+  const handleAdoptSuggestion = (s: RoomSuggestion, target: 'day' | 'candidate') => {
+    const pt = suggestionGeo[`${s.roomId}:${s.id}`];
+    const mapUrl = s.mapUrl || (pt ? buildCanonicalGoogleMapsUrl(pt.lat, pt.lng) : undefined);
+    if (target === 'day') {
+      const card = createBlankCard(activeDayKey, activeCards.length, {
+        title: s.title,
+        desc: s.comment ? s.comment.slice(0, 75) : '',
+        mapQuery: s.mapQuery || s.title,
+        mapUrl,
+      });
+      if (pt) setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+      updateActiveDayCards([...activeCards, card]);
+      setSelectedCardId(card.cardId);
+      onNotify(`提案「${s.title}」を日程に採用しました！`, 'success');
+    } else {
+      const cand = cleanCandidate({
+        title: s.title,
+        category: 'sightseeing',
+        priority: 'high',
+        durationMinutes: 60,
+        status: 'draft',
+        mapQuery: s.mapQuery || s.title,
+        mapUrl,
+        notes: s.comment ? `${s.creatorName}さんの提案: ${s.comment}` : `${s.creatorName}さんの提案`,
+      });
+      if (cand) {
+        const nextPlanning = cleanPlanning({
+          ...planning,
+          candidates: [
+            ...planning.candidates,
+            { ...cand, sourceSuggestion: { roomId: s.roomId, suggestionId: s.id, adoptedAt: new Date().toISOString() } },
+          ],
+          lastSavedAt: new Date().toISOString(),
+        });
+        commitChange(trip, nextPlanning);
+        onNotify(`提案「${s.title}」を候補メモへ採用しました。`, 'success');
+      }
+    }
+    if (session.mode === 'cloud') {
+      void updateSuggestionStatus(s.roomId, s.id, 'adopted').catch(() => {});
+    }
+  };
+
+  const handleDeclineSuggestion = (s: RoomSuggestion) => {
+    if (session.mode === 'cloud') {
+      void updateSuggestionStatus(s.roomId, s.id, 'declined')
+        .then(() => onNotify(`提案「${s.title}」を見送りにしました。`, 'info'))
+        .catch((err) => onNotify(`更新できませんでした: ${(err as Error).message}`, 'error'));
+    }
+  };
 
   const handleSave = useCallback(
     async (publish: boolean) => {
@@ -499,6 +675,14 @@ export function StudioWorkspace({
         addMode={addMode}
         searchPins={searchPins}
         hoveredSearchPinId={hoveredSearchPinId}
+        suggestionPins={suggestionPins}
+        travelMode={travelMode}
+        routePath={routePath}
+        routeLoading={routeLoading}
+        routeApiNotEnabled={routeApiNotEnabled}
+        onChangeTravelMode={setTravelMode}
+        onAdoptSuggestion={handleAdoptSuggestion}
+        onDeclineSuggestion={handleDeclineSuggestion}
         onHoverSearchPin={setHoveredSearchPinId}
         onToggleAddMode={() => setAddMode((v) => !v)}
         onSelectCard={(id) => setSelectedCardId(id)}
@@ -535,6 +719,8 @@ export function StudioWorkspace({
         activeDayKey={activeDayKey}
         selectedCardId={selectedCardId}
         geoByCardId={geoByCardId}
+        routeLegsByToCardId={routeLegsByToCardId}
+        suggestions={suggestions}
         published={published}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
@@ -588,6 +774,9 @@ export function StudioWorkspace({
             },
           })
         }
+        onApplyComputedTravelTimes={handleApplyComputedTravelTimes}
+        onAdoptSuggestion={handleAdoptSuggestion}
+        onDeclineSuggestion={handleDeclineSuggestion}
         onAddSpot={() => {
           const card = createBlankCard(activeDayKey, activeCards.length);
           updateActiveDayCards([...activeCards, card]);

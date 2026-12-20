@@ -30,6 +30,9 @@ import {
   Check,
   MapPin,
   Clock,
+  Route,
+  Lightbulb,
+  Heart,
 } from 'lucide-react';
 import {
   ATMOSPHERE_LIST,
@@ -38,9 +41,15 @@ import {
   type Candidate,
   type GeoPoint,
   type Planning,
+  type RoomSuggestion,
   type Trip,
   type TripCard,
 } from '../types/trip';
+import {
+  formatRouteDistance,
+  formatRouteDuration,
+  type RouteLegResult,
+} from '../lib/googleRoutes';
 
 interface ItinerarySheetProps {
   trip: Trip;
@@ -48,6 +57,8 @@ interface ItinerarySheetProps {
   activeDayKey: string;
   selectedCardId: string | null;
   geoByCardId: Record<string, GeoPoint>;
+  routeLegsByToCardId: Record<string, RouteLegResult>;
+  suggestions: RoomSuggestion[];
   published: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -61,6 +72,9 @@ interface ItinerarySheetProps {
   onSelectCard: (cardId: string) => void;
   onReorderCards: (dayKey: string, nextCards: TripCard[]) => void;
   onUpdateTravelMinutes: (dayKey: string, cardId: string, minutes: number | undefined) => void;
+  onApplyComputedTravelTimes: () => void;
+  onAdoptSuggestion: (s: RoomSuggestion, target: 'day' | 'candidate') => void;
+  onDeclineSuggestion: (s: RoomSuggestion) => void;
   onAddSpot: () => void;
   onAddCandidate: (title: string) => void;
   onPromoteCandidate: (candidate: Candidate) => void;
@@ -83,6 +97,7 @@ function SortableSpotCard({
   pinColor,
   softBorder,
   tintBg,
+  computedLeg,
   onSelect,
   onChangeTravel,
 }: {
@@ -93,6 +108,7 @@ function SortableSpotCard({
   pinColor: string;
   softBorder: string;
   tintBg: string;
+  computedLeg?: RouteLegResult;
   onSelect: () => void;
   onChangeTravel: (minutes: number | undefined) => void;
 }) {
@@ -128,6 +144,21 @@ function SortableSpotCard({
             />
             <span>分</span>
           </label>
+          {computedLeg && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChangeTravel(computedLeg.durationMinutes);
+              }}
+              className="tabular-time inline-flex items-center gap-1 rounded-full bg-[#edeafd] px-2 py-0.5 text-[10px] font-bold text-[#5452a3] transition hover:bg-[#e1dcfa]"
+              title="クリックして実測時間を反映"
+            >
+              <Route className="h-2.5 w-2.5" />
+              {formatRouteDuration(computedLeg.durationMinutes)}
+              {computedLeg.distanceMeters > 0 ? ` · ${formatRouteDistance(computedLeg.distanceMeters)}` : ''}
+            </button>
+          )}
         </div>
       )}
 
@@ -210,6 +241,8 @@ export function ItinerarySheet({
   activeDayKey,
   selectedCardId,
   geoByCardId,
+  routeLegsByToCardId,
+  suggestions,
   published,
   canUndo,
   canRedo,
@@ -223,6 +256,9 @@ export function ItinerarySheet({
   onSelectCard,
   onReorderCards,
   onUpdateTravelMinutes,
+  onApplyComputedTravelTimes,
+  onAdoptSuggestion,
+  onDeclineSuggestion,
   onAddSpot,
   onAddCandidate,
   onPromoteCandidate,
@@ -248,6 +284,8 @@ export function ItinerarySheet({
   const dayKeys = Object.keys(trip.days || {}).sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)));
   const activeCards = trip.days[activeDayKey] || [];
   const draftCandidates = (planning.candidates || []).filter((c) => c.status !== 'assigned');
+  const openSuggestions = suggestions.filter((s) => s.status === 'open');
+  const hasComputedLegs = Object.keys(routeLegsByToCardId).length > 0;
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
@@ -365,7 +403,10 @@ export function ItinerarySheet({
           {(
             [
               { id: 'timeline', label: '日程' },
-              { id: 'candidates', label: `候補メモ (${draftCandidates.length})` },
+              {
+              id: 'candidates',
+              label: `候補 (${draftCandidates.length + openSuggestions.length})`,
+            },
               { id: 'checklist', label: `持ち物 (${trip.checklist.length})` },
             ] as const
           ).map((item) => (
@@ -427,6 +468,16 @@ export function ItinerarySheet({
                 title="出発時刻目安"
               />
             </div>
+            {hasComputedLegs && (
+              <button
+                type="button"
+                onClick={onApplyComputedTravelTimes}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#edeafd] py-1.5 text-[10.5px] font-bold text-[#5452a3] transition hover:bg-[#e1dcfa]"
+              >
+                <Route className="h-3 w-3" />
+                実ルートの移動時間をすべて反映する
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -460,6 +511,7 @@ export function ItinerarySheet({
                         pinColor={atmosphere.pinColor}
                         softBorder={atmosphere.softBorder}
                         tintBg={atmosphere.tintBg}
+                        computedLeg={routeLegsByToCardId[card.cardId]}
                         onSelect={() => onSelectCard(card.cardId)}
                         onChangeTravel={(mins) => onUpdateTravelMinutes(activeDayKey, card.cardId, mins)}
                       />
@@ -472,7 +524,61 @@ export function ItinerarySheet({
         )}
 
         {tab === 'candidates' && (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
+            {openSuggestions.length > 0 && (
+              <div className="space-y-2 rounded-2xl border border-amber-200/80 bg-amber-50/70 p-2.5">
+                <div className="flex items-center justify-between px-1 text-[11px] font-bold text-amber-900">
+                  <span className="inline-flex items-center gap-1">
+                    <Lightbulb className="h-3.5 w-3.5 text-amber-600" />
+                    みんなからの提案 ({openSuggestions.length})
+                  </span>
+                </div>
+                {openSuggestions.map((s) => (
+                  <div
+                    key={`${s.roomId}-${s.id}`}
+                    className="space-y-1.5 rounded-xl bg-white/95 p-2.5 ring-1 ring-amber-200/60"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-slate-800">{s.title}</div>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-amber-800">
+                          <span>{s.creatorName}</span>
+                          <span className="inline-flex items-center gap-0.5 tabular-time">
+                            <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
+                            {s.likesCount}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    {s.comment && <p className="text-[11px] leading-snug text-slate-600">{s.comment}</p>}
+                    <div className="flex items-center gap-1 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onAdoptSuggestion(s, 'day')}
+                        className="flex-1 rounded-lg bg-[#6e7be2] py-1 text-[10px] font-bold text-white hover:bg-[#5c6ad8]"
+                      >
+                        日程へ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAdoptSuggestion(s, 'candidate')}
+                        className="flex-1 rounded-lg bg-amber-100 py-1 text-[10px] font-bold text-amber-900 hover:bg-amber-200"
+                      >
+                        候補へ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeclineSuggestion(s)}
+                        className="rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-500 hover:bg-slate-200"
+                      >
+                        見送り
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();

@@ -136,7 +136,8 @@ describe('Google Account Upgrade & Multi-Device Shelf Sync', () => {
 
     assert.match(syncJs, /export async function inboxGrantIdForEmail/, 'must export inboxGrantIdForEmail');
     assert.match(syncJs, /shiori-email-inbox-v1:/, 'must derive deterministic email inbox doc IDs');
-    assert.match(syncJs, /redeemInboxDoc\(db, emailInboxId, addedSet\)/, 'must redeem email inbox in syncAccountShelfFromCloud');
+    assert.match(syncJs, /userEmailInboxes/, 'must support strict verified-email userEmailInboxes collection');
+    assert.match(syncJs, /redeemInboxDoc\(db, emailInboxId, addedSet, 'accessGrants'\)/, 'must keep legacy hashed email inbox fallback');
 
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     assert.ok(html.includes('id="portal-account-bar"'), 'index.html must include #portal-account-bar');

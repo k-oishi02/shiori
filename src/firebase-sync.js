@@ -1022,9 +1022,9 @@ export async function inboxGrantIdForEmail(email) {
     return sha256(`shiori-email-inbox-v1:${cleanEmail}`);
 }
 
-async function redeemInboxDoc(db, grantDocId, addedSet) {
+async function redeemInboxDoc(db, grantDocId, addedSet, collectionName = 'accessGrants') {
     if (!grantDocId) return;
-    const inboxRef = doc(db, 'accessGrants', grantDocId);
+    const inboxRef = doc(db, collectionName, grantDocId);
     let snap = null;
     try {
         snap = await getDocFromServer(inboxRef);
@@ -1071,11 +1071,13 @@ export async function syncAccountShelfFromCloud(force = false) {
         // Tier 1: Direct member inbox (all users: anonymous & Google)
         await redeemInboxDoc(db, inboxId, addedSet);
 
-        // Tier 1.5: Direct Gmail inbox (Google-linked accounts receive shares without 12-char codes)
+        // Tier 1.5: Direct Gmail inbox (strict verified-email userEmailInboxes + legacy hashed accessGrants fallback)
         const isGoogleUser = Boolean(user && !user.isAnonymous);
         if (isGoogleUser && user.email) {
-            const emailInboxId = await inboxGrantIdForEmail(user.email);
-            await redeemInboxDoc(db, emailInboxId, addedSet);
+            const cleanEmail = String(user.email).trim().toLowerCase();
+            await redeemInboxDoc(db, cleanEmail, addedSet, 'userEmailInboxes');
+            const emailInboxId = await inboxGrantIdForEmail(cleanEmail);
+            await redeemInboxDoc(db, emailInboxId, addedSet, 'accessGrants');
         }
 
         // Tier 2: Google-authenticated admins automatically pull all active published trips

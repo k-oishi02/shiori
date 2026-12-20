@@ -32,6 +32,7 @@ import type {
   PendingAdminInvite,
   Planning,
   PublishHistoryEntry,
+  RoomSuggestion,
   Trip,
   TripRecord,
 } from '../types/trip';
@@ -695,6 +696,43 @@ export async function pushDistributionToEmails(params: {
     tx.update(distRef, { sharedEmails, updatedAt: serverTimestamp() });
   });
 
+  // Best-effort mirror to strict verified-email collection `userEmailInboxes/{email}`
+  // (silently ignored until firestore.rules is deployed)
+  for (const t of targets) {
+    try {
+      const strictRef = doc(db, 'userEmailInboxes', t.email);
+      const strictSnap = await getDoc(strictRef);
+      const prevItems = (strictSnap.exists() && strictSnap.data()?.items && typeof strictSnap.data()?.items === 'object'
+        ? strictSnap.data()?.items
+        : {}) as Record<string, unknown>;
+      await setDoc(
+        strictRef,
+        {
+          kind: 'verifiedEmailInbox',
+          email: t.email,
+          status: 'active',
+          items: {
+            ...prevItems,
+            [distribution.roomId]: {
+              tripId: distribution.tripId,
+              roomId: distribution.roomId,
+              ledgerToken: distribution.ledgerToken,
+              accessId: distribution.accessId,
+              grantId: distribution.grantId,
+              label: String(distribution.label || '').slice(0, 40),
+              sharedAt: nowIso,
+            },
+          },
+          updatedAt: serverTimestamp(),
+          updatedBy: adminUid,
+        },
+        { merge: true }
+      );
+    } catch {
+      // Optional strict collection until firestore.rules is deployed
+    }
+  }
+
   return targets.length;
 }
 
@@ -933,6 +971,85 @@ export async function saveAdminRole(role: {
       active: role.active,
       updatedAt: serverTimestamp(),
     },
+    { merge: true }
+  );
+}
+
+// Subscribe to participant suggestions across all active rooms of a trip
+export function subscribeTripSuggestions(
+  distributions: DistributionRecord[],
+  tripId: string,
+  onChange: (items: RoomSuggestion[]) => void
+): () => void {
+  const activeRooms = distributions.filter((d) => d.tripId === tripId && d.status === 'active');
+  if (!activeRooms.length) {
+    onChange([]);
+    return () => {};
+  }
+
+  const byRoom = new Map<string, RoomSuggestion[]>();
+  const emit = () => {
+    const merged: RoomSuggestion[] = [];
+    byRoom.forEach((list) => merged.push(...list));
+    const statusOrder = { open: 0, adopted: 1, declined: 2, withdrawn: 3 };
+    merged.sort((a, b) => {
+      const sd = (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9);
+      if (sd !== 0) return sd;
+      if (b.likesCount !== a.likesCount) return b.likesCount - a.likesCount;
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    });
+    onChange(merged);
+  };
+
+  const unsubs = activeRooms.map((dist) =>
+    onSnapshot(
+      collection(db, 'rooms', dist.roomId, 'suggestions'),
+      (snap) => {
+        const list: RoomSuggestion[] = snap.docs.map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const likes = data.likes && typeof data.likes === 'object' ? Object.keys(data.likes as object).length : 0;
+          const rawStatus = String(data.status || 'open');
+          const status: RoomSuggestion['status'] =
+            rawStatus === 'adopted' || rawStatus === 'declined' || rawStatus === 'withdrawn'
+              ? rawStatus
+              : 'open';
+          return {
+            id: d.id,
+            roomId: dist.roomId,
+            roomLabel: dist.label,
+            title: String(data.title || '提案スポット'),
+            comment: typeof data.comment === 'string' ? data.comment : undefined,
+            mapQuery: typeof data.mapQuery === 'string' ? data.mapQuery : undefined,
+            mapUrl: typeof data.mapUrl === 'string' ? data.mapUrl : undefined,
+            creatorUid: String(data.creatorUid || ''),
+            creatorName: String(data.creatorName || '参加者'),
+            status,
+            likesCount: likes,
+            createdAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
+          };
+        });
+        byRoom.set(dist.roomId, list);
+        emit();
+      },
+      () => {
+        // Ignore transient permission errors on rooms without suggestion access
+      }
+    )
+  );
+
+  return () => {
+    unsubs.forEach((u) => u());
+  };
+}
+
+export async function updateSuggestionStatus(
+  roomId: string,
+  suggestionId: string,
+  status: 'open' | 'adopted' | 'declined'
+): Promise<void> {
+  await setDoc(
+    doc(db, 'rooms', roomId, 'suggestions', suggestionId),
+    { status, updatedAt: new Date().toISOString() },
     { merge: true }
   );
 }

@@ -1,0 +1,853 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (SHIORI_app + SHIORI Studio)
+// ===============================================================
+//
+// Prototype Cloud Firestore Security Rules.
+// Review and verify against the Firebase Emulator Suite before production rollout.
+//
+// Collection: admins/{uid}
+//   - active: bool (required, immutable for non-owners) - whether admin account is enabled
+//   - role: string 'owner' | 'editor' (required, immutable for non-owners)
+//   - name: string (optional, 0..80 chars) - display name
+//   - email: string (optional, valid email, <= 254 chars) - admin email (PII)
+//   - studioPrefs: map (optional, keys: googleMapsApiKey, mapStyle, updatedAt)
+//       - googleMapsApiKey: string (optional, <= 200 chars)
+//       - mapStyle: string 'pale' | 'roadmap' | 'hybrid' (optional)
+//       - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//   - updatedBy: string (optional, 1..128 chars)
+//
+// Collection: adminTrips/{tripId}
+//   - tripId: string (required, matches doc ID, 1..80 chars, immutable)
+//   - title: string (required, 1..120 chars)
+//   - status: string 'draft' | 'published' (required)
+//   - payloadJson: string (required, 1..750000 chars) - serialized Trip JSON
+//   - planningJson: string (required, 0..260000 chars) - serialized Planning JSON
+//   - revision: string (optional, 1..128 chars)
+//   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//   - updatedBy: string (optional, 1..128 chars)
+//
+// Collection: publishedTrips/{tripId}
+//   - tripId: string (required, matches doc ID, 1..80 chars, immutable)
+//   - title: string (required, 1..120 chars)
+//   - published: bool (required)
+//   - payloadJson: string (required, 1..750000 chars)
+//   - revision: string (optional, 1..128 chars)
+//   - publishedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//   - updatedBy: string (optional, 1..128 chars)
+//
+// Collection: tripHistories/{tripId}/versions/{versionId}
+//   - tripId: string (required, matches parent tripId, 1..80 chars, immutable)
+//   - title: string (required, 1..120 chars)
+//   - payloadJson: string (required, 1..750000 chars)
+//   - schemaVersion: int == 2 (optional)
+//   - revision: string (optional, 1..128 chars)
+//   - publishedAt: timestamp | ISO 8601 string (optional, <= 40 chars, immutable)
+//   - publishedBy: string (optional, 1..128 chars, immutable)
+//
+// Collection: adminDistributions/{distId}
+//   - roomId: string (required, 1..160 chars, immutable)
+//   - tripId: string (required, 1..80 chars, immutable)
+//   - label: string (required, 0..80 chars)
+//   - ledgerToken: string (required, 1..128 chars, immutable)
+//   - accessId: string (required, 1..40 chars, immutable)
+//   - grantId: string (required, 1..128 chars, immutable)
+//   - status: string 'active' | 'revoked' | 'deleting' (required)
+//   - capacity: int (required, 1..50)
+//   - sharedMembers: map (optional, size <= 50)
+//   - sharedEmails: map (optional, size <= 100)
+//   - createdAt: timestamp | ISO 8601 string (optional, <= 40 chars, immutable)
+//   - createdBy: string (optional, 1..128 chars, immutable)
+//   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//
+// Collection: accessGrants/{grantId}
+//   Internal directory doc IDs (admin-only get/list/write):
+//     - admin_known_members_v1 (kind == 'knownMembersDirectory', status == 'directory', members map <= 500)
+//     - admin_member_groups_v1 (kind == 'memberGroupsDirectory', status == 'directory', groups list <= 100)
+//     - admin_pending_invites_v1 (kind == 'pendingAdminInvitesDirectory', status == 'directory', items map <= 200)
+//   Hashed/unguessable docs (get allowed for signed-in users, list/write admin-only):
+//     - Trip grant (no 'kind'): tripId, roomId, ledgerToken, status ('active'|'revoked'),
+//       title (opt <= 120), payloadJson (1..750000), publishedRevision (opt), createdAt (opt), updatedAt (opt), createdBy (opt)
+//     - participantInbox / memberInbox: kind, status ('active'|'revoked'), items map <= 200,
+//       targetUid (opt 1..128), updatedAt (opt), updatedBy (opt)
+//     - emailInbox (legacy hashed fallback): kind, targetEmailHash (1..128), status ('active'|'revoked'),
+//       items map <= 200, updatedAt (opt), updatedBy (opt)
+//     - adminInvite: kind, emailHash (1..128), email (valid email), name (0..80),
+//       role ('owner'|'editor'), status ('pending'|'accepted'|'revoked'), invitedBy (opt), invitedAt (opt), updatedAt (opt)
+//   NOTE: Client writes to trip/inbox docs rely on SHA-256 doc ID entropy for non-directory get access.
+//         Prefer migrating email inbox reads exclusively to userEmailInboxes/{email} over time.
+//
+// Collection: userEmailInboxes/{email}
+//   - kind: string 'verifiedEmailInbox' (required)
+//   - email: string (required, valid email, matches lowercase doc ID, <= 254 chars)
+//   - status: string 'active' | 'revoked' (required)
+//   - items: map (required, size <= 200)
+//   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//   - updatedBy: string (optional, 1..128 chars)
+//
+// Collection: userShelves/{uid}
+//   - items: map (required, size <= 200)
+//   - nickname: string (optional, 0..40 chars)
+//   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//
+// Collection: rooms/{roomId}
+//   - schemaVersion: int == 2 (optional)
+//   - tripId: string (required, 1..80 chars, immutable)
+//   - label: string (optional, 0..80 chars)
+//   - status: string 'active' | 'revoked' | 'deleting' (required)
+//   - capacity: int (required, 1..50)
+//   - members: map (required, size <= 50, values bool)
+//   - accessIdHash: string (required, 1..128 chars, immutable)
+//   - joined: bool (optional; set to true by src/firebase-sync.js on self-join)
+//   - joinProof: string (optional; SHA-256 of accessId, verified == accessIdHash on self-join)
+//   - createdAt: timestamp | ISO 8601 string (optional, <= 40 chars, immutable)
+//   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//   - createdBy: string (optional, 1..128 chars, immutable)
+//
+// Subcollection: rooms/{roomId}/participants/{uid}
+//   - nickname: string (required, 1..40 chars)
+//   - lastActive: timestamp | ISO 8601 string (required)
+//   - joinedAt: timestamp | ISO 8601 string (optional, immutable once set)
+//
+// Subcollection: rooms/{roomId}/expenses/{expenseId}
+//   - id: string (optional, matches doc ID, 1..120 chars, immutable)
+//   - amount: int (required, 1..9999999)
+//   - payer: string (required, 1..128 chars)
+//   - category: string (required, 1..20 chars)
+//   - note: string (optional, 0..120 chars)
+//   - comment: string (optional, 0..120 chars, legacy compatibility)
+//   - createdAt: timestamp | ISO 8601 string (required, immutable)
+//   - creatorUid: string (required, 1..128 chars, == auth.uid on member create, immutable for members)
+//   - splitMode: string 'equal' | 'selected' (optional)
+//   - participantIds: list (optional, size <= 50)
+//
+// Subcollection: rooms/{roomId}/suggestions/{suggestionId}
+//   - id: string (optional, matches doc ID, 4..80 chars, immutable)
+//   - title: string (required, 1..120 chars)
+//   - mapQuery: string (optional, 0..300 chars)
+//   - mapUrl: string (optional, '' or https:// URL <= 2048 chars)
+//   - comment: string (optional, 0..200 chars)
+//   - creatorUid: string (required, 1..128 chars, == auth.uid on member create, immutable)
+//   - creatorName: string (required, 1..40 chars, immutable for creator edits)
+//   - status: string 'open' | 'adopted' | 'declined' | 'withdrawn' (required)
+//   - likes: map (optional, size <= 50; member updates restricted to own UID key)
+//   - createdAt: timestamp | ISO 8601 string (optional, immutable)
+//   - updatedAt: timestamp | ISO 8601 string (optional)
+//
+// Subcollection: rooms/{roomId}/suggestions/{suggestionId}/comments/{commentId}
+//   - id: string (optional, matches doc ID, 4..80 chars)
+//   - suggestionId: string (required, matches parent suggestionId, 1..80 chars)
+//   - text: string (required, 1..200 chars) -- matches src/suggestion-validation.js & src/discussion-ui.js
+//   - creatorUid: string (required, 1..128 chars, == auth.uid on member create)
+//   - creatorName: string (required, 1..40 chars)
+//   - createdAt: timestamp | ISO 8601 string (optional)
+//
+// NOTE: Timestamps accept Firestore timestamp or ISO 8601 strings because the client app
+//       persists client-generated ISO strings (including offline-queued items and suggestion sync).
+// NOTE: CEL in Firestore Rules cannot iterate over arbitrary lists/maps, so element-level
+//       inspection is applied where single-key diffs are available (e.g. likes[request.auth.uid]).
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthenticated() {
+      return isSignedIn();
+    }
+
+    function isGoogleUser() {
+      return isSignedIn() &&
+        'firebase' in request.auth.token &&
+        'sign_in_provider' in request.auth.token.firebase &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isActiveAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
+    function isOwner() {
+      return isActiveAdmin() &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.members is map &&
+        request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.members &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.members[request.auth.uid] == true;
+    }
+
+    function isActiveRoomMember(roomId) {
+      return isRoomMember(roomId) &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.status == 'active';
+    }
+
+    function isInternalDirectoryDoc(grantId) {
+      return grantId in [
+        'admin_known_members_v1',
+        'admin_member_groups_v1',
+        'admin_pending_invites_v1'
+      ];
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() &&
+        'uid' in resource.data &&
+        request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(data, field, minLen, maxLen) {
+      return field in data &&
+        data[field] is string &&
+        data[field].size() >= minLen &&
+        data[field].size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+          data[field].size() >= minLen &&
+          data[field].size() <= maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        url.matches("^https://.*");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})?$");
+    }
+
+    function isValidTimestampOrIso(val) {
+      return val is timestamp || isValidDateString(val);
+    }
+
+    function isValidOptionalTimestampOrIso(data, field) {
+      return !(field in data) || isValidTimestampOrIso(data[field]);
+    }
+
+    function isImmutableIfPresent(field) {
+      return !(field in resource.data) ||
+        (field in request.resource.data && request.resource.data[field] == resource.data[field]);
+    }
+
+    // ===============================================================
+    // Domain Validators (called in both create and update)
+    // ===============================================================
+
+    function isValidStudioPrefs(prefs) {
+      return prefs is map &&
+        prefs.keys().hasOnly(['googleMapsApiKey', 'mapStyle', 'updatedAt']) &&
+        isOptionalString(prefs, 'googleMapsApiKey', 0, 200) &&
+        (!('mapStyle' in prefs) || prefs.mapStyle in ['pale', 'roadmap', 'hybrid']) &&
+        isValidOptionalTimestampOrIso(prefs, 'updatedAt');
+    }
+
+    function isValidAdminProfile(data) {
+      return hasRequiredFields(['active', 'role']) &&
+        hasOnlyAllowedFields(['active', 'role', 'name', 'email', 'studioPrefs', 'updatedAt', 'updatedBy']) &&
+        data.active is bool &&
+        data.role in ['owner', 'editor'] &&
+        isOptionalString(data, 'name', 0, 80) &&
+        (!('email' in data) || isValidEmail(data.email)) &&
+        (!('studioPrefs' in data) || isValidStudioPrefs(data.studioPrefs)) &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidAdminStudioPrefsUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['studioPrefs', 'updatedAt']) &&
+        areImmutableFieldsUnchanged(['role', 'active', 'name', 'email', 'updatedBy']) &&
+        'studioPrefs' in request.resource.data &&
+        isValidStudioPrefs(request.resource.data.studioPrefs) &&
+        isValidOptionalTimestampOrIso(request.resource.data, 'updatedAt') &&
+        isValidAdminProfile(request.resource.data);
+    }
+
+    function isValidAdminTrip(data, tripId) {
+      return hasRequiredFields(['tripId', 'title', 'status', 'payloadJson', 'planningJson']) &&
+        hasOnlyAllowedFields(['tripId', 'title', 'status', 'payloadJson', 'planningJson', 'revision', 'updatedAt', 'updatedBy']) &&
+        validStringLength(data, 'tripId', 1, 80) &&
+        data.tripId == tripId &&
+        validStringLength(data, 'title', 1, 120) &&
+        data.status in ['draft', 'published'] &&
+        data.payloadJson is string &&
+        data.payloadJson.size() > 0 &&
+        data.payloadJson.size() <= 750000 &&
+        data.planningJson is string &&
+        data.planningJson.size() <= 260000 &&
+        isOptionalString(data, 'revision', 1, 128) &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidPublishedTrip(data, tripId) {
+      return hasRequiredFields(['tripId', 'title', 'published', 'payloadJson']) &&
+        hasOnlyAllowedFields(['tripId', 'title', 'published', 'payloadJson', 'revision', 'publishedAt', 'updatedBy']) &&
+        validStringLength(data, 'tripId', 1, 80) &&
+        data.tripId == tripId &&
+        validStringLength(data, 'title', 1, 120) &&
+        data.published is bool &&
+        data.payloadJson is string &&
+        data.payloadJson.size() > 0 &&
+        data.payloadJson.size() <= 750000 &&
+        isOptionalString(data, 'revision', 1, 128) &&
+        isValidOptionalTimestampOrIso(data, 'publishedAt') &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidTripHistoryVersion(data, tripId) {
+      return hasRequiredFields(['tripId', 'title', 'payloadJson']) &&
+        hasOnlyAllowedFields(['tripId', 'title', 'payloadJson', 'schemaVersion', 'revision', 'publishedAt', 'publishedBy']) &&
+        validStringLength(data, 'tripId', 1, 80) &&
+        data.tripId == tripId &&
+        validStringLength(data, 'title', 1, 120) &&
+        data.payloadJson is string &&
+        data.payloadJson.size() > 0 &&
+        data.payloadJson.size() <= 750000 &&
+        (!('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion == 2)) &&
+        isOptionalString(data, 'revision', 1, 128) &&
+        isValidOptionalTimestampOrIso(data, 'publishedAt') &&
+        isOptionalString(data, 'publishedBy', 1, 128);
+    }
+
+    function isValidAdminDistribution(data) {
+      return hasRequiredFields(['roomId', 'tripId', 'label', 'ledgerToken', 'accessId', 'grantId', 'status', 'capacity']) &&
+        hasOnlyAllowedFields([
+          'roomId', 'tripId', 'label', 'ledgerToken', 'accessId', 'grantId',
+          'status', 'capacity', 'sharedMembers', 'sharedEmails',
+          'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        validStringLength(data, 'roomId', 1, 160) &&
+        validStringLength(data, 'tripId', 1, 80) &&
+        validStringLength(data, 'label', 0, 80) &&
+        validStringLength(data, 'ledgerToken', 1, 128) &&
+        validStringLength(data, 'accessId', 1, 40) &&
+        validStringLength(data, 'grantId', 1, 128) &&
+        data.status in ['active', 'revoked', 'deleting'] &&
+        data.capacity is int &&
+        data.capacity >= 1 &&
+        data.capacity <= 50 &&
+        (!('sharedMembers' in data) || (data.sharedMembers is map && data.sharedMembers.size() <= 50)) &&
+        (!('sharedEmails' in data) || (data.sharedEmails is map && data.sharedEmails.size() <= 100)) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isOptionalString(data, 'createdBy', 1, 128) &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidAccessGrantTripDoc(data) {
+      return hasRequiredFields(['tripId', 'roomId', 'ledgerToken', 'status', 'payloadJson']) &&
+        hasOnlyAllowedFields([
+          'tripId', 'roomId', 'ledgerToken', 'status', 'title',
+          'payloadJson', 'publishedRevision', 'createdAt', 'updatedAt', 'createdBy'
+        ]) &&
+        validStringLength(data, 'tripId', 1, 80) &&
+        validStringLength(data, 'roomId', 1, 160) &&
+        validStringLength(data, 'ledgerToken', 1, 128) &&
+        data.status in ['active', 'revoked'] &&
+        isOptionalString(data, 'title', 0, 120) &&
+        data.payloadJson is string &&
+        data.payloadJson.size() > 0 &&
+        data.payloadJson.size() <= 750000 &&
+        isOptionalString(data, 'publishedRevision', 1, 128) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isOptionalString(data, 'createdBy', 1, 128);
+    }
+
+    function isValidKnownMembersDirectory(data) {
+      return hasRequiredFields(['kind', 'status', 'members']) &&
+        hasOnlyAllowedFields(['kind', 'status', 'members', 'updatedAt']) &&
+        data.kind == 'knownMembersDirectory' &&
+        data.status == 'directory' &&
+        data.members is map &&
+        data.members.size() <= 500 &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidMemberGroupsDirectory(data) {
+      return hasRequiredFields(['kind', 'status', 'groups']) &&
+        hasOnlyAllowedFields(['kind', 'status', 'groups', 'updatedAt', 'updatedBy']) &&
+        data.kind == 'memberGroupsDirectory' &&
+        data.status == 'directory' &&
+        data.groups is list &&
+        data.groups.size() <= 100 &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidPendingInvitesDirectory(data) {
+      return hasRequiredFields(['kind', 'status', 'items']) &&
+        hasOnlyAllowedFields(['kind', 'status', 'items', 'updatedAt']) &&
+        data.kind == 'pendingAdminInvitesDirectory' &&
+        data.status == 'directory' &&
+        data.items is map &&
+        data.items.size() <= 200 &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidParticipantInbox(data) {
+      return hasRequiredFields(['kind', 'status', 'items']) &&
+        hasOnlyAllowedFields(['kind', 'targetUid', 'status', 'items', 'updatedAt', 'updatedBy']) &&
+        data.kind in ['participantInbox', 'memberInbox'] &&
+        data.status in ['active', 'revoked'] &&
+        data.items is map &&
+        data.items.size() <= 200 &&
+        isOptionalString(data, 'targetUid', 1, 128) &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidLegacyEmailInbox(data) {
+      return hasRequiredFields(['kind', 'targetEmailHash', 'status', 'items']) &&
+        hasOnlyAllowedFields(['kind', 'targetEmailHash', 'status', 'items', 'updatedAt', 'updatedBy']) &&
+        data.kind == 'emailInbox' &&
+        validStringLength(data, 'targetEmailHash', 1, 128) &&
+        data.status in ['active', 'revoked'] &&
+        data.items is map &&
+        data.items.size() <= 200 &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidAdminInviteDoc(data) {
+      return hasRequiredFields(['kind', 'emailHash', 'email', 'name', 'role', 'status']) &&
+        hasOnlyAllowedFields(['kind', 'emailHash', 'email', 'name', 'role', 'status', 'invitedBy', 'invitedAt', 'updatedAt']) &&
+        data.kind == 'adminInvite' &&
+        validStringLength(data, 'emailHash', 1, 128) &&
+        isValidEmail(data.email) &&
+        validStringLength(data, 'name', 0, 80) &&
+        data.role in ['owner', 'editor'] &&
+        data.status in ['pending', 'accepted', 'revoked'] &&
+        isOptionalString(data, 'invitedBy', 1, 128) &&
+        isValidOptionalTimestampOrIso(data, 'invitedAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidAccessGrant(data, grantId) {
+      return (grantId != 'admin_known_members_v1' || ('kind' in data && data.kind == 'knownMembersDirectory')) &&
+        (grantId != 'admin_member_groups_v1' || ('kind' in data && data.kind == 'memberGroupsDirectory')) &&
+        (grantId != 'admin_pending_invites_v1' || ('kind' in data && data.kind == 'pendingAdminInvitesDirectory')) &&
+        (
+          !('kind' in data)
+            ? (!isInternalDirectoryDoc(grantId) && isValidAccessGrantTripDoc(data))
+            : (
+              (data.kind == 'knownMembersDirectory' && isValidKnownMembersDirectory(data)) ||
+              (data.kind == 'memberGroupsDirectory' && isValidMemberGroupsDirectory(data)) ||
+              (data.kind == 'pendingAdminInvitesDirectory' && isValidPendingInvitesDirectory(data)) ||
+              (data.kind in ['participantInbox', 'memberInbox'] && isValidParticipantInbox(data)) ||
+              (data.kind == 'emailInbox' && isValidLegacyEmailInbox(data)) ||
+              (data.kind == 'adminInvite' && isValidAdminInviteDoc(data))
+            )
+        );
+    }
+
+    function isAccessGrantKindUnchanged() {
+      return !('kind' in resource.data)
+        ? !('kind' in request.resource.data)
+        : (
+          'kind' in request.resource.data &&
+          (
+            request.resource.data.kind == resource.data.kind ||
+            (
+              resource.data.kind in ['participantInbox', 'memberInbox'] &&
+              request.resource.data.kind in ['participantInbox', 'memberInbox']
+            )
+          )
+        );
+    }
+
+    function isValidUserEmailInbox(data, email) {
+      return hasRequiredFields(['kind', 'email', 'status', 'items']) &&
+        hasOnlyAllowedFields(['kind', 'email', 'status', 'items', 'updatedAt', 'updatedBy']) &&
+        data.kind == 'verifiedEmailInbox' &&
+        isValidEmail(data.email) &&
+        data.email == email &&
+        data.status in ['active', 'revoked'] &&
+        data.items is map &&
+        data.items.size() <= 200 &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isOptionalString(data, 'updatedBy', 1, 128);
+    }
+
+    function isValidUserShelf(data) {
+      return hasRequiredFields(['items']) &&
+        hasOnlyAllowedFields(['items', 'nickname', 'updatedAt']) &&
+        data.items is map &&
+        data.items.size() <= 200 &&
+        isOptionalString(data, 'nickname', 0, 40) &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidRoom(data) {
+      return hasRequiredFields(['tripId', 'status', 'capacity', 'members', 'accessIdHash']) &&
+        hasOnlyAllowedFields([
+          'schemaVersion', 'tripId', 'label', 'status', 'capacity', 'members',
+          'accessIdHash', 'joined', 'joinProof', 'createdAt', 'updatedAt', 'createdBy'
+        ]) &&
+        (!('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion == 2)) &&
+        validStringLength(data, 'tripId', 1, 80) &&
+        isOptionalString(data, 'label', 0, 80) &&
+        data.status in ['active', 'revoked', 'deleting'] &&
+        data.capacity is int &&
+        data.capacity >= 1 &&
+        data.capacity <= 50 &&
+        data.members is map &&
+        data.members.size() <= 50 &&
+        validStringLength(data, 'accessIdHash', 1, 128) &&
+        (!('joined' in data) || data.joined is bool) &&
+        isOptionalString(data, 'joinProof', 1, 128) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt') &&
+        isOptionalString(data, 'createdBy', 1, 128);
+    }
+
+    function isValidRoomSelfJoin() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return isSignedIn() &&
+        resource.data.status == 'active' &&
+        resource.data.members is map &&
+        resource.data.capacity is int &&
+        resource.data.capacity >= 1 &&
+        resource.data.capacity <= 50 &&
+        // src/firebase-sync.js sends { members.<uid>: true, joined: true, joinProof: sha256(accessId), updatedAt }.
+        affected.hasOnly(['members', 'joined', 'joinProof', 'updatedAt']) &&
+        !(request.auth.uid in resource.data.members) &&
+        'members' in request.resource.data &&
+        request.resource.data.members is map &&
+        request.resource.data.members.diff(resource.data.members).addedKeys().hasOnly([request.auth.uid]) &&
+        request.resource.data.members.diff(resource.data.members).removedKeys().size() == 0 &&
+        request.resource.data.members.diff(resource.data.members).changedKeys().size() == 0 &&
+        request.resource.data.members[request.auth.uid] == true &&
+        request.resource.data.members.size() == resource.data.members.size() + 1 &&
+        request.resource.data.members.size() <= resource.data.capacity &&
+        'joined' in request.resource.data &&
+        request.resource.data.joined == true &&
+        'joinProof' in request.resource.data &&
+        request.resource.data.joinProof is string &&
+        request.resource.data.joinProof == resource.data.accessIdHash &&
+        isValidRoom(request.resource.data);
+    }
+
+    function isValidParticipant(data) {
+      return hasRequiredFields(['nickname', 'lastActive']) &&
+        hasOnlyAllowedFields(['nickname', 'lastActive', 'joinedAt']) &&
+        validStringLength(data, 'nickname', 1, 40) &&
+        isValidTimestampOrIso(data.lastActive) &&
+        isValidOptionalTimestampOrIso(data, 'joinedAt');
+    }
+
+    function isValidExpense(data, expenseId) {
+      return hasRequiredFields(['amount', 'payer', 'category', 'createdAt', 'creatorUid']) &&
+        hasOnlyAllowedFields([
+          'id', 'amount', 'payer', 'category', 'note', 'comment',
+          'createdAt', 'creatorUid', 'splitMode', 'participantIds'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == expenseId && data.id.size() > 0 && data.id.size() <= 120)) &&
+        data.amount is int &&
+        data.amount > 0 &&
+        data.amount < 10000000 &&
+        validStringLength(data, 'payer', 1, 128) &&
+        validStringLength(data, 'category', 1, 20) &&
+        isOptionalString(data, 'note', 0, 120) &&
+        isOptionalString(data, 'comment', 0, 120) &&
+        isValidTimestampOrIso(data.createdAt) &&
+        validStringLength(data, 'creatorUid', 1, 128) &&
+        (!('splitMode' in data) || data.splitMode in ['equal', 'selected']) &&
+        (!('participantIds' in data) || (data.participantIds is list && data.participantIds.size() <= 50));
+    }
+
+    function isValidSuggestion(data, suggestionId) {
+      return hasRequiredFields(['title', 'creatorUid', 'creatorName', 'status']) &&
+        hasOnlyAllowedFields([
+          'id', 'title', 'mapQuery', 'mapUrl', 'comment',
+          'creatorUid', 'creatorName', 'status', 'likes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        (!('id' in data) || (data.id is string && data.id == suggestionId && data.id.size() >= 4 && data.id.size() <= 80)) &&
+        validStringLength(data, 'title', 1, 120) &&
+        isOptionalString(data, 'mapQuery', 0, 300) &&
+        (!('mapUrl' in data) || data.mapUrl == '' || isValidUrl(data.mapUrl)) &&
+        isOptionalString(data, 'comment', 0, 200) &&
+        validStringLength(data, 'creatorUid', 1, 128) &&
+        validStringLength(data, 'creatorName', 1, 40) &&
+        data.status in ['open', 'adopted', 'declined', 'withdrawn'] &&
+        (!('likes' in data) || (data.likes is map && data.likes.size() <= 50)) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt') &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidOwnLikeUpdate() {
+      let oldLikes = ('likes' in resource.data && resource.data.likes is map) ? resource.data.likes : {};
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'updatedAt']) &&
+        'likes' in request.resource.data &&
+        request.resource.data.likes is map &&
+        request.resource.data.likes.size() <= 50 &&
+        request.resource.data.likes.diff(oldLikes).affectedKeys().hasOnly([request.auth.uid]) &&
+        (
+          !(request.auth.uid in request.resource.data.likes) ||
+          (
+            resource.data.status != 'withdrawn' &&
+            request.resource.data.likes[request.auth.uid] is map &&
+            request.resource.data.likes[request.auth.uid].keys().hasAll(['name']) &&
+            request.resource.data.likes[request.auth.uid].keys().hasOnly(['name', 'at']) &&
+            validStringLength(request.resource.data.likes[request.auth.uid], 'name', 1, 40) &&
+            isValidOptionalTimestampOrIso(request.resource.data.likes[request.auth.uid], 'at')
+          )
+        );
+    }
+
+    function isValidSuggestionCreatorUpdate() {
+      return resource.data.creatorUid == request.auth.uid &&
+        areImmutableFieldsUnchanged(['id', 'creatorUid', 'creatorName', 'createdAt', 'likes']) &&
+        (
+          request.resource.data.status == 'withdrawn' ||
+          (resource.data.status == 'open' && request.resource.data.status == 'open')
+        );
+    }
+
+    function isValidSuggestionComment(data, suggestionId, commentId) {
+      return hasRequiredFields(['suggestionId', 'text', 'creatorUid', 'creatorName']) &&
+        hasOnlyAllowedFields(['id', 'suggestionId', 'text', 'creatorUid', 'creatorName', 'createdAt']) &&
+        (!('id' in data) || (data.id is string && data.id == commentId && data.id.size() >= 4 && data.id.size() <= 80)) &&
+        validStringLength(data, 'suggestionId', 1, 80) &&
+        data.suggestionId == suggestionId &&
+        validStringLength(data, 'text', 1, 200) &&
+        validStringLength(data, 'creatorUid', 1, 128) &&
+        validStringLength(data, 'creatorName', 1, 40) &&
+        isValidOptionalTimestampOrIso(data, 'createdAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Administrator whitelist (bootstrap initial owner via Admin SDK / Console)
+    match /admins/{uid} {
+      allow get: if isOwner() || (isSignedIn() && request.auth.uid == uid);
+      allow list: if isOwner() || isActiveAdmin();
+      allow create: if isOwner() && isValidAdminProfile(request.resource.data);
+      allow update: if (isOwner() && isValidAdminProfile(request.resource.data)) ||
+        (isActiveAdmin() && request.auth.uid == uid && isValidAdminStudioPrefsUpdate());
+      allow delete: if isOwner();
+    }
+
+    // Private admin drafts & planning notes
+    match /adminTrips/{tripId} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidAdminTrip(request.resource.data, tripId);
+      allow update: if isActiveAdmin() &&
+        isValidAdminTrip(request.resource.data, tripId) &&
+        isImmutableIfPresent('tripId');
+      allow delete: if isOwner();
+    }
+
+    // Published trips snapshot
+    match /publishedTrips/{tripId} {
+      allow get: if isActiveAdmin() || (isSignedIn() && resource.data.published == true);
+      allow list: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidPublishedTrip(request.resource.data, tripId);
+      allow update: if isActiveAdmin() &&
+        isValidPublishedTrip(request.resource.data, tripId) &&
+        isImmutableIfPresent('tripId');
+      allow delete: if isActiveAdmin();
+    }
+
+    // Immutable publication history (editors may append; only owners may modify/delete)
+    match /tripHistories/{tripId}/versions/{versionId} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidTripHistoryVersion(request.resource.data, tripId);
+      allow update: if isOwner() &&
+        isValidTripHistoryVersion(request.resource.data, tripId) &&
+        areImmutableFieldsUnchanged(['tripId', 'publishedAt', 'publishedBy']);
+      allow delete: if isOwner();
+    }
+
+    // Admin distribution ledger (participant app Tier 2 reads only when isAdmin == true)
+    match /adminDistributions/{distId} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidAdminDistribution(request.resource.data);
+      allow update: if isActiveAdmin() &&
+        isValidAdminDistribution(request.resource.data) &&
+        areImmutableFieldsUnchanged(['roomId', 'tripId', 'ledgerToken', 'accessId', 'grantId', 'createdAt', 'createdBy']);
+      allow delete: if isActiveAdmin();
+    }
+
+    // Access grants & internal admin directories (block non-admin access to directory docs)
+    match /accessGrants/{grantId} {
+      allow get: if isActiveAdmin() || (isSignedIn() && !isInternalDirectoryDoc(grantId));
+      allow list: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidAccessGrant(request.resource.data, grantId);
+      allow update: if isActiveAdmin() &&
+        isValidAccessGrant(request.resource.data, grantId) &&
+        isAccessGrantKindUnchanged() &&
+        isImmutableIfPresent('tripId') &&
+        isImmutableIfPresent('roomId') &&
+        isImmutableIfPresent('ledgerToken') &&
+        isImmutableIfPresent('createdAt') &&
+        isImmutableIfPresent('createdBy');
+      allow delete: if isActiveAdmin();
+    }
+
+    // Strict verified-email inbox (lowercase email doc ID)
+    match /userEmailInboxes/{email} {
+      allow get: if isActiveAdmin() || (
+        isGoogleUser() &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == email
+      );
+      allow list: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidUserEmailInbox(request.resource.data, email);
+      allow update: if isActiveAdmin() &&
+        isValidUserEmailInbox(request.resource.data, email) &&
+        isImmutableIfPresent('email');
+      allow delete: if isActiveAdmin();
+    }
+
+    // Per-user Google-linked trip shelf
+    match /userShelves/{uid} {
+      allow read: if isActiveAdmin() || (isGoogleUser() && request.auth.uid == uid);
+      allow create: if isGoogleUser() && request.auth.uid == uid && isValidUserShelf(request.resource.data);
+      allow update: if isGoogleUser() && request.auth.uid == uid && isValidUserShelf(request.resource.data);
+      allow delete: if isGoogleUser() && request.auth.uid == uid;
+    }
+
+    // Distribution rooms & collaborative subcollections
+    match /rooms/{roomId} {
+      allow get: if isActiveAdmin() || (
+        isSignedIn() &&
+        resource.data.members is map &&
+        request.auth.uid in resource.data.members &&
+        resource.data.members[request.auth.uid] == true
+      );
+      allow list: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidRoom(request.resource.data);
+      allow update: if (
+        isActiveAdmin() &&
+        isValidRoom(request.resource.data) &&
+        areImmutableFieldsUnchanged(['tripId', 'accessIdHash', 'createdAt', 'createdBy'])
+      ) || isValidRoomSelfJoin();
+      allow delete: if isActiveAdmin();
+
+      // Participant presence records
+      match /participants/{uid} {
+        allow read: if isActiveAdmin() || isRoomMember(roomId);
+        allow create: if (isActiveAdmin() || (isActiveRoomMember(roomId) && request.auth.uid == uid)) &&
+          isValidParticipant(request.resource.data);
+        allow update: if (isActiveAdmin() || (isActiveRoomMember(roomId) && request.auth.uid == uid)) &&
+          isValidParticipant(request.resource.data) &&
+          isImmutableIfPresent('joinedAt');
+        allow delete: if isActiveAdmin();
+      }
+
+      // Shared room expense ledger
+      match /expenses/{expenseId} {
+        allow read: if isActiveAdmin() || isRoomMember(roomId);
+        allow create: if isValidExpense(request.resource.data, expenseId) && (
+          isActiveAdmin() ||
+          (isActiveRoomMember(roomId) && request.resource.data.creatorUid == request.auth.uid)
+        );
+        allow update: if isValidExpense(request.resource.data, expenseId) && (
+          isActiveAdmin() ||
+          (
+            isActiveRoomMember(roomId) &&
+            isImmutableIfPresent('id') &&
+            isImmutableIfPresent('createdAt') &&
+            request.resource.data.creatorUid == resource.data.creatorUid
+          )
+        );
+        allow delete: if isActiveAdmin() || isActiveRoomMember(roomId);
+      }
+
+      // Participant spot suggestions
+      match /suggestions/{suggestionId} {
+        allow read: if isActiveAdmin() || isRoomMember(roomId);
+        allow create: if isValidSuggestion(request.resource.data, suggestionId) && (
+          isActiveAdmin() ||
+          (
+            isActiveRoomMember(roomId) &&
+            request.resource.data.creatorUid == request.auth.uid &&
+            request.resource.data.status == 'open' &&
+            (!('likes' in request.resource.data) || request.resource.data.likes.size() == 0)
+          )
+        );
+        allow update: if isValidSuggestion(request.resource.data, suggestionId) && (
+          (isActiveAdmin() && areImmutableFieldsUnchanged(['id', 'creatorUid', 'createdAt'])) ||
+          (isActiveRoomMember(roomId) && (isValidSuggestionCreatorUpdate() || isValidOwnLikeUpdate()))
+        );
+        allow delete: if isActiveAdmin() ||
+          (isActiveRoomMember(roomId) && resource.data.creatorUid == request.auth.uid);
+
+        // Discussion comments on a suggestion
+        match /comments/{commentId} {
+          allow read: if isActiveAdmin() || isRoomMember(roomId);
+          allow create: if isValidSuggestionComment(request.resource.data, suggestionId, commentId) && (
+            isActiveAdmin() ||
+            (
+              isActiveRoomMember(roomId) &&
+              request.resource.data.creatorUid == request.auth.uid &&
+              exists(/databases/$(database)/documents/rooms/$(roomId)/suggestions/$(suggestionId)) &&
+              get(/databases/$(database)/documents/rooms/$(roomId)/suggestions/$(suggestionId)).data.status != 'withdrawn'
+            )
+          );
+          allow update: if false;
+          allow delete: if isActiveAdmin() ||
+            (isActiveRoomMember(roomId) && resource.data.creatorUid == request.auth.uid);
+        }
+      }
+    }
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

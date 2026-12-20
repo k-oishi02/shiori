@@ -13,8 +13,18 @@ import {
   Loader2,
   AlertCircle,
   ExternalLink,
+  Route,
+  Lightbulb,
+  Heart,
 } from 'lucide-react';
-import type { AdminSession, AtmosphereMeta, GeoPoint, MapViewport, TripCard } from '../types/trip';
+import type {
+  AdminSession,
+  AtmosphereMeta,
+  GeoPoint,
+  MapViewport,
+  RoomSuggestion,
+  TripCard,
+} from '../types/trip';
 import {
   clearGoogleMapsApiKey,
   getStoredGoogleMapsApiKey,
@@ -24,6 +34,7 @@ import {
   SHIORI_PALE_MAP_STYLES,
 } from '../lib/googleMaps';
 import { saveAdminStudioPrefs } from '../lib/firestoreAdmin';
+import type { TravelMode } from '../lib/googleRoutes';
 import {
   fetchGooglePlaceDetails,
   formatDistanceLabel,
@@ -44,6 +55,14 @@ interface GoogleMapCanvasProps {
   addMode: boolean;
   searchPins: SearchPinItem[];
   hoveredSearchPinId: string | null;
+  suggestionPins: Array<{ suggestion: RoomSuggestion; point: GeoPoint }>;
+  travelMode: TravelMode;
+  routePath: Array<{ lat: number; lng: number }>;
+  routeLoading: boolean;
+  routeApiNotEnabled: boolean;
+  onChangeTravelMode: (mode: TravelMode) => void;
+  onAdoptSuggestion: (s: RoomSuggestion, target: 'day' | 'candidate') => void;
+  onDeclineSuggestion: (s: RoomSuggestion) => void;
   onHoverSearchPin: (id: string | null) => void;
   onToggleAddMode: () => void;
   onSelectCard: (cardId: string) => void;
@@ -117,6 +136,14 @@ export function GoogleMapCanvas({
   addMode,
   searchPins,
   hoveredSearchPinId,
+  suggestionPins,
+  travelMode,
+  routePath,
+  routeLoading,
+  routeApiNotEnabled,
+  onChangeTravelMode,
+  onAdoptSuggestion,
+  onDeclineSuggestion,
   onHoverSearchPin,
   onToggleAddMode,
   onSelectCard,
@@ -132,8 +159,10 @@ export function GoogleMapCanvas({
   const sdkRef = useRef<typeof google | null>(null);
   const overlaysRef = useRef<PinOverlayHandle[]>([]);
   const searchOverlaysRef = useRef<PinOverlayHandle[]>([]);
+  const suggestionOverlaysRef = useRef<PinOverlayHandle[]>([]);
   const routeCasingRef = useRef<google.maps.Polyline | null>(null);
   const routeLineRef = useRef<google.maps.Polyline | null>(null);
+  const [selectedSuggestion, setSelectedSuggestion] = useState<RoomSuggestion | null>(null);
 
   const [apiKey, setApiKey] = useState<string>(() => getStoredGoogleMapsApiKey());
   const [draftKey, setDraftKey] = useState<string>(() => getStoredGoogleMapsApiKey());
@@ -331,6 +360,8 @@ export function GoogleMapCanvas({
       overlaysRef.current = [];
       searchOverlaysRef.current.forEach((o) => o.setMap(null));
       searchOverlaysRef.current = [];
+      suggestionOverlaysRef.current.forEach((o) => o.setMap(null));
+      suggestionOverlaysRef.current = [];
       routeCasingRef.current?.setMap(null);
       routeLineRef.current?.setMap(null);
       mapRef.current = null;
@@ -353,26 +384,49 @@ export function GoogleMapCanvas({
     }
   }, [mapStyle, ready]);
 
-  // Update route color when atmosphere changes
+  // Update route polyline style (solid for real Google Routes, dashed for straight line)
   useEffect(() => {
     const line = routeLineRef.current;
     if (!line) return;
-    line.setOptions({
-      strokeColor: atmosphere.routeColor,
-      icons: [
-        {
-          icon: {
-            path: 'M 0,-1 0,1',
-            strokeOpacity: 0.95,
-            scale: 3,
-            strokeColor: atmosphere.routeColor,
+    if (travelMode === 'STRAIGHT') {
+      line.setOptions({
+        strokeColor: atmosphere.routeColor,
+        strokeOpacity: 0,
+        strokeWeight: 3.5,
+        icons: [
+          {
+            icon: {
+              path: 'M 0,-1 0,1',
+              strokeOpacity: 0.95,
+              scale: 3,
+              strokeColor: atmosphere.routeColor,
+            },
+            offset: '0',
+            repeat: '14px',
           },
-          offset: '0',
-          repeat: '14px',
-        },
-      ],
-    });
-  }, [atmosphere.routeColor]);
+        ],
+      });
+    } else {
+      line.setOptions({
+        strokeColor: atmosphere.routeColor,
+        strokeOpacity: 0.92,
+        strokeWeight: 4.5,
+        icons: [],
+      });
+    }
+  }, [atmosphere.routeColor, travelMode]);
+
+  // Apply real routePath or straight-line path
+  useEffect(() => {
+    if (!ready) return;
+    const fallbackPath = cards
+      .map((c) => geoByCardId[c.cardId])
+      .filter(Boolean)
+      .map((p) => ({ lat: p.lat, lng: p.lng }));
+    const activePath = routePath.length >= 2 ? routePath : fallbackPath;
+    routeCasingRef.current?.setPath(activePath);
+    routeLineRef.current?.setPath(activePath);
+  }, [routePath, cards, geoByCardId, ready]);
 
   // Render numbered HTML pins & polyline
   useEffect(() => {
@@ -428,11 +482,49 @@ export function GoogleMapCanvas({
       overlay.setMap(map);
       overlaysRef.current.push(overlay);
     });
-
-    const path = orderedPoints.map((p) => ({ lat: p.lat, lng: p.lng }));
-    routeCasingRef.current?.setPath(path);
-    routeLineRef.current?.setPath(path);
   }, [cards, geoByCardId, selectedCardId, atmosphere.pinColor, ready]);
+
+  // Render participant suggestion pins (amber lightbulb)
+  useEffect(() => {
+    const map = mapRef.current;
+    const sdk = sdkRef.current;
+    if (!map || !sdk || !ready) return;
+
+    suggestionOverlaysRef.current.forEach((o) => o.setMap(null));
+    suggestionOverlaysRef.current = [];
+
+    suggestionPins.forEach(({ suggestion, point }, idx) => {
+      const el = document.createElement('div');
+      el.className = 'shiori-suggestion-pin';
+      el.setAttribute('role', 'button');
+      el.setAttribute('aria-label', `提案: ${suggestion.title}`);
+
+      const bubble = document.createElement('div');
+      bubble.className = 'shiori-suggestion-pin-bubble';
+      bubble.textContent = '💡';
+      el.appendChild(bubble);
+
+      const label = document.createElement('div');
+      label.className = 'shiori-suggestion-pin-label';
+      label.textContent = suggestion.title;
+      el.appendChild(label);
+
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setPoiDetail(null);
+        setSelectedSuggestion(suggestion);
+      });
+
+      const overlay = createNumberedPinOverlay(
+        sdk,
+        { lat: point.lat, lng: point.lng },
+        el,
+        25 + idx
+      );
+      overlay.setMap(map);
+      suggestionOverlaysRef.current.push(overlay);
+    });
+  }, [suggestionPins, ready]);
 
   // Render temporary rose-pink comparison pins for chain-store area search
   useEffect(() => {
@@ -687,6 +779,76 @@ export function GoogleMapCanvas({
         </div>
       )}
 
+      {/* Participant Suggestion Pin Preview Pill */}
+      {selectedSuggestion && (
+        <div className="fixed bottom-7 left-1/2 z-30 -translate-x-1/2 animate-popover-in">
+          <div className="glass-panel-strong flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 px-4 py-3 text-slate-900">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+              <Lightbulb className="h-4 w-4" />
+            </div>
+            <div className="max-w-[220px]">
+              <div className="truncate text-xs font-bold text-slate-800">{selectedSuggestion.title}</div>
+              <div className="flex items-center gap-1.5 text-[10px] text-amber-800">
+                <span>{selectedSuggestion.creatorName}</span>
+                <span className="inline-flex items-center gap-0.5">
+                  <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
+                  {selectedSuggestion.likesCount}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onAdoptSuggestion(selectedSuggestion, 'day');
+                  setSelectedSuggestion(null);
+                }}
+                className="rounded-xl bg-[#6e7be2] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
+              >
+                日程へ採用
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onAdoptSuggestion(selectedSuggestion, 'candidate');
+                  setSelectedSuggestion(null);
+                }}
+                className="rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100"
+              >
+                候補へ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeclineSuggestion(selectedSuggestion);
+                  setSelectedSuggestion(null);
+                }}
+                className="rounded-xl bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-200"
+              >
+                見送り
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedSuggestion(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                aria-label="閉じる"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Routes API hint chip */}
+      {routeApiNotEnabled && travelMode !== 'STRAIGHT' && (
+        <div className="pointer-events-none fixed bottom-20 left-1/2 z-20 -translate-x-1/2">
+          <div className="glass-pill rounded-full border border-amber-200 bg-amber-50/95 px-4 py-1.5 text-[11px] font-semibold text-amber-900">
+            Google Cloud で <code>Routes API</code> を有効化すると実ルート＆移動時間を自動表示できます（月10,000回無料）
+          </div>
+        </div>
+      )}
+
       {/* Add-mode banner */}
       {addMode && ready && (
         <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 -translate-x-1/2">
@@ -717,6 +879,36 @@ export function GoogleMapCanvas({
               <MapPinPlus className="h-4 w-4" />
               <span>{addMode ? '追加モード中' : '地図クリックで追加'}</span>
             </button>
+
+            {/* Route Mode Switcher (Google Routes API Essentials) */}
+            <div className="glass-pill flex items-center gap-0.5 rounded-full p-1 text-[10px] font-bold">
+              {routeLoading ? (
+                <Loader2 className="ml-1.5 mr-1 h-3 w-3 animate-spin text-[#6e7be2]" />
+              ) : (
+                <Route className="ml-1.5 mr-1 h-3 w-3 text-slate-400" />
+              )}
+              {(
+                [
+                  { id: 'STRAIGHT', label: '直線' },
+                  { id: 'DRIVE', label: '車' },
+                  { id: 'TRANSIT', label: '電車' },
+                  { id: 'WALK', label: '徒歩' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onChangeTravelMode(m.id)}
+                  className={`rounded-full px-2 py-1 transition ${
+                    travelMode === m.id
+                      ? 'bg-[#6e7be2] text-white'
+                      : 'text-slate-600 hover:bg-[#f2f0fb]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
 
             <div className="glass-pill flex items-center gap-0.5 rounded-full p-1 text-[10px] font-bold">
               <Layers className="ml-1.5 mr-1 h-3 w-3 text-slate-400" />

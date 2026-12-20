@@ -351,6 +351,21 @@ export interface PendingAdminInvite {
   invitedBy?: string;
 }
 
+export interface RoomSuggestion {
+  id: string;
+  roomId: string;
+  roomLabel: string;
+  title: string;
+  comment?: string;
+  mapQuery?: string;
+  mapUrl?: string;
+  creatorUid: string;
+  creatorName: string;
+  status: 'open' | 'adopted' | 'declined' | 'withdrawn';
+  likesCount: number;
+  createdAt?: string;
+}
+
 export interface AdminSession {
   mode: 'cloud' | 'local';
   uid: string;
