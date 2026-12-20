@@ -151,6 +151,16 @@ describe('SHIORI Atmosphere & Typography Cards Experience', () => {
     assert.match(css, /html\[data-shiori-atmosphere="night"\]/, 'CSS must support night atmosphere');
     assert.match(css, /html\[data-shiori-atmosphere="classic"\]/, 'CSS must support classic atmosphere');
 
+    // Prevent white-on-white regression: night atmosphere must use dark ink and white surface
+    const nightBlockMatch = css.match(/html\[data-shiori-atmosphere="night"\]\s*\{([^}]*)\}/);
+    assert.ok(nightBlockMatch, 'night atmosphere custom property block must exist');
+    const nightInkMatch = nightBlockMatch[1].match(/--sh-ink:\s*(#[0-9a-fA-F]{6})/);
+    assert.ok(nightInkMatch, 'night atmosphere must define hex --sh-ink');
+    assert.notEqual(nightInkMatch[1].toLowerCase(), '#f8fafc', 'night atmosphere --sh-ink must not be light text');
+    assert.notEqual(nightInkMatch[1].toLowerCase(), '#ffffff', 'night atmosphere --sh-ink must not be white text');
+    assert.match(nightBlockMatch[1], /--sh-surface:\s*#ffffff\s*!important/i, 'night atmosphere must use light surface');
+    assert.doesNotMatch(css, /html\[data-shiori-atmosphere="night"\]\s+\.j-card-ttl/, 'night atmosphere must not force white card title text');
+
     // 1. Seamless road-trip timeline connection
     assert.match(css, /\.v2-travel-hint::before[\s\S]*?left:\s*-25px\s*!important/, 'Travel hint must align on -25px track');
     assert.match(css, /\.j-card:not\(\.checklist-card\):not\(\.expense-card\)::after[\s\S]*?left:\s*-25px\s*!important/, 'Card timeline must align on -25px track');

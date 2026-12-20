@@ -2247,39 +2247,27 @@ html[data-shiori-atmosphere="islands"] {
 
 html[data-shiori-atmosphere="night"] body {
   background:
-    radial-gradient(circle at 20% 12%, rgba(96, 165, 250, 0.22) 0%, transparent 42%),
-    radial-gradient(circle at 82% 24%, rgba(245, 158, 11, 0.14) 0%, transparent 45%),
-    radial-gradient(circle at 50% 72%, rgba(139, 92, 246, 0.14) 0%, transparent 52%),
-    linear-gradient(180deg, #0f172a 0%, #1e1b4b 50%, #090d16 100%) !important;
-  color: #f1f5f9 !important;
+    radial-gradient(circle at 18% 10%, rgba(79, 70, 229, 0.16) 0%, transparent 44%),
+    radial-gradient(circle at 86% 24%, rgba(245, 158, 11, 0.12) 0%, transparent 46%),
+    radial-gradient(circle at 48% 78%, rgba(99, 102, 241, 0.10) 0%, transparent 52%),
+    linear-gradient(180deg, #f3f5fc 0%, #eaeefc 48%, #e2e8f8 100%) !important;
+  color: #1e2438 !important;
   background-attachment: fixed !important;
 }
 html[data-shiori-atmosphere="night"] {
-  --sh-accent: #60a5fa !important;
-  --sh-accent-strong: #3b82f6 !important;
-  --sh-accent-soft: #1e293b !important;
-  --sh-primary-container: #1e293b !important;
-  --sh-on-primary-container: #93c5fd !important;
-  --sh-surface: rgba(30, 41, 59, 0.85) !important;
-  --sh-surface-soft: rgba(15, 23, 42, 0.75) !important;
-  --sh-line: rgba(255, 255, 255, 0.15) !important;
-  --sh-ink: #f8fafc !important;
-  --sh-text: #f8fafc !important;
-  --sh-muted: #94a3b8 !important;
-  --sh-tertiary-container: #2e1065 !important;
-  --sh-on-tertiary-container: #ddd6fe !important;
-}
-html[data-shiori-atmosphere="night"] .j-card {
-  background: rgba(30, 41, 59, 0.82) !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) !important;
-}
-html[data-shiori-atmosphere="night"] .j-card-ttl {
-  color: #f8fafc !important;
-}
-html[data-shiori-atmosphere="night"] .journey-strip {
-  background: rgba(30, 41, 59, 0.82) !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  --sh-accent: #4338ca !important;
+  --sh-accent-strong: #312e81 !important;
+  --sh-accent-soft: #e0e7ff !important;
+  --sh-primary-container: #dbe4ff !important;
+  --sh-on-primary-container: #232066 !important;
+  --sh-surface: #ffffff !important;
+  --sh-surface-soft: #eef2fb !important;
+  --sh-line: #cfd7ee !important;
+  --sh-ink: #1e2438 !important;
+  --sh-text: #1e2438 !important;
+  --sh-muted: #525d78 !important;
+  --sh-tertiary-container: #fef3c7 !important;
+  --sh-on-tertiary-container: #78350f !important;
 }
 
 html[data-shiori-atmosphere="classic"] body {
