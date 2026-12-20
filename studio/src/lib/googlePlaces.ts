@@ -1,6 +1,13 @@
 import type { GeoPoint, MapBoundsRect, PlaceSearchResult } from '../types/trip';
 import { inferBadgeFromGoogleTypes, isGoogleMapsLoaded } from './googleMaps';
 
+function buildGoogleMapsPlaceUrl(lat: number, lng: number, placeId?: string): string {
+  const base = `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`;
+  return placeId && !placeId.startsWith('txt-') && !placeId.startsWith('ctxt-')
+    ? `${base}&query_place_id=${encodeURIComponent(placeId)}`
+    : base;
+}
+
 export interface GooglePlaceDetail extends PlaceSearchResult {
   placeId: string;
   website?: string;
@@ -248,9 +255,7 @@ export async function searchGooglePlacesInArea(
           address: String(p.formattedAddress || '').replace(/^日本、\s*/, ''),
           lat,
           lng,
-          googleMapsUrl:
-            p.googleMapsURI ||
-            `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}&query_place_id=${encodeURIComponent(pid)}`,
+          googleMapsUrl: buildGoogleMapsPlaceUrl(lat, lng, pid),
           badge: inferBadgeFromGoogleTypes(p.types || []),
           source: 'gsi',
         });
@@ -306,7 +311,7 @@ export async function searchGooglePlacesInArea(
           address: String(item.formatted_address || '').replace(/^日本、\s*/, ''),
           lat,
           lng,
-          googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}&query_place_id=${encodeURIComponent(pid)}`,
+          googleMapsUrl: buildGoogleMapsPlaceUrl(lat, lng, pid),
           badge: inferBadgeFromGoogleTypes(item.types || []),
           source: 'gsi',
         });
@@ -359,9 +364,7 @@ export async function fetchGooglePlaceDetails(
           lat,
           lng,
           website: place.websiteURI || undefined,
-          googleMapsUrl:
-            place.googleMapsURI ||
-            `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}&query_place_id=${encodeURIComponent(placeId)}`,
+          googleMapsUrl: buildGoogleMapsPlaceUrl(lat, lng, placeId),
           phone: place.nationalPhoneNumber || undefined,
           badge: inferBadgeFromGoogleTypes(place.types || []),
           source: 'gsi',
@@ -411,9 +414,7 @@ export async function fetchGooglePlaceDetails(
           lat,
           lng,
           website: res.website || undefined,
-          googleMapsUrl:
-            res.url ||
-            `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}&query_place_id=${encodeURIComponent(placeId)}`,
+          googleMapsUrl: buildGoogleMapsPlaceUrl(lat, lng, placeId),
           phone: res.formatted_phone_number || undefined,
           badge: inferBadgeFromGoogleTypes(res.types || []),
           source: 'gsi',

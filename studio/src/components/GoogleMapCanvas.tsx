@@ -14,7 +14,7 @@ import {
   AlertCircle,
   ExternalLink,
 } from 'lucide-react';
-import type { AtmosphereMeta, GeoPoint, MapViewport, TripCard } from '../types/trip';
+import type { AdminSession, AtmosphereMeta, GeoPoint, MapViewport, TripCard } from '../types/trip';
 import {
   clearGoogleMapsApiKey,
   getStoredGoogleMapsApiKey,
@@ -23,6 +23,7 @@ import {
   saveGoogleMapsApiKey,
   SHIORI_PALE_MAP_STYLES,
 } from '../lib/googleMaps';
+import { saveAdminStudioPrefs } from '../lib/firestoreAdmin';
 import {
   fetchGooglePlaceDetails,
   formatDistanceLabel,
@@ -34,6 +35,7 @@ export interface SearchPinItem extends GooglePlaceDetail {
 }
 
 interface GoogleMapCanvasProps {
+  session: AdminSession;
   cards: TripCard[];
   geoByCardId: Record<string, GeoPoint>;
   selectedCardId: string | null;
@@ -106,6 +108,7 @@ function createNumberedPinOverlay(
 }
 
 export function GoogleMapCanvas({
+  session,
   cards,
   geoByCardId,
   selectedCardId,
@@ -138,7 +141,27 @@ export function GoogleMapCanvas({
   const [ready, setReady] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [keyModalOpen, setKeyModalOpen] = useState(false);
-  const [mapStyle, setMapStyle] = useState<MapStyleMode>('pale');
+  const [mapStyle, setMapStyle] = useState<MapStyleMode>(
+    () => session.studioPrefs?.mapStyle || 'pale'
+  );
+  const [syncedWithCloud, setSyncedWithCloud] = useState<boolean>(
+    Boolean(session.mode === 'cloud' && session.studioPrefs?.googleMapsApiKey)
+  );
+
+  // Sync cloud-saved Google Maps API key & map style when session prefs arrive
+  useEffect(() => {
+    if (session.mode !== 'cloud' || !session.studioPrefs) return;
+    const cloudKey = session.studioPrefs.googleMapsApiKey?.trim();
+    if (cloudKey && !apiKey) {
+      saveGoogleMapsApiKey(cloudKey);
+      setApiKey(cloudKey);
+      setDraftKey(cloudKey);
+      setSyncedWithCloud(true);
+    }
+    if (session.studioPrefs.mapStyle) {
+      setMapStyle(session.studioPrefs.mapStyle);
+    }
+  }, [session.mode, session.studioPrefs?.googleMapsApiKey, session.studioPrefs?.mapStyle]);
 
   // Native Google Maps POI click preview
   const [poiDetail, setPoiDetail] = useState<GooglePlaceDetail | null>(null);
@@ -478,6 +501,11 @@ export function GoogleMapCanvas({
     saveGoogleMapsApiKey(cleaned);
     setApiKey(cleaned);
     setKeyModalOpen(false);
+    if (session.mode === 'cloud') {
+      void saveAdminStudioPrefs(session.uid, { googleMapsApiKey: cleaned }).then((ok) => {
+        setSyncedWithCloud(ok && Boolean(cleaned));
+      });
+    }
     if (!cleaned) {
       setReady(false);
       onGoogleReadyChange(false);
@@ -494,7 +522,18 @@ export function GoogleMapCanvas({
     setReady(false);
     setErrorText(null);
     setKeyModalOpen(false);
+    setSyncedWithCloud(false);
+    if (session.mode === 'cloud') {
+      void saveAdminStudioPrefs(session.uid, { googleMapsApiKey: '' });
+    }
     onGoogleReadyChange(false);
+  };
+
+  const handleChangeMapStyle = (mode: MapStyleMode) => {
+    setMapStyle(mode);
+    if (session.mode === 'cloud') {
+      void saveAdminStudioPrefs(session.uid, { mapStyle: mode });
+    }
   };
 
   const mappedPoints = cards.map((c) => geoByCardId[c.cardId]).filter(Boolean);
@@ -691,7 +730,7 @@ export function GoogleMapCanvas({
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => setMapStyle(m.id)}
+                  onClick={() => handleChangeMapStyle(m.id)}
                   className={`rounded-full px-2 py-1 transition ${
                     mapStyle === m.id ? 'bg-[#6e7be2] text-white' : 'text-slate-600 hover:bg-[#f2f0fb]'
                   }`}
@@ -752,7 +791,14 @@ export function GoogleMapCanvas({
             className="glass-panel-strong mt-1 w-72 rounded-2xl p-4 space-y-2.5 animate-popover-in"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800">Google Maps APIキー</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-800">Google Maps APIキー</span>
+                {session.mode === 'cloud' && syncedWithCloud && (
+                  <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">
+                    同期中
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setKeyModalOpen(false)}

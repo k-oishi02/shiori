@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildCanonicalGoogleMapsUrl,
   extractCoordsFromMapUrl,
   geocodeCard,
   matchSeedLandmark,
@@ -61,6 +62,29 @@ describe('geocoder', () => {
     expect(pt).not.toBeNull();
     expect(pt?.lat).toBeCloseTo(35.4519, 3);
     expect(pt?.lng).toBeCloseTo(139.6479, 3);
+  });
+
+  it('never confuses Hakodate Kanemori Red Brick Warehouse with Yokohama Red Brick Warehouse', () => {
+    expect(matchSeedLandmark('金森赤レンガ倉庫')).toBeNull();
+    expect(matchSeedLandmark('北海道函館市末広町14-12 金森赤レンガ倉庫')).toBeNull();
+    expect(matchSeedLandmark('長崎中華街')).toBeNull();
+    expect(matchSeedLandmark('横浜赤レンガ倉庫')?.lat).toBeCloseTo(35.4524, 3);
+    expect(matchSeedLandmark('横浜中華街')?.lat).toBeCloseTo(35.4426, 3);
+  });
+
+  it('builds canonical Google Maps URLs with permanent coordinates and extracts them back', async () => {
+    const url = buildCanonicalGoogleMapsUrl(41.766912, 140.716885, 'ChIJ-hakodate');
+    expect(url).toContain('query=41.766912,140.716885');
+    expect(url).toContain('query_place_id=ChIJ-hakodate');
+    const pt = await geocodeCard({
+      cardId: 'hkd-01',
+      title: '金森赤レンガ倉庫',
+      mapQuery: '北海道函館市末広町14-12',
+      mapUrl: url,
+    });
+    expect(pt?.lat).toBeCloseTo(41.766912, 5);
+    expect(pt?.lng).toBeCloseTo(140.716885, 5);
+    expect(pt?.source).toBe('url');
   });
 
   it('parses GSI AddressSearch GeoJSON array responses', () => {

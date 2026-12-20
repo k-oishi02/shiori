@@ -2,7 +2,14 @@ import type { GeoPoint, PlaceSearchResult, TripCard } from '../types/trip';
 import { isGoogleMapsLoaded } from './googleMaps';
 import { geocodeWithGoogle, reverseGeocodeWithGoogle } from './googlePlaces';
 
-const GEO_CACHE_KEY = 'shiori_studio_geo_v3';
+const GEO_CACHE_KEY = 'shiori_studio_geo_v4';
+
+export function buildCanonicalGoogleMapsUrl(lat: number, lng: number, placeId?: string): string {
+  const base = `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`;
+  return placeId && !placeId.startsWith('txt-') && !placeId.startsWith('ctxt-')
+    ? `${base}&query_place_id=${encodeURIComponent(placeId)}`
+    : base;
+}
 
 export function normalizeGeocodeQuery(raw: string): string {
   const trimmed = String(raw || '').trim();
@@ -14,22 +21,22 @@ export function normalizeGeocodeQuery(raw: string): string {
   return stripped.length >= 2 ? stripped : trimmed;
 }
 
-// Built-in landmarks so sample itineraries render accurate map pins even offline
-// Keep more specific rules BEFORE broader area/station rules!
+// Built-in landmarks so sample itineraries render accurate map pins even offline.
+// Keep ALL patterns strictly unambiguous (require region/city qualifiers so Hakodate/Nagasaki/Kobe spots never match Yokohama).
 const SEED_LANDMARKS: Array<{ match: RegExp; lat: number; lng: number; name: string }> = [
   { match: /大船ルミネウィング|Penno\s*Penna/i, lat: 35.3529, lng: 139.5315, name: '大船ルミネウィング' },
   { match: /大船駅/, lat: 35.3541, lng: 139.5313, name: '大船駅' },
   { match: /横浜スカイビル|ポケモンセンターヨコハマ|マルイシティ横浜/, lat: 35.4645, lng: 139.6247, name: '横浜スカイビル' },
   { match: /そごう横浜/, lat: 35.4656, lng: 139.6249, name: 'そごう横浜' },
   { match: /パシフィコ横浜|文具女子博/, lat: 35.46, lng: 139.6353, name: 'パシフィコ横浜 展示ホール' },
-  { match: /大さん橋/, lat: 35.4519, lng: 139.6479, name: '横浜港大さん橋国際客船ターミナル' },
-  { match: /ピア赤レンガ|シーバス|横浜クルーズ/, lat: 35.4534, lng: 139.6451, name: 'ピア赤レンガ桟橋' },
-  { match: /赤レンガ/, lat: 35.4524, lng: 139.6429, name: '横浜赤レンガ倉庫' },
+  { match: /横浜港大さん橋|横浜大さん橋/, lat: 35.4519, lng: 139.6479, name: '横浜港大さん橋国際客船ターミナル' },
+  { match: /ピア赤レンガ|横浜クルーズ/, lat: 35.4534, lng: 139.6451, name: 'ピア赤レンガ桟橋' },
+  { match: /横浜赤レンガ/, lat: 35.4524, lng: 139.6429, name: '横浜赤レンガ倉庫' },
   { match: /アトレ竹芝|ウォーターズ竹芝/, lat: 35.656, lng: 139.763, name: 'アトレ竹芝' },
   { match: /竹芝客船ターミナル|竹芝桟橋/, lat: 35.6541, lng: 139.7627, name: '竹芝客船ターミナル' },
   { match: /横浜駅/, lat: 35.4658, lng: 139.6223, name: '横浜駅' },
   { match: /みなとみらい/, lat: 35.4574, lng: 139.6326, name: 'みなとみらい' },
-  { match: /中華街/, lat: 35.4426, lng: 139.6451, name: '横浜中華街' },
+  { match: /横浜中華街/, lat: 35.4426, lng: 139.6451, name: '横浜中華街' },
   { match: /東京駅/, lat: 35.6812, lng: 139.7671, name: '東京駅' },
   { match: /渋谷駅/, lat: 35.658, lng: 139.7016, name: '渋谷駅' },
   { match: /新宿駅/, lat: 35.6896, lng: 139.7006, name: '新宿駅' },
@@ -238,45 +245,53 @@ export async function geocodeCard(
 
   const rawQuery = String(card.mapQuery || card.title || '').trim();
   if (!rawQuery) return null;
+  const hasExplicitQuery = Boolean(card.mapQuery?.trim());
   const query = card.mapQuery?.trim() || normalizeGeocodeQuery(card.title || '') || rawQuery;
 
   const googleLoaded = isGoogleMapsLoaded();
-  const seedMatch =
-    (card.mapQuery ? matchSeedLandmark(card.mapQuery) : null) ||
-    (card.title ? matchSeedLandmark(card.title) : null);
+  const seedMatch = hasExplicitQuery
+    ? matchSeedLandmark(card.mapQuery!)
+    : card.title
+      ? matchSeedLandmark(card.title)
+      : null;
 
   const cacheKey = query.toLowerCase();
   const cache = readCache();
   const cached = cache[cacheKey];
   if (!forceRefresh && cached && !(googleLoaded && cached.source === 'seed')) {
-    // Reject cached outliers far away from a known verified landmark
-    if (seedMatch && Math.hypot(cached.lat - seedMatch.lat, cached.lng - seedMatch.lng) > 0.25) {
+    // Only guard legacy cards lacking an explicit mapQuery against distant wrong matches
+    if (
+      !hasExplicitQuery &&
+      seedMatch &&
+      Math.hypot(cached.lat - seedMatch.lat, cached.lng - seedMatch.lng) > 0.25
+    ) {
       // fall through to refresh
     } else {
       return { ...cached, source: cached.source || 'cache' };
     }
   }
 
-  // 1. Try Google Maps Geocoder first when SDK is loaded for highest accuracy
+  // 1. Try Google Maps Geocoder first when SDK is loaded.
+  // NEVER override Google Geocoder when the card has an explicit mapQuery/address!
   if (googleLoaded) {
     const fromGoogle = await geocodeWithGoogle(query);
     if (fromGoogle) {
-      const isOutlier =
+      const isLegacyOutlier =
+        !hasExplicitQuery &&
         seedMatch !== null &&
         Math.hypot(fromGoogle.lat - seedMatch.lat, fromGoogle.lng - seedMatch.lng) > 0.25;
-      if (!isOutlier) {
+      if (!isLegacyOutlier) {
         cache[cacheKey] = fromGoogle;
         writeCache(cache);
         return fromGoogle;
       }
-      // Reject distant wrong match (e.g. Aomori 横浜町 instead of 横浜大さん橋)
       cache[cacheKey] = seedMatch;
       writeCache(cache);
       return seedMatch;
     }
   }
 
-  // 2. Match built-in verified landmarks (prefer mapQuery before title so specific queries aren't shadowed)
+  // 2. Fallback to strictly unambiguous built-in landmarks when offline / no Google result
   if (seedMatch) {
     cache[cacheKey] = seedMatch;
     writeCache(cache);

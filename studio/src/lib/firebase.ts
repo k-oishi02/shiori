@@ -7,7 +7,8 @@ import {
   onAuthStateChanged,
   type User,
 } from 'firebase/auth';
-import { getFirestore, doc, getDoc } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import type { AdminStudioPrefs } from '../types/trip';
 
 // Matches SHIORI_app/src/admin.js Firebase project configuration
 export const firebaseConfig = {
@@ -26,12 +27,26 @@ export const db = getFirestore(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+async function sha256HexLocal(value: string): Promise<string> {
+  const data = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export interface PendingInviteHint {
+  email: string;
+  name: string;
+  role: 'owner' | 'editor';
+}
+
 export interface AdminAccessCheck {
   authorized: boolean;
   uid: string;
   email: string;
   name: string;
   role: 'owner' | 'editor';
+  studioPrefs?: AdminStudioPrefs | null;
+  pendingInvite?: PendingInviteHint | null;
 }
 
 export async function signInWithGoogle(): Promise<User> {
@@ -48,24 +63,90 @@ export function subscribeAuthState(callback: (user: User | null) => void): () =>
 }
 
 export async function checkAdminAccess(user: User): Promise<AdminAccessCheck> {
-  const snap = await getDoc(doc(db, 'admins', user.uid));
-  if (!snap.exists()) {
+  const adminRef = doc(db, 'admins', user.uid);
+  const snap = await getDoc(adminRef);
+  if (snap.exists() && snap.data()?.active === true) {
+    const data = snap.data() || {};
+    const role: 'owner' | 'editor' = data.role === 'owner' ? 'owner' : 'editor';
+    const rawPrefs = data.studioPrefs && typeof data.studioPrefs === 'object' ? data.studioPrefs : null;
+    const studioPrefs: AdminStudioPrefs | null = rawPrefs
+      ? {
+          googleMapsApiKey:
+            typeof rawPrefs.googleMapsApiKey === 'string' ? rawPrefs.googleMapsApiKey : undefined,
+          mapStyle:
+            rawPrefs.mapStyle === 'pale' || rawPrefs.mapStyle === 'roadmap' || rawPrefs.mapStyle === 'hybrid'
+              ? rawPrefs.mapStyle
+              : undefined,
+          updatedAt: typeof rawPrefs.updatedAt === 'string' ? rawPrefs.updatedAt : undefined,
+        }
+      : null;
     return {
-      authorized: false,
+      authorized: true,
       uid: user.uid,
       email: user.email || '',
-      name: user.displayName || user.email || 'Admin',
-      role: 'editor',
+      name: String(data.name || user.displayName || user.email || 'Admin'),
+      role,
+      studioPrefs,
     };
   }
-  const data = snap.data() || {};
-  const active = data.active === true;
-  const role: 'owner' | 'editor' = data.role === 'owner' ? 'owner' : 'editor';
+
+  // Option 4: Check if the signed-in Google account has a pending email invitation
+  const email = String(user.email || '').trim().toLowerCase();
+  if (email) {
+    try {
+      const inviteDocId = await sha256HexLocal(`shiori-admin-invite-v1:${email}`);
+      const inviteSnap = await getDoc(doc(db, 'accessGrants', inviteDocId));
+      if (inviteSnap.exists()) {
+        const invite = inviteSnap.data() || {};
+        if (invite.status === 'pending') {
+          const inviteRole: 'owner' | 'editor' = invite.role === 'owner' ? 'owner' : 'editor';
+          const inviteName = String(invite.name || user.displayName || email);
+          // Attempt self-activation if Firestore rules allow invited users to write admins/{uid}
+          try {
+            await setDoc(
+              adminRef,
+              {
+                active: true,
+                role: inviteRole,
+                name: inviteName,
+                email,
+                invitedBy: String(invite.invitedBy || ''),
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+            return {
+              authorized: true,
+              uid: user.uid,
+              email,
+              name: inviteName,
+              role: inviteRole,
+              studioPrefs: null,
+            };
+          } catch {
+            // Firestore rules require owner approval; surface 1-click owner approval link in AuthScreen
+            return {
+              authorized: false,
+              uid: user.uid,
+              email,
+              name: inviteName,
+              role: inviteRole,
+              pendingInvite: { email, name: inviteName, role: inviteRole },
+            };
+          }
+        }
+      }
+    } catch {
+      // Non-fatal; fall back to standard unauthorized state
+    }
+  }
+
   return {
-    authorized: active,
+    authorized: false,
     uid: user.uid,
     email: user.email || '',
-    name: String(data.name || user.displayName || user.email || 'Admin'),
-    role,
+    name: user.displayName || user.email || 'Admin',
+    role: 'editor',
+    pendingInvite: null,
   };
 }

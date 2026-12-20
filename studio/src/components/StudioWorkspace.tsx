@@ -23,7 +23,13 @@ import {
   createBlankCard,
   migrateTripToV2,
 } from '../lib/tripSchema';
-import { geocodeCard, reverseGeocode, saveManualGeoPoint } from '../lib/geocoder';
+import {
+  buildCanonicalGoogleMapsUrl,
+  extractCoordsFromMapUrl,
+  geocodeCard,
+  reverseGeocode,
+  saveManualGeoPoint,
+} from '../lib/geocoder';
 import {
   fetchGooglePlaceDetails,
   haversineDistanceKm,
@@ -223,6 +229,8 @@ export function StudioWorkspace({
           alreadyPublished: published,
           publish,
           adminUid: session.uid,
+          adminEmail: session.email,
+          adminName: session.name,
         });
         setTrip(res.trip);
         setPlanning(res.planning);
@@ -237,7 +245,14 @@ export function StudioWorkspace({
           updatedAt: new Date(),
           revision: res.version,
         });
-        onNotify(publish ? '参加者画面へ公開しました！' : '下書きを保存しました。', 'success');
+        onNotify(
+          publish
+            ? res.autoSyncedCreator
+              ? '参加者画面へ公開し、あなたのスマホにも自動同期しました！'
+              : '参加者画面へ公開しました！'
+            : '下書きを保存しました。',
+          'success'
+        );
       } catch (err) {
         onNotify(`${publish ? '公開' : '保存'}できませんでした: ${(err as Error).message}`, 'error');
       } finally {
@@ -316,9 +331,7 @@ export function StudioWorkspace({
       title: place.name,
       badge: rich.badge || 'SPOT',
       mapQuery: place.address || place.name,
-      mapUrl:
-        rich.googleMapsUrl ||
-        `https://www.google.com/maps/search/?api=1&query=${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+      mapUrl: buildCanonicalGoogleMapsUrl(place.lat, place.lng, rich.placeId),
       ...(rich.website ? { official: rich.website } : {}),
       ...(rich.phone ? { reservation: { phone: rich.phone } } : {}),
     });
@@ -351,9 +364,7 @@ export function StudioWorkspace({
       durationMinutes: 60,
       status: 'draft',
       mapQuery: place.address || place.name,
-      mapUrl:
-        rich.googleMapsUrl ||
-        `https://www.google.com/maps/search/?api=1&query=${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+      mapUrl: buildCanonicalGoogleMapsUrl(place.lat, place.lng, rich.placeId),
       ...(rich.website ? { official: rich.website } : {}),
     });
     if (!cand) return;
@@ -372,7 +383,7 @@ export function StudioWorkspace({
     const card = createBlankCard(activeDayKey, activeCards.length, {
       title: info.name,
       mapQuery: info.address || info.name,
-      mapUrl: `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`,
+      mapUrl: buildCanonicalGoogleMapsUrl(lat, lng),
     });
     const pt: GeoPoint = { lat, lng, displayName: info.address, source: 'manual' };
     setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
@@ -399,7 +410,15 @@ export function StudioWorkspace({
       const pt = await geocodeCard({ ...card, mapUrl: card.mapUrl }, { forceRefresh: true });
       if (pt) {
         setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
-        onNotify(`ピン位置を更新しました (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`, 'success');
+        // Permanently lock verified coordinates in mapUrl when none were embedded yet
+        if (!extractCoordsFromMapUrl(card.mapUrl)) {
+          const canonicalUrl = buildCanonicalGoogleMapsUrl(pt.lat, pt.lng);
+          updateActiveDayCards(
+            activeCards.map((c) => (c.cardId === card.cardId ? { ...c, mapUrl: canonicalUrl } : c)),
+            false
+          );
+        }
+        onNotify(`ピン位置を更新して固定しました (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`, 'success');
       } else {
         onNotify('位置を特定できませんでした。住所や施設名を入力してください。', 'info');
       }
@@ -471,6 +490,7 @@ export function StudioWorkspace({
     <div className="relative h-screen w-screen overflow-hidden">
       {/* 100% Full-Bleed Google Maps Canvas */}
       <GoogleMapCanvas
+        session={session}
         cards={activeCards}
         geoByCardId={geoByCardId}
         selectedCardId={selectedCardId}

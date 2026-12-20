@@ -1016,6 +1016,44 @@ export async function inboxGrantIdForUid(uid) {
     return sha256(`shiori-member-inbox-v1:${cleanUid}`);
 }
 
+export async function inboxGrantIdForEmail(email) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 254) return '';
+    return sha256(`shiori-email-inbox-v1:${cleanEmail}`);
+}
+
+async function redeemInboxDoc(db, grantDocId, addedSet) {
+    if (!grantDocId) return;
+    const inboxRef = doc(db, 'accessGrants', grantDocId);
+    let snap = null;
+    try {
+        snap = await getDocFromServer(inboxRef);
+    } catch (err) {
+        if (!String(err?.code || '').includes('permission-denied')) {
+            try { snap = await getDoc(inboxRef); } catch { snap = null; }
+        }
+    }
+    if (!snap?.exists()) return;
+    const rawItems = snap.data()?.items;
+    if (!rawItems || typeof rawItems !== 'object') return;
+    const latestByTrip = new Map();
+    Object.values(rawItems).forEach(entry => {
+        if (!entry || typeof entry !== 'object') return;
+        const tripId = String(entry.tripId || '').trim();
+        const accessId = normalizeAccessId(entry.accessId);
+        const ledgerToken = String(entry.ledgerToken || '').trim();
+        if (!/^[a-zA-Z0-9_-]{1,40}$/.test(tripId) || !ACCESS_ID_PATTERN.test(accessId) || !/^[A-Za-z0-9_-]{43}$/.test(ledgerToken)) return;
+        const ts = Date.parse(entry.sharedAt || '') || 0;
+        const prev = latestByTrip.get(tripId);
+        if (!prev || ts >= prev.ts) {
+            latestByTrip.set(tripId, { tripId, accessId, ledgerToken, grantId: String(entry.grantId || ''), ts });
+        }
+    });
+    for (const candidate of latestByTrip.values()) {
+        await redeemAndPersistCandidate(candidate, addedSet);
+    }
+}
+
 export async function syncAccountShelfFromCloud(force = false) {
     if (!force && Date.now() - lastInboxSyncAt < 5000) return { added: [] };
     if (inboxSyncPromise) return inboxSyncPromise;
@@ -1031,39 +1069,16 @@ export async function syncAccountShelfFromCloud(force = false) {
         const addedSet = new Set();
 
         // Tier 1: Direct member inbox (all users: anonymous & Google)
-        const inboxRef = doc(db, 'accessGrants', inboxId);
-        let snap = null;
-        try {
-            snap = await getDocFromServer(inboxRef);
-        } catch (err) {
-            if (!String(err?.code || '').includes('permission-denied')) {
-                try { snap = await getDoc(inboxRef); } catch { snap = null; }
-            }
-        }
-        if (snap?.exists()) {
-            const rawItems = snap.data()?.items;
-            if (rawItems && typeof rawItems === 'object') {
-                const latestByTrip = new Map();
-                Object.values(rawItems).forEach(entry => {
-                    if (!entry || typeof entry !== 'object') return;
-                    const tripId = String(entry.tripId || '').trim();
-                    const accessId = normalizeAccessId(entry.accessId);
-                    const ledgerToken = String(entry.ledgerToken || '').trim();
-                    if (!/^[a-zA-Z0-9_-]{1,40}$/.test(tripId) || !ACCESS_ID_PATTERN.test(accessId) || !/^[A-Za-z0-9_-]{43}$/.test(ledgerToken)) return;
-                    const ts = Date.parse(entry.sharedAt || '') || 0;
-                    const prev = latestByTrip.get(tripId);
-                    if (!prev || ts >= prev.ts) {
-                        latestByTrip.set(tripId, { tripId, accessId, ledgerToken, grantId: String(entry.grantId || ''), ts });
-                    }
-                });
-                for (const candidate of latestByTrip.values()) {
-                    await redeemAndPersistCandidate(candidate, addedSet);
-                }
-            }
+        await redeemInboxDoc(db, inboxId, addedSet);
+
+        // Tier 1.5: Direct Gmail inbox (Google-linked accounts receive shares without 12-char codes)
+        const isGoogleUser = Boolean(user && !user.isAnonymous);
+        if (isGoogleUser && user.email) {
+            const emailInboxId = await inboxGrantIdForEmail(user.email);
+            await redeemInboxDoc(db, emailInboxId, addedSet);
         }
 
         // Tier 2: Google-authenticated admins automatically pull all active published trips
-        const isGoogleUser = Boolean(user && !user.isAnonymous);
         let isAdmin = false;
         if (isGoogleUser) {
             isAdmin = await checkIsAdminUser(db, uid);

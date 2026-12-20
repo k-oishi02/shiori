@@ -134,6 +134,10 @@ describe('Google Account Upgrade & Multi-Device Shelf Sync', () => {
     const initSyncSection = syncJs.match(/export async function initSyncEngine[\s\S]*?const \{ roomRef \}/)?.[0] || '';
     assert.doesNotMatch(initSyncSection, /await signInAnonymously\(auth\)/, 'initSyncEngine must NOT unconditionally call signInAnonymously');
 
+    assert.match(syncJs, /export async function inboxGrantIdForEmail/, 'must export inboxGrantIdForEmail');
+    assert.match(syncJs, /shiori-email-inbox-v1:/, 'must derive deterministic email inbox doc IDs');
+    assert.match(syncJs, /redeemInboxDoc\(db, emailInboxId, addedSet\)/, 'must redeem email inbox in syncAccountShelfFromCloud');
+
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     assert.ok(html.includes('id="portal-account-bar"'), 'index.html must include #portal-account-bar');
     assert.ok(html.includes('id="btn-portal-google-sync"'), 'index.html must include #btn-portal-google-sync');

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { UserCheck, X } from 'lucide-react';
 import type {
   AdminSession,
   DistributionRecord,
@@ -11,15 +12,19 @@ import {
   signInWithGoogle,
   signOutAdmin,
   subscribeAuthState,
+  type PendingInviteHint,
 } from './lib/firebase';
 import {
   loadBundledSampleTrips,
   loadKnownMembers,
+  markAdminInviteAccepted,
+  saveAdminRole,
   saveLocalTripsMap,
   subscribeAdminTrips,
   subscribeDistributions,
   subscribePublishedTrips,
 } from './lib/firestoreAdmin';
+import { saveGoogleMapsApiKey } from './lib/googleMaps';
 import { parseTripImport } from './lib/tripSchema';
 import { AuthScreen } from './components/AuthScreen';
 import { MagazineHome } from './components/MagazineHome';
@@ -27,12 +32,37 @@ import { StudioWorkspace } from './components/StudioWorkspace';
 import { RolesDrawer } from './components/RolesDrawer';
 import { ToastStack, type ToastItem } from './components/ToastStack';
 
+interface ApprovalRequest {
+  uid: string;
+  email: string;
+  name: string;
+  role: 'owner' | 'editor';
+}
+
+function readApprovalRequestFromUrl(): ApprovalRequest | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const uid = params.get('approveUid')?.trim() || '';
+    const email = params.get('approveEmail')?.trim() || '';
+    const name = params.get('approveName')?.trim() || email.split('@')[0] || '共同編集者';
+    const role: 'owner' | 'editor' = params.get('approveRole') === 'owner' ? 'owner' : 'editor';
+    if (!uid || !email) return null;
+    return { uid, email, name, role };
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const [session, setSession] = useState<AdminSession | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authStatus, setAuthStatus] = useState('管理者アカウントを確認しています…');
   const [authError, setAuthError] = useState<string | null>(null);
   const [unauthorizedUid, setUnauthorizedUid] = useState<string | null>(null);
+  const [pendingInvite, setPendingInvite] = useState<PendingInviteHint | null>(null);
+  const [approvalRequest, setApprovalRequest] = useState<ApprovalRequest | null>(() =>
+    readApprovalRequestFromUrl()
+  );
 
   const [records, setRecords] = useState<Map<string, TripRecord>>(new Map());
   const [publishedIds, setPublishedIds] = useState<Set<string>>(new Set());
@@ -58,6 +88,7 @@ export function App() {
         setSession((prev) => (prev?.mode === 'local' ? prev : null));
         setAuthStatus('Googleアカウントでログインしてください。');
         setUnauthorizedUid(null);
+        setPendingInvite(null);
         setAuthLoading(false);
         return;
       }
@@ -69,15 +100,26 @@ export function App() {
         if (!access.authorized) {
           setSession(null);
           setUnauthorizedUid(access.uid);
-          setAuthStatus('管理者登録が確認できませんでした。');
+          setPendingInvite(access.pendingInvite || null);
+          setAuthStatus(
+            access.pendingInvite
+              ? '招待が見つかりました。オーナー承認待ちです。'
+              : '管理者登録が確認できませんでした。'
+          );
         } else {
           setUnauthorizedUid(null);
+          setPendingInvite(null);
+          // Option 3: Hydrate Google Maps API key from cloud account prefs automatically
+          if (access.studioPrefs?.googleMapsApiKey) {
+            saveGoogleMapsApiKey(access.studioPrefs.googleMapsApiKey);
+          }
           setSession({
             mode: 'cloud',
             uid: access.uid,
             email: access.email,
             name: access.name,
             role: access.role,
+            studioPrefs: access.studioPrefs || null,
           });
         }
       } catch (err) {
@@ -114,6 +156,34 @@ export function App() {
       unsubDist();
     };
   }, [session, notify]);
+
+  const clearApprovalQuery = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('approveUid');
+    url.searchParams.delete('approveEmail');
+    url.searchParams.delete('approveName');
+    url.searchParams.delete('approveRole');
+    window.history.replaceState({}, '', url.toString());
+    setApprovalRequest(null);
+  };
+
+  const handleApproveCollaborator = async () => {
+    if (!approvalRequest) return;
+    try {
+      await saveAdminRole({
+        uid: approvalRequest.uid,
+        name: approvalRequest.name,
+        email: approvalRequest.email,
+        role: approvalRequest.role,
+        active: true,
+      });
+      await markAdminInviteAccepted(approvalRequest.email);
+      notify(`${approvalRequest.name}（${approvalRequest.email}）を承認して有効化しました！`, 'success');
+      clearApprovalQuery();
+    } catch (err) {
+      notify(`承認できませんでした: ${(err as Error).message}`, 'error');
+    }
+  };
 
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
@@ -159,26 +229,23 @@ export function App() {
     setPublishedIds(new Set());
   };
 
-  const handleRecordUpdated = useCallback(
-    (updated: TripRecord) => {
-      setRecords((prev) => {
-        const next = new Map(prev);
-        next.set(updated.trip.tripId, updated);
-        if (updated.source === 'local') {
-          saveLocalTripsMap(next);
-        }
+  const handleRecordUpdated = useCallback((updated: TripRecord) => {
+    setRecords((prev) => {
+      const next = new Map(prev);
+      next.set(updated.trip.tripId, updated);
+      if (updated.source === 'local') {
+        saveLocalTripsMap(next);
+      }
+      return next;
+    });
+    if (updated.published) {
+      setPublishedIds((prev) => {
+        const next = new Set(prev);
+        next.add(updated.trip.tripId);
         return next;
       });
-      if (updated.published) {
-        setPublishedIds((prev) => {
-          const next = new Set(prev);
-          next.add(updated.trip.tripId);
-          return next;
-        });
-      }
-    },
-    []
-  );
+    }
+  }, []);
 
   const handleCreateTrip = (rec: TripRecord) => {
     handleRecordUpdated(rec);
@@ -249,6 +316,7 @@ export function App() {
           statusText={authStatus}
           loading={authLoading}
           unauthorizedUid={unauthorizedUid}
+          pendingInvite={pendingInvite}
           errorText={authError}
           onGoogleSignIn={() => void handleGoogleSignIn()}
           onEnterLocalMode={() => void handleEnterLocalMode()}
@@ -279,6 +347,33 @@ export function App() {
           onOpenRoles={() => setRolesOpen(true)}
           onSignOut={() => void handleSignOut()}
         />
+      )}
+
+      {/* Owner 1-click collaborator approval banner */}
+      {session?.mode === 'cloud' && session.role === 'owner' && approvalRequest && (
+        <div className="fixed top-4 left-1/2 z-[90] -translate-x-1/2 animate-popover-in">
+          <div className="glass-panel-strong flex flex-wrap items-center gap-3 rounded-2xl border border-[#d6cffb] px-4 py-3 text-xs text-[#3f326b]">
+            <UserCheck className="h-4 w-4 text-[#6e7be2]" />
+            <span>
+              <strong>{approvalRequest.name}</strong>（{approvalRequest.email} / {approvalRequest.role}）を共同編集者として承認しますか？
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleApproveCollaborator()}
+              className="rounded-xl bg-[#6e7be2] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
+            >
+              承認して有効化
+            </button>
+            <button
+              type="button"
+              onClick={clearApprovalQuery}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              aria-label="閉じる"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
       )}
 
       {session && (

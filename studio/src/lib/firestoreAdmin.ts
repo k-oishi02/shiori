@@ -25,8 +25,11 @@ import {
 } from './tripSchema';
 import type {
   AdminRoleRecord,
+  AdminStudioPrefs,
   DistributionRecord,
   KnownMember,
+  MemberGroup,
+  PendingAdminInvite,
   Planning,
   PublishHistoryEntry,
   Trip,
@@ -34,6 +37,8 @@ import type {
 } from '../types/trip';
 
 export const KNOWN_MEMBERS_DOC_ID = 'admin_known_members_v1';
+export const MEMBER_GROUPS_DOC_ID = 'admin_member_groups_v1';
+export const PENDING_INVITES_DOC_ID = 'admin_pending_invites_v1';
 const LOCAL_STORAGE_TRIPS_KEY = 'shiori_studio_local_trips_v1';
 const VALID_MEMBER_UID = /^[A-Za-z0-9_-]{6,128}$/;
 
@@ -64,11 +69,24 @@ function toDate(value: unknown): Date | null {
   return null;
 }
 
-export function randomToken(length = 12): string {
-  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
-  const bytes = new Uint8Array(length);
+export function normalizeEmail(email: string): string {
+  return String(email || '').trim().toLowerCase();
+}
+
+export function isValidEmail(email: string): boolean {
+  const clean = normalizeEmail(email);
+  return clean.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+}
+
+// Exact 43-char base64url token matching SHIORI_app/src/admin-ui.js & src/firebase-sync.js validator
+export function randomToken(): string {
+  const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+  let binary = '';
+  bytes.forEach((b) => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
 export function randomAccessId(): string {
@@ -87,6 +105,18 @@ export async function sha256Hex(value: string): Promise<string> {
   const data = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function computeEmailInboxGrantId(email: string): Promise<string> {
+  const clean = normalizeEmail(email);
+  if (!isValidEmail(clean)) throw new Error(`無効なメールアドレスです: ${email}`);
+  return sha256Hex(`shiori-email-inbox-v1:${clean}`);
+}
+
+export async function computeAdminInviteDocId(email: string): Promise<string> {
+  const clean = normalizeEmail(email);
+  if (!isValidEmail(clean)) throw new Error(`無効なメールアドレスです: ${email}`);
+  return sha256Hex(`shiori-admin-invite-v1:${clean}`);
 }
 
 export function participantAppUrl(): string {
@@ -203,6 +233,10 @@ export function subscribeDistributions(
               data.sharedMembers && typeof data.sharedMembers === 'object'
                 ? (data.sharedMembers as DistributionRecord['sharedMembers'])
                 : {},
+            sharedEmails:
+              data.sharedEmails && typeof data.sharedEmails === 'object'
+                ? (data.sharedEmails as DistributionRecord['sharedEmails'])
+                : {},
             createdAt: (data.createdAt as { seconds?: number } | null) || null,
             createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
           };
@@ -270,8 +304,10 @@ export async function saveOrPublishTrip(params: {
   alreadyPublished: boolean;
   publish: boolean;
   adminUid: string;
-}): Promise<{ version: string; trip: Trip; planning: Planning }> {
-  const { publish, adminUid, alreadyPublished, expectedVersion } = params;
+  adminEmail?: string;
+  adminName?: string;
+}): Promise<{ version: string; trip: Trip; planning: Planning; autoSyncedCreator?: boolean }> {
+  const { publish, adminUid, adminEmail, adminName, alreadyPublished, expectedVersion } = params;
   const cleanTrip = stripPlanningForPublication(params.trip);
   const cleanPlan = cleanPlanning(params.planning);
   const errors = validateTripDraft(cleanTrip, cleanPlan);
@@ -375,7 +411,48 @@ export async function saveOrPublishTrip(params: {
     tx.set(draftRef, draftData, { merge: true });
   });
 
-  return { version: revision, trip: cleanTrip, planning: cleanPlan };
+  // Option 1: Auto-sync newly published trip to the creator's own Google account shelf
+  let autoSyncedCreator = false;
+  if (publish) {
+    try {
+      let targetDist = activeDists[0];
+      if (!targetDist) {
+        targetDist = await createDistributionRoom({
+          trip: cleanTrip,
+          label: 'メンバー共有',
+          capacity: 15,
+          adminUid,
+        });
+      }
+      if (VALID_MEMBER_UID.test(adminUid)) {
+        await pushDistributionToMembers({
+          distribution: targetDist,
+          members: [
+            {
+              uid: adminUid,
+              nickname: adminName || '管理者',
+              lastTripId: tripId,
+              lastLabel: targetDist.label,
+              lastActiveMs: Date.now(),
+            },
+          ],
+          adminUid,
+        });
+      }
+      if (adminEmail && isValidEmail(adminEmail)) {
+        await pushDistributionToEmails({
+          distribution: targetDist,
+          recipients: [{ email: adminEmail, nickname: adminName || adminEmail.split('@')[0] }],
+          adminUid,
+        });
+      }
+      autoSyncedCreator = true;
+    } catch {
+      // Best-effort creator auto-sync; publication already succeeded
+    }
+  }
+
+  return { version: revision, trip: cleanTrip, planning: cleanPlan, autoSyncedCreator };
 }
 
 export async function createDistributionRoom(params: {
@@ -452,6 +529,7 @@ export async function createDistributionRoom(params: {
     status: 'active',
     capacity,
     sharedMembers: {},
+    sharedEmails: {},
   };
 
   if (params.selectedMembers?.length) {
@@ -544,6 +622,264 @@ export async function pushDistributionToMembers(params: {
   return targets.length;
 }
 
+// Option 2: Direct sharing via Gmail address (works even before recipient's first login!)
+export async function pushDistributionToEmails(params: {
+  distribution: DistributionRecord;
+  recipients: Array<{ email: string; nickname?: string }>;
+  adminUid: string;
+}): Promise<number> {
+  const { distribution, adminUid } = params;
+  const seen = new Set<string>();
+  const targets: Array<{ email: string; nickname: string; inboxId: string }> = [];
+  for (const r of params.recipients) {
+    const email = normalizeEmail(r.email);
+    if (!isValidEmail(email) || seen.has(email)) continue;
+    seen.add(email);
+    const inboxId = await computeEmailInboxGrantId(email);
+    targets.push({
+      email,
+      nickname: (r.nickname || email.split('@')[0]).trim().slice(0, 40),
+      inboxId,
+    });
+  }
+  if (!targets.length) throw new Error('有効なGmailアドレスを1件以上入力してください。');
+
+  const nowIso = new Date().toISOString();
+  const distRef = doc(db, 'adminDistributions', distribution.id);
+  const inboxRefs = targets.map((t) => doc(db, 'accessGrants', t.inboxId));
+
+  await runTransaction(db, async (tx) => {
+    const [distSnap, ...inboxSnaps] = await Promise.all([
+      tx.get(distRef),
+      ...inboxRefs.map((r) => tx.get(r)),
+    ]);
+    if (!distSnap.exists()) throw new Error('共有ルームが見つかりません。');
+    const distData = distSnap.data() || {};
+    if (distData.status !== 'active') throw new Error('有効な共有ルームのみ配信できます。');
+
+    const tripId = String(distData.tripId || distribution.tripId);
+    const ledgerToken = String(distData.ledgerToken || distribution.ledgerToken);
+    const accessId = String(distData.accessId || distribution.accessId);
+    const grantId = String(distData.grantId || distribution.grantId);
+    const label = String(distData.label || distribution.label || '').slice(0, 40);
+
+    const sharedEmails = {
+      ...(distData.sharedEmails || {}),
+    } as Record<string, { nickname: string; sharedAt: string }>;
+
+    targets.forEach((t, idx) => {
+      sharedEmails[t.email] = { nickname: t.nickname, sharedAt: nowIso };
+      const prev = inboxSnaps[idx].exists() ? (inboxSnaps[idx].data() || {}) : {};
+      const prevItems = (prev.items && typeof prev.items === 'object' ? prev.items : {}) as Record<string, unknown>;
+      tx.set(inboxRefs[idx], {
+        kind: 'emailInbox',
+        targetEmailHash: t.inboxId,
+        status: 'active',
+        items: {
+          ...prevItems,
+          [distribution.roomId]: {
+            tripId,
+            roomId: distribution.roomId,
+            ledgerToken,
+            accessId,
+            grantId,
+            label,
+            sharedAt: nowIso,
+          },
+        },
+        updatedAt: serverTimestamp(),
+        updatedBy: adminUid,
+      });
+    });
+
+    tx.update(distRef, { sharedEmails, updatedAt: serverTimestamp() });
+  });
+
+  return targets.length;
+}
+
+// Reusable member groups stored in accessGrants/admin_member_groups_v1
+export async function loadMemberGroups(): Promise<MemberGroup[]> {
+  try {
+    const snap = await getDoc(doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID));
+    if (!snap.exists()) return [];
+    const groups = snap.data()?.groups;
+    return Array.isArray(groups) ? (groups as MemberGroup[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveMemberGroups(groups: MemberGroup[], adminUid: string): Promise<void> {
+  await setDoc(
+    doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID),
+    {
+      kind: 'memberGroupsDirectory',
+      status: 'directory',
+      groups,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid,
+    },
+    { merge: true }
+  );
+}
+
+// Option 3: Sync Studio preferences (Google Maps API Key & Map Style) per admin account
+export async function loadAdminStudioPrefs(uid: string): Promise<AdminStudioPrefs | null> {
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    if (!snap.exists()) return null;
+    const raw = snap.data()?.studioPrefs;
+    if (!raw || typeof raw !== 'object') return null;
+    return raw as AdminStudioPrefs;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAdminStudioPrefs(
+  uid: string,
+  prefs: Partial<AdminStudioPrefs>
+): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    const prev = (snap.exists() && snap.data()?.studioPrefs && typeof snap.data()?.studioPrefs === 'object'
+      ? snap.data()?.studioPrefs
+      : {}) as Record<string, unknown>;
+    const merged: Record<string, unknown> = {
+      ...prev,
+      ...prefs,
+      updatedAt: new Date().toISOString(),
+    };
+    if (merged.googleMapsApiKey === undefined) delete merged.googleMapsApiKey;
+    if (merged.mapStyle === undefined) delete merged.mapStyle;
+    await setDoc(
+      doc(db, 'admins', uid),
+      { studioPrefs: merged, updatedAt: serverTimestamp() },
+      { merge: true }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Option 4: Co-editor invitations by Gmail address
+export async function loadPendingAdminInvites(): Promise<PendingAdminInvite[]> {
+  try {
+    const snap = await getDoc(doc(db, 'accessGrants', PENDING_INVITES_DOC_ID));
+    if (!snap.exists()) return [];
+    const items = (snap.data()?.items || {}) as Record<string, Record<string, unknown>>;
+    return Object.entries(items)
+      .map(([emailHash, d]) => ({
+        emailHash,
+        email: String(d.email || ''),
+        name: String(d.name || ''),
+        role: (d.role === 'owner' ? 'owner' : 'editor') as 'owner' | 'editor',
+        status: (d.status === 'accepted' ? 'accepted' : 'pending') as 'pending' | 'accepted',
+        invitedAt: toDate(d.invitedAt),
+        invitedBy: typeof d.invitedBy === 'string' ? d.invitedBy : undefined,
+      }))
+      .sort((a, b) => (b.invitedAt?.getTime() || 0) - (a.invitedAt?.getTime() || 0));
+  } catch {
+    return [];
+  }
+}
+
+export async function inviteAdminByEmail(params: {
+  email: string;
+  name: string;
+  role: 'owner' | 'editor';
+  invitedBy: string;
+}): Promise<PendingAdminInvite> {
+  const email = normalizeEmail(params.email);
+  if (!isValidEmail(email)) throw new Error('有効なGmailアドレスを入力してください。');
+  const emailHash = await computeAdminInviteDocId(email);
+  const name = params.name.trim() || email.split('@')[0];
+  const nowIso = new Date().toISOString();
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'accessGrants', emailHash), {
+    kind: 'adminInvite',
+    emailHash,
+    email,
+    name,
+    role: params.role,
+    status: 'pending',
+    invitedBy: params.invitedBy,
+    invitedAt: nowIso,
+    updatedAt: serverTimestamp(),
+  });
+
+  const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
+  const listSnap = await getDoc(listRef);
+  const prevItems = (listSnap.exists() && listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
+    ? listSnap.data()?.items
+    : {}) as Record<string, unknown>;
+  batch.set(listRef, {
+    kind: 'pendingAdminInvitesDirectory',
+    status: 'directory',
+    items: {
+      ...prevItems,
+      [emailHash]: {
+        email,
+        name,
+        role: params.role,
+        status: 'pending',
+        invitedBy: params.invitedBy,
+        invitedAt: nowIso,
+      },
+    },
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+
+  return {
+    emailHash,
+    email,
+    name,
+    role: params.role,
+    status: 'pending',
+    invitedAt: new Date(nowIso),
+    invitedBy: params.invitedBy,
+  };
+}
+
+export async function revokeAdminInvite(emailHash: string): Promise<void> {
+  const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
+  const listSnap = await getDoc(listRef);
+  const prevItems = (listSnap.exists() && listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
+    ? { ...listSnap.data()?.items }
+    : {}) as Record<string, unknown>;
+  delete prevItems[emailHash];
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'accessGrants', emailHash), { status: 'revoked', updatedAt: serverTimestamp() }, { merge: true });
+  batch.set(listRef, { items: prevItems, updatedAt: serverTimestamp() }, { merge: true });
+  await batch.commit();
+}
+
+export async function markAdminInviteAccepted(email: string): Promise<void> {
+  const clean = normalizeEmail(email);
+  if (!isValidEmail(clean)) return;
+  try {
+    const emailHash = await computeAdminInviteDocId(clean);
+    const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
+    const listSnap = await getDoc(listRef);
+    const prevItems = (listSnap.exists() && listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
+      ? { ...listSnap.data()?.items }
+      : {}) as Record<string, Record<string, unknown>>;
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'accessGrants', emailHash), { status: 'accepted', updatedAt: serverTimestamp() }, { merge: true });
+    if (prevItems[emailHash]) {
+      prevItems[emailHash] = { ...prevItems[emailHash], status: 'accepted' };
+      batch.set(listRef, { items: prevItems, updatedAt: serverTimestamp() }, { merge: true });
+    }
+    await batch.commit();
+  } catch {
+    // Best-effort invite state cleanup
+  }
+}
+
 export async function loadPublishHistory(tripId: string): Promise<PublishHistoryEntry[]> {
   const q = query(
     collection(db, 'tripHistories', tripId, 'versions'),
@@ -582,6 +918,7 @@ export async function loadAdminRoles(): Promise<AdminRoleRecord[]> {
 export async function saveAdminRole(role: {
   uid: string;
   name: string;
+  email?: string;
   role: 'owner' | 'editor';
   active: boolean;
 }): Promise<void> {
@@ -591,6 +928,7 @@ export async function saveAdminRole(role: {
     doc(db, 'admins', cleanUid),
     {
       name: role.name.trim() || 'Admin',
+      ...(role.email ? { email: normalizeEmail(role.email) } : {}),
       role: role.role,
       active: role.active,
       updatedAt: serverTimestamp(),

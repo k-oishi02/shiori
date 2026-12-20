@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Map, Copy, Check, LogIn, Sparkles, FolderOpen } from 'lucide-react';
+import { Map, Copy, Check, LogIn, Sparkles, FolderOpen, MailCheck } from 'lucide-react';
+import type { PendingInviteHint } from '../lib/firebase';
 
 interface AuthScreenProps {
   statusText: string;
   loading: boolean;
   unauthorizedUid: string | null;
+  pendingInvite?: PendingInviteHint | null;
   errorText: string | null;
   onGoogleSignIn: () => void;
   onEnterLocalMode: () => void;
@@ -14,11 +16,13 @@ export function AuthScreen({
   statusText,
   loading,
   unauthorizedUid,
+  pendingInvite,
   errorText,
   onGoogleSignIn,
   onEnterLocalMode,
 }: AuthScreenProps) {
   const [copied, setCopied] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
 
   const handleCopyUid = async () => {
     if (!unauthorizedUid) return;
@@ -28,6 +32,24 @@ export function AuthScreen({
       setTimeout(() => setCopied(false), 1800);
     } catch {
       // Fallback ignored
+    }
+  };
+
+  const handleCopyApprovalLink = async () => {
+    if (!unauthorizedUid || !pendingInvite) return;
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.hash = '';
+    url.searchParams.set('approveUid', unauthorizedUid);
+    url.searchParams.set('approveEmail', pendingInvite.email);
+    url.searchParams.set('approveName', pendingInvite.name);
+    url.searchParams.set('approveRole', pendingInvite.role);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setInviteCopied(true);
+      setTimeout(() => setInviteCopied(false), 2000);
+    } catch {
+      // ignore
     }
   };
 
@@ -68,7 +90,27 @@ export function AuthScreen({
           )}
         </div>
 
-        {unauthorizedUid && (
+        {pendingInvite && unauthorizedUid && (
+          <div className="mt-4 rounded-2xl border border-[#d6cffb] bg-[#f4f2ff] p-4 text-xs text-[#3f326b]">
+            <div className="flex items-center gap-1.5 font-bold">
+              <MailCheck className="h-4 w-4 text-[#6e7be2]" />
+              共同編集の招待が見つかりました！
+            </div>
+            <p className="mt-1.5 leading-relaxed text-[#584b86]">
+              <strong>{pendingInvite.name}</strong>（{pendingInvite.email} / {pendingInvite.role}）宛の招待が確認できました。下の承認リンクをオーナーへ送って有効化してもらってください。
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleCopyApprovalLink()}
+              className="mt-3 flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[#6e7be2] text-xs font-bold text-white transition hover:bg-[#5c6ad8]"
+            >
+              {inviteCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {inviteCopied ? '承認リンクをコピーしました！' : 'オーナー承認リンクをコピー'}
+            </button>
+          </div>
+        )}
+
+        {unauthorizedUid && !pendingInvite && (
           <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-950">
             <p className="font-bold">管理者アカウントの登録が必要です</p>
             <p className="mt-1 leading-relaxed text-amber-800">

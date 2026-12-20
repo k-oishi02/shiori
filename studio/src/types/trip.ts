@@ -261,6 +261,7 @@ export interface DistributionRecord {
   status: string;
   capacity: number;
   sharedMembers?: Record<string, { nickname?: string; sharedAt?: string }>;
+  sharedEmails?: Record<string, { nickname?: string; sharedAt?: string }>;
   createdAt?: { seconds?: number } | null;
   createdBy?: string;
   participantCount?: number;
@@ -323,12 +324,40 @@ export interface PlaceSearchResult {
   placeId?: string;
 }
 
+export interface AdminStudioPrefs {
+  googleMapsApiKey?: string;
+  mapStyle?: 'pale' | 'roadmap' | 'hybrid';
+  updatedAt?: string;
+}
+
+export interface MemberGroupMember {
+  email: string;
+  nickname: string;
+}
+
+export interface MemberGroup {
+  id: string;
+  name: string;
+  members: MemberGroupMember[];
+}
+
+export interface PendingAdminInvite {
+  emailHash: string;
+  email: string;
+  name: string;
+  role: 'owner' | 'editor';
+  status: 'pending' | 'accepted';
+  invitedAt: Date | null;
+  invitedBy?: string;
+}
+
 export interface AdminSession {
   mode: 'cloud' | 'local';
   uid: string;
   email: string;
   name: string;
   role: 'owner' | 'editor';
+  studioPrefs?: AdminStudioPrefs | null;
 }
 
 export function resolveAtmosphere(theme?: Partial<TripTheme>): AtmosphereMeta {
