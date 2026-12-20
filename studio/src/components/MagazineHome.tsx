@@ -130,7 +130,7 @@ export function MagazineHome({
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f6f8] text-slate-900">
+    <div className="min-h-screen bg-[#f7f6fb] text-slate-800">
       <input
         ref={fileRef}
         type="file"
@@ -147,7 +147,7 @@ export function MagazineHome({
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/82 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-slate-900 text-white shadow-sm">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#6e7be2] text-white shadow-[0_6px_18px_rgba(110,123,226,0.28)]">
               <Sparkles className="h-5 w-5" />
             </div>
             <div>
@@ -191,7 +191,7 @@ export function MagazineHome({
             <button
               type="button"
               onClick={() => setNewSheetOpen(true)}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-slate-900 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#6e7be2] px-4 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(110,123,226,0.26)] transition hover:bg-[#5c6ad8]"
             >
               <Plus className="h-4 w-4" />
               <span>新しい旅</span>
@@ -238,8 +238,8 @@ export function MagazineHome({
                 onClick={() => setFilter(tab.id)}
                 className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                   filter === tab.id
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'bg-white text-slate-600 ring-1 ring-slate-200/80 hover:bg-slate-50'
+                    ? 'bg-[#6e7be2] text-white shadow-sm'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200/80 hover:bg-[#f2f0fb]'
                 }`}
               >
                 {tab.label}
@@ -290,7 +290,7 @@ export function MagazineHome({
               <button
                 type="button"
                 onClick={() => setNewSheetOpen(true)}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-slate-900 px-5 text-sm font-semibold text-white hover:bg-slate-800"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#6e7be2] px-5 text-sm font-semibold text-white hover:bg-[#5c6ad8]"
               >
                 <Plus className="h-4 w-4" />
                 新しい旅を作る
@@ -313,30 +313,39 @@ export function MagazineHome({
                   onClick={() => onOpenTrip(trip.tripId)}
                   className="group flex cursor-pointer flex-col overflow-hidden rounded-[24px] bg-white shadow-[0_8px_28px_rgba(15,23,42,0.06)] ring-1 ring-slate-900/6 transition duration-200 hover:-translate-y-1 hover:shadow-[0_18px_42px_rgba(15,23,42,0.12)]"
                 >
-                  {/* Magazine Cover */}
+                  {/* Soft Pastel Magazine Cover */}
                   <div
-                    className="relative flex aspect-[16/10] flex-col justify-between overflow-hidden p-5 text-white"
-                    style={{ background: meta.coverGradient }}
+                    className="relative flex aspect-[16/10] flex-col justify-between overflow-hidden border-b p-5"
+                    style={{ background: meta.coverGradient, borderColor: meta.softBorder }}
                   >
                     <div
-                      className="pointer-events-none absolute -top-12 -right-12 h-40 w-40 rounded-full opacity-25 blur-2xl"
+                      className="pointer-events-none absolute -top-12 -right-12 h-40 w-40 rounded-full opacity-55 blur-2xl"
                       style={{ background: '#ffffff' }}
                     />
                     <div className="relative flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/18 px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md">
+                      <span
+                        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md"
+                        style={{ background: meta.coverBadgeBg, color: meta.coverInk }}
+                      >
                         <span
-                          className={`h-1.5 w-1.5 rounded-full ${isPub ? 'bg-emerald-300' : 'bg-amber-300'}`}
+                          className={`h-1.5 w-1.5 rounded-full ${isPub ? 'bg-emerald-400' : 'bg-amber-400'}`}
                         />
                         {trip.archived ? 'アーカイブ' : isPub ? '公開中' : '下書き'}
                       </span>
-                      <span className="rounded-full bg-black/20 px-2.5 py-1 text-[10px] font-bold tracking-wider uppercase backdrop-blur-md">
+                      <span
+                        className="rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wider uppercase backdrop-blur-md"
+                        style={{ background: meta.coverBadgeBg, color: meta.coverSubInk }}
+                      >
                         {meta.en}
                       </span>
                     </div>
 
                     <div className="relative">
                       {trip.startDate && (
-                        <div className="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-white/85">
+                        <div
+                          className="tabular-time mb-1 inline-flex items-center gap-1 text-[11px] font-semibold"
+                          style={{ color: meta.coverSubInk }}
+                        >
                           <Calendar className="h-3 w-3" />
                           <span>
                             {trip.startDate}
@@ -344,11 +353,16 @@ export function MagazineHome({
                           </span>
                         </div>
                       )}
-                      <h2 className="font-editorial line-clamp-2 text-[22px] font-bold leading-snug tracking-tight drop-shadow-sm">
+                      <h2
+                        className="line-clamp-2 text-[20px] font-bold leading-snug tracking-tight"
+                        style={{ color: meta.coverInk }}
+                      >
                         {trip.title}
                       </h2>
                       {trip.subtitle && (
-                        <p className="mt-1 line-clamp-1 text-xs text-white/85">{trip.subtitle}</p>
+                        <p className="mt-1 line-clamp-1 text-xs" style={{ color: meta.coverSubInk }}>
+                          {trip.subtitle}
+                        </p>
                       )}
                     </div>
                   </div>
@@ -425,19 +439,24 @@ export function MagazineHome({
                 </button>
               </div>
 
-              {/* Live Cover Preview */}
-              <div
-                className="flex aspect-[16/9] flex-col justify-end rounded-2xl p-4 text-white shadow-inner"
-                style={{ background: resolveAtmosphere({ atmosphere: newAtmosphere }).coverGradient }}
-              >
-                <span className="text-[11px] text-white/80">
-                  {newStart}
-                  {newEnd && newEnd !== newStart ? ` 〜 ${newEnd}` : ''}
-                </span>
-                <div className="font-editorial text-xl font-bold leading-tight">
-                  {newTitle.trim() || '新しい旅のしおり'}
-                </div>
-              </div>
+              {/* Live Pastel Cover Preview */}
+              {(() => {
+                const previewMeta = resolveAtmosphere({ atmosphere: newAtmosphere });
+                return (
+                  <div
+                    className="flex aspect-[16/9] flex-col justify-end rounded-2xl border p-4 shadow-inner"
+                    style={{ background: previewMeta.coverGradient, borderColor: previewMeta.softBorder }}
+                  >
+                    <span className="tabular-time text-[11px] font-semibold" style={{ color: previewMeta.coverSubInk }}>
+                      {newStart}
+                      {newEnd && newEnd !== newStart ? ` 〜 ${newEnd}` : ''}
+                    </span>
+                    <div className="text-[19px] font-bold leading-tight tracking-tight" style={{ color: previewMeta.coverInk }}>
+                      {newTitle.trim() || '新しい旅のしおり'}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="space-y-4">
                 <div>
@@ -488,7 +507,7 @@ export function MagazineHome({
                         onClick={() => setNewAtmosphere(item.id)}
                         className={`flex flex-col items-center gap-1.5 rounded-2xl p-2 text-[10px] font-semibold transition ${
                           newAtmosphere === item.id
-                            ? 'bg-slate-900/6 ring-2 ring-slate-900'
+                            ? 'bg-[#f2f0fb] ring-2 ring-[#6e7be2]'
                             : 'hover:bg-slate-100'
                         }`}
                       >
@@ -514,7 +533,7 @@ export function MagazineHome({
               </button>
               <button
                 type="submit"
-                className="flex-1 rounded-2xl bg-slate-900 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+                className="flex-1 rounded-2xl bg-[#6e7be2] py-2.5 text-sm font-semibold text-white hover:bg-[#5c6ad8]"
               >
                 マップで編集 →
               </button>

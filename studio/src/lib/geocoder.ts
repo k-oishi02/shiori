@@ -2,7 +2,17 @@ import type { GeoPoint, PlaceSearchResult, TripCard } from '../types/trip';
 import { isGoogleMapsLoaded } from './googleMaps';
 import { geocodeWithGoogle, reverseGeocodeWithGoogle } from './googlePlaces';
 
-const GEO_CACHE_KEY = 'shiori_studio_geo_v2';
+const GEO_CACHE_KEY = 'shiori_studio_geo_v3';
+
+export function normalizeGeocodeQuery(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const stripped = trimmed
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped.length >= 2 ? stripped : trimmed;
+}
 
 // Built-in landmarks so sample itineraries render accurate map pins even offline
 // Keep more specific rules BEFORE broader area/station rules!
@@ -226,35 +236,51 @@ export async function geocodeCard(
   const fromUrl = extractCoordsFromMapUrl(card.mapUrl);
   if (fromUrl) return fromUrl;
 
-  const query = String(card.mapQuery || card.title || '').trim();
-  if (!query) return null;
+  const rawQuery = String(card.mapQuery || card.title || '').trim();
+  if (!rawQuery) return null;
+  const query = card.mapQuery?.trim() || normalizeGeocodeQuery(card.title || '') || rawQuery;
 
   const googleLoaded = isGoogleMapsLoaded();
+  const seedMatch =
+    (card.mapQuery ? matchSeedLandmark(card.mapQuery) : null) ||
+    (card.title ? matchSeedLandmark(card.title) : null);
+
   const cacheKey = query.toLowerCase();
   const cache = readCache();
   const cached = cache[cacheKey];
   if (!forceRefresh && cached && !(googleLoaded && cached.source === 'seed')) {
-    return { ...cached, source: cached.source || 'cache' };
+    // Reject cached outliers far away from a known verified landmark
+    if (seedMatch && Math.hypot(cached.lat - seedMatch.lat, cached.lng - seedMatch.lng) > 0.25) {
+      // fall through to refresh
+    } else {
+      return { ...cached, source: cached.source || 'cache' };
+    }
   }
 
   // 1. Try Google Maps Geocoder first when SDK is loaded for highest accuracy
   if (googleLoaded) {
     const fromGoogle = await geocodeWithGoogle(query);
     if (fromGoogle) {
-      cache[cacheKey] = fromGoogle;
+      const isOutlier =
+        seedMatch !== null &&
+        Math.hypot(fromGoogle.lat - seedMatch.lat, fromGoogle.lng - seedMatch.lng) > 0.25;
+      if (!isOutlier) {
+        cache[cacheKey] = fromGoogle;
+        writeCache(cache);
+        return fromGoogle;
+      }
+      // Reject distant wrong match (e.g. Aomori 横浜町 instead of 横浜大さん橋)
+      cache[cacheKey] = seedMatch;
       writeCache(cache);
-      return fromGoogle;
+      return seedMatch;
     }
   }
 
   // 2. Match built-in verified landmarks (prefer mapQuery before title so specific queries aren't shadowed)
-  const fromSeed =
-    (card.mapQuery ? matchSeedLandmark(card.mapQuery) : null) ||
-    (card.title ? matchSeedLandmark(card.title) : null);
-  if (fromSeed) {
-    cache[cacheKey] = fromSeed;
+  if (seedMatch) {
+    cache[cacheKey] = seedMatch;
     writeCache(cache);
-    return fromSeed;
+    return seedMatch;
   }
 
   // 3. Fallback to GSI AddressSearch

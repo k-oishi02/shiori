@@ -351,13 +351,13 @@ export function GoogleMapCanvas({
 
       const bubble = document.createElement('div');
       bubble.className = 'shiori-pin-bubble';
-      bubble.style.background = isActive ? '#0f172a' : atmosphere.pinColor;
+      bubble.style.background = isActive ? '#6e7be2' : atmosphere.pinColor;
       bubble.textContent = String(index + 1).padStart(2, '0');
       el.appendChild(bubble);
 
       const dot = document.createElement('div');
       dot.className = 'shiori-pin-dot';
-      dot.style.background = isActive ? '#0f172a' : atmosphere.pinColor;
+      dot.style.background = isActive ? '#6e7be2' : atmosphere.pinColor;
       el.appendChild(dot);
 
       const label = document.createElement('div');
@@ -436,7 +436,7 @@ export function GoogleMapCanvas({
             className="glass-panel-strong w-full max-w-[440px] rounded-[28px] p-7 text-slate-900 animate-popover-in"
           >
             <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-slate-900 text-white">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#6e7be2] text-white shadow-sm">
                 <KeyRound className="h-5 w-5" />
               </div>
               <div>
@@ -464,7 +464,7 @@ export function GoogleMapCanvas({
             <button
               type="submit"
               disabled={!draftKey.trim()}
-              className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-45"
+              className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#6e7be2] text-sm font-semibold text-white transition hover:bg-[#5c6ad8] disabled:opacity-45"
             >
               <Check className="h-4 w-4" />
               保存して Google マップを表示
@@ -535,7 +535,7 @@ export function GoogleMapCanvas({
                       onAddPoiSpot(poiDetail);
                       setPoiDetail(null);
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800"
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#6e7be2] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     日程へ
@@ -569,7 +569,7 @@ export function GoogleMapCanvas({
       {/* Add-mode banner */}
       {addMode && ready && (
         <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 -translate-x-1/2">
-          <div className="glass-panel-strong flex items-center gap-2 rounded-full bg-slate-900/90 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/20">
+          <div className="glass-panel-strong flex items-center gap-2 rounded-full bg-[#6e7be2]/95 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/30">
             <MapPinPlus className="h-4 w-4 text-sky-300" />
             地図上の好きな場所やお店をクリックするとスポットを追加できます
           </div>
@@ -589,8 +589,8 @@ export function GoogleMapCanvas({
               onClick={onToggleAddMode}
               className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold shadow-lg transition ${
                 addMode
-                  ? 'bg-slate-900 text-white ring-2 ring-sky-300'
-                  : 'glass-pill text-slate-800 hover:bg-white'
+                  ? 'bg-[#6e7be2] text-white ring-2 ring-[#c7ccf6]'
+                  : 'glass-pill text-slate-700 hover:bg-white'
               }`}
             >
               <MapPinPlus className="h-4 w-4" />
@@ -611,7 +611,7 @@ export function GoogleMapCanvas({
                   type="button"
                   onClick={() => setMapStyle(m.id)}
                   className={`rounded-full px-2 py-1 transition ${
-                    mapStyle === m.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                    mapStyle === m.id ? 'bg-[#6e7be2] text-white' : 'text-slate-600 hover:bg-[#f2f0fb]'
                   }`}
                 >
                   {m.label}
@@ -696,7 +696,7 @@ export function GoogleMapCanvas({
               </button>
               <button
                 type="submit"
-                className="flex-1 rounded-xl bg-slate-900 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800"
+                className="flex-1 rounded-xl bg-[#6e7be2] py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
               >
                 保存
               </button>

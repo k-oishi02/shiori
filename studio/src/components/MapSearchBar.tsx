@@ -116,7 +116,7 @@ export function MapSearchBar({
         rightOffset ? 'left-[404px] right-[420px]' : 'left-[404px] right-[320px]'
       } mx-auto max-w-[460px]`}
     >
-      <div className="glass-pill relative flex h-12 items-center rounded-full px-4 transition focus-within:ring-2 focus-within:ring-slate-900/20">
+      <div className="glass-pill relative flex h-12 items-center rounded-full px-4 transition focus-within:ring-2 focus-within:ring-[#6e7be2]/30">
         {loading ? (
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-600" />
         ) : (
@@ -190,7 +190,7 @@ export function MapSearchBar({
                   type="button"
                   disabled={pickingId === place.id}
                   onClick={() => void handleSelectSpot(place)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#6e7be2] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#5c6ad8] disabled:opacity-50"
                   title="日程へ追加"
                 >
                   <Plus className="h-3.5 w-3.5" />

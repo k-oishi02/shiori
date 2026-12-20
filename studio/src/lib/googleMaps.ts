@@ -9,18 +9,18 @@ declare global {
 }
 
 export const SHIORI_PALE_MAP_STYLES: google.maps.MapTypeStyle[] = [
-  { elementType: 'geometry', stylers: [{ color: '#f5f7fa' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#475569' }] },
+  { elementType: 'geometry', stylers: [{ color: '#faf8f6' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#58637a' }] },
   { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }, { weight: 3 }] },
   {
     featureType: 'administrative.locality',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#1e293b' }],
+    stylers: [{ color: '#3b4259' }],
   },
   {
     featureType: 'poi',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#64748b' }],
+    stylers: [{ color: '#6b728d' }],
   },
   {
     featureType: 'poi.business',
@@ -29,12 +29,12 @@ export const SHIORI_PALE_MAP_STYLES: google.maps.MapTypeStyle[] = [
   {
     featureType: 'poi.park',
     elementType: 'geometry',
-    stylers: [{ color: '#e6f4ea' }],
+    stylers: [{ color: '#e4f5e9' }],
   },
   {
     featureType: 'poi.park',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#4b7a5e' }],
+    stylers: [{ color: '#4d8265' }],
   },
   {
     featureType: 'road',
@@ -44,42 +44,42 @@ export const SHIORI_PALE_MAP_STYLES: google.maps.MapTypeStyle[] = [
   {
     featureType: 'road',
     elementType: 'geometry.stroke',
-    stylers: [{ color: '#e2e8f0' }],
+    stylers: [{ color: '#ebe7e2' }],
   },
   {
     featureType: 'road.highway',
     elementType: 'geometry',
-    stylers: [{ color: '#e2e8f0' }],
+    stylers: [{ color: '#f5ebe4' }],
   },
   {
     featureType: 'road.highway',
     elementType: 'geometry.stroke',
-    stylers: [{ color: '#cbd5e1' }],
+    stylers: [{ color: '#e6d8ce' }],
   },
   {
     featureType: 'road.highway',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#334155' }],
+    stylers: [{ color: '#5c5460' }],
   },
   {
     featureType: 'transit',
     elementType: 'geometry',
-    stylers: [{ color: '#e2e8f0' }],
+    stylers: [{ color: '#ebe8f5' }],
   },
   {
     featureType: 'transit.station',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#334155' }],
+    stylers: [{ color: '#4d5370' }],
   },
   {
     featureType: 'water',
     elementType: 'geometry',
-    stylers: [{ color: '#dbeafe' }],
+    stylers: [{ color: '#d9eeff' }],
   },
   {
     featureType: 'water',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#64748b' }],
+    stylers: [{ color: '#6481a1' }],
   },
 ];
 

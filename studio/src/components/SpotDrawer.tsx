@@ -117,10 +117,10 @@ export function SpotDrawer({
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-slate-200/75 px-4 py-3">
         <div className="flex items-center gap-2">
-          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-slate-900 px-2 text-[11px] font-extrabold text-white">
+          <span className="tabular-time inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[#6e7be2] px-2.5 text-[11px] font-bold text-white shadow-sm">
             NO. {String(index + 1).padStart(2, '0')}
           </span>
-          <span className="text-xs font-semibold text-slate-500">
+          <span className="tabular-time text-xs font-medium text-slate-500">
             {geoPoint ? `${geoPoint.lat.toFixed(4)}, ${geoPoint.lng.toFixed(4)}` : '位置未取得'}
           </span>
         </div>
@@ -157,7 +157,7 @@ export function SpotDrawer({
               value={card.title || ''}
               onChange={(e) => patch({ title: e.target.value })}
               placeholder="例: 横浜赤レンガ倉庫"
-              className="w-full rounded-xl bg-white px-3 py-2 text-sm font-bold text-slate-900 ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900 focus:outline-none"
+              className="w-full rounded-xl bg-white px-3 py-2 text-sm font-bold text-slate-800 ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
             />
           </div>
 
@@ -171,8 +171,8 @@ export function SpotDrawer({
                   onClick={() => patch({ badge: b })}
                   className={`rounded-full px-2.5 py-1 text-[10px] font-bold transition ${
                     card.badge === b
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      ? 'bg-[#6e7be2] text-white shadow-sm'
+                      : 'bg-[#f2f0fb] text-[#555078] hover:bg-[#e7e3f7]'
                   }`}
                 >
                   {b}
@@ -219,7 +219,7 @@ export function SpotDrawer({
               value={card.time || ''}
               onChange={(e) => patch({ time: e.target.value })}
               placeholder="10:00 - 11:30"
-              className="min-w-0 flex-1 rounded-lg bg-white px-2.5 py-1.5 text-center font-mono text-xs font-semibold text-slate-900 ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900 focus:outline-none"
+              className="min-w-0 flex-1 rounded-lg bg-white px-2.5 py-1.5 text-center tabular-time text-xs font-semibold text-slate-800 ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
             />
             <button
               type="button"
@@ -245,7 +245,7 @@ export function SpotDrawer({
             rows={3}
             maxLength={240}
             placeholder="集合場所や見どころを簡潔に…"
-            className="w-full resize-none rounded-xl bg-white px-3 py-2 text-xs leading-relaxed text-slate-800 ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900 focus:outline-none"
+            className="w-full resize-none rounded-xl bg-white px-3 py-2 text-xs leading-relaxed text-slate-800 ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
           />
         </section>
 
@@ -268,21 +268,21 @@ export function SpotDrawer({
             value={card.mapQuery || ''}
             onChange={(e) => patch({ mapQuery: e.target.value })}
             placeholder="地図検索クエリ（住所・施設名）"
-            className="w-full rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900 focus:outline-none"
+            className="w-full rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
           />
           <input
             type="url"
             value={card.mapUrl || ''}
             onChange={(e) => patch({ mapUrl: e.target.value })}
             placeholder="GoogleマップURL (https://...)"
-            className="w-full rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900 focus:outline-none"
+            className="w-full rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
           />
           <input
             type="text"
             value={card.routeHint || ''}
             onChange={(e) => patch({ routeHint: e.target.value })}
             placeholder="移動ヒント（例: みなとみらい駅4番出口から徒歩5分）"
-            className="w-full rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900 focus:outline-none"
+            className="w-full rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
           />
         </section>
 
@@ -304,7 +304,7 @@ export function SpotDrawer({
                   value={card[key] || ''}
                   onChange={(e) => patch({ [key]: e.target.value })}
                   placeholder={placeholder}
-                  className="min-w-0 flex-1 rounded-xl bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-xl bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
                 />
                 {card[key] && (
                   <a

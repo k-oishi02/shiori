@@ -35,7 +35,7 @@ export function AuthScreen({
     <div className="map-grid-bg flex min-h-screen w-full items-center justify-center p-6">
       <div className="glass-panel-strong w-full max-w-[440px] rounded-[28px] p-9 text-slate-900">
         <div className="mb-7 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-900 text-white shadow-md">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#6e7be2] text-white shadow-[0_8px_20px_rgba(110,123,226,0.28)]">
             <Map className="h-5 w-5" />
           </div>
           <div>
@@ -49,7 +49,7 @@ export function AuthScreen({
           </div>
         </div>
 
-        <h1 className="font-editorial text-[28px] font-bold leading-tight tracking-tight text-slate-900">
+        <h1 className="text-[26px] font-bold leading-tight tracking-tight text-slate-800">
           旅の計画を、
           <br />
           もっと心地よく。
@@ -95,7 +95,7 @@ export function AuthScreen({
             type="button"
             disabled={loading}
             onClick={onGoogleSignIn}
-            className="flex h-12 w-full items-center justify-center gap-2.5 rounded-2xl bg-slate-900 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50"
+            className="flex h-12 w-full items-center justify-center gap-2.5 rounded-2xl bg-[#6e7be2] text-sm font-semibold text-white shadow-[0_8px_22px_rgba(110,123,226,0.28)] transition hover:bg-[#5c6ad8] disabled:opacity-50"
           >
             <LogIn className="h-4 w-4" />
             Googleアカウントでログイン

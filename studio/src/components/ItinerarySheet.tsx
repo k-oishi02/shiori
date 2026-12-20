@@ -81,6 +81,8 @@ function SortableSpotCard({
   selected,
   geocoded,
   pinColor,
+  softBorder,
+  tintBg,
   onSelect,
   onChangeTravel,
 }: {
@@ -89,6 +91,8 @@ function SortableSpotCard({
   selected: boolean;
   geocoded: boolean;
   pinColor: string;
+  softBorder: string;
+  tintBg: string;
   onSelect: () => void;
   onChangeTravel: (minutes: number | undefined) => void;
 }) {
@@ -137,10 +141,15 @@ function SortableSpotCard({
             onSelect();
           }
         }}
+        style={
+          selected
+            ? { borderColor: softBorder, background: '#ffffff', boxShadow: `0 8px 24px ${tintBg}` }
+            : undefined
+        }
         className={`group relative flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 transition ${
           selected
-            ? 'border-slate-900 bg-white shadow-[0_8px_22px_rgba(15,23,42,0.10)] ring-1 ring-slate-900/10'
-            : 'border-slate-200/70 bg-white/75 hover:border-slate-300 hover:bg-white'
+            ? 'ring-2 ring-[#6e7be2]/20'
+            : 'border-slate-200/60 bg-white/75 hover:border-[#d5d0f0] hover:bg-white'
         }`}
       >
         <button
@@ -158,12 +167,12 @@ function SortableSpotCard({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <span
-                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[10px] font-extrabold text-white"
-                style={{ background: selected ? '#0f172a' : pinColor }}
+                className="tabular-time inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
+                style={{ background: selected ? '#6e7be2' : pinColor }}
               >
                 {String(index + 1).padStart(2, '0')}
               </span>
-              <span className="font-mono text-[11px] font-semibold text-slate-600">
+              <span className="tabular-time text-[11px] font-semibold text-slate-600">
                 {card.time || '時刻未定'}
               </span>
               {card.timeLocked && (
@@ -251,30 +260,35 @@ export function ItinerarySheet({
 
   return (
     <aside className="glass-panel fixed top-4 bottom-4 left-4 z-30 flex w-[calc(100vw-2rem)] max-w-[372px] flex-col overflow-hidden rounded-[24px]">
-      {/* Magazine Hero Cover */}
+      {/* Soft Pastel Cover Header */}
       <div
-        className="relative shrink-0 p-4 text-white"
-        style={{ background: atmosphere.coverGradient }}
+        className="relative shrink-0 p-4 border-b"
+        style={{ background: atmosphere.coverGradient, borderColor: atmosphere.softBorder }}
       >
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onBackHome}
-            className="inline-flex items-center gap-1 rounded-full bg-white/18 px-3 py-1 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/28"
+            className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold backdrop-blur-md transition hover:brightness-95"
+            style={{ background: atmosphere.coverBadgeBg, color: atmosphere.coverInk }}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             一覧へ
           </button>
 
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-full bg-black/20 px-2.5 py-1 text-[10px] font-bold backdrop-blur-md">
-              <span className={`h-1.5 w-1.5 rounded-full ${published ? 'bg-emerald-300' : 'bg-amber-300'}`} />
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold backdrop-blur-md"
+              style={{ background: atmosphere.coverBadgeBg, color: atmosphere.coverInk }}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${published ? 'bg-emerald-400' : 'bg-amber-400'}`} />
               {published ? '公開中' : '下書き'}
             </span>
             <button
               type="button"
               onClick={() => setPaletteOpen((v) => !v)}
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20 text-white backdrop-blur-md transition hover:bg-white/30"
+              className="flex h-7 w-7 items-center justify-center rounded-full backdrop-blur-md transition hover:brightness-95"
+              style={{ background: atmosphere.coverBadgeBg, color: atmosphere.coverInk }}
               title="表紙テーマを変更"
               aria-label="表紙テーマを変更"
             >
@@ -284,7 +298,7 @@ export function ItinerarySheet({
         </div>
 
         {paletteOpen && (
-          <div className="mt-2.5 flex items-center justify-between gap-1.5 rounded-2xl bg-black/25 p-2 backdrop-blur-md">
+          <div className="mt-2.5 flex items-center justify-between gap-1.5 rounded-2xl bg-white/75 p-2 backdrop-blur-md ring-1 ring-white/80">
             {ATMOSPHERE_LIST.map((item) => (
               <button
                 key={item.id}
@@ -294,11 +308,12 @@ export function ItinerarySheet({
                   setPaletteOpen(false);
                 }}
                 className={`flex flex-1 flex-col items-center gap-1 rounded-xl py-1 text-[9px] font-semibold transition ${
-                  atmosphere.id === item.id ? 'bg-white/25 ring-1 ring-white' : 'hover:bg-white/15'
+                  atmosphere.id === item.id ? 'bg-white shadow-sm ring-2 ring-[#6e7be2]/40' : 'hover:bg-white/60'
                 }`}
+                style={{ color: item.coverInk }}
               >
                 <span
-                  className="h-4 w-4 rounded-full ring-1 ring-white/60"
+                  className="h-4 w-4 rounded-full ring-1 ring-white"
                   style={{ background: item.coverGradient }}
                 />
                 <span>{item.label}</span>
@@ -313,28 +328,32 @@ export function ItinerarySheet({
             value={trip.title}
             onChange={(e) => onUpdateTripMeta({ title: e.target.value })}
             placeholder="旅行タイトル"
-            className="font-editorial w-full bg-transparent text-xl font-bold leading-snug text-white placeholder:text-white/60 focus:outline-none focus:ring-1 focus:ring-white/40 rounded-lg px-1 -mx-1"
+            className="w-full bg-transparent text-[19px] font-bold leading-snug tracking-tight focus:outline-none focus:ring-2 focus:ring-white/70 rounded-lg px-1 -mx-1"
+            style={{ color: atmosphere.coverInk }}
           />
           <input
             type="text"
             value={trip.subtitle}
             onChange={(e) => onUpdateTripMeta({ subtitle: e.target.value })}
             placeholder="サブタイトルを入力…"
-            className="w-full bg-transparent text-xs text-white/85 placeholder:text-white/55 focus:outline-none focus:ring-1 focus:ring-white/30 rounded px-1 -mx-1"
+            className="w-full bg-transparent text-xs focus:outline-none focus:ring-2 focus:ring-white/60 rounded px-1 -mx-1"
+            style={{ color: atmosphere.coverSubInk }}
           />
-          <div className="flex items-center gap-1.5 pt-1 text-[11px] text-white/85">
+          <div className="flex items-center gap-1.5 pt-1 text-[11px] font-medium" style={{ color: atmosphere.coverSubInk }}>
             <input
               type="date"
               value={trip.startDate}
               onChange={(e) => onUpdateTripMeta({ startDate: e.target.value })}
-              className="rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white focus:outline-none [color-scheme:dark]"
+              className="tabular-time rounded-lg bg-white/72 px-2 py-0.5 text-[11px] focus:outline-none [color-scheme:light]"
+              style={{ color: atmosphere.coverInk }}
             />
             <span>〜</span>
             <input
               type="date"
               value={trip.endDate}
               onChange={(e) => onUpdateTripMeta({ endDate: e.target.value })}
-              className="rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white focus:outline-none [color-scheme:dark]"
+              className="tabular-time rounded-lg bg-white/72 px-2 py-0.5 text-[11px] focus:outline-none [color-scheme:light]"
+              style={{ color: atmosphere.coverInk }}
             />
           </div>
         </div>
@@ -375,8 +394,8 @@ export function ItinerarySheet({
                   onClick={() => onSelectDay(dk)}
                   className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold transition ${
                     activeDayKey === dk
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'bg-white/80 text-slate-600 ring-1 ring-slate-200/80 hover:bg-white'
+                      ? 'bg-[#6e7be2] text-white shadow-sm'
+                      : 'bg-white/85 text-slate-600 ring-1 ring-slate-200/80 hover:bg-[#f2f0fb]'
                   }`}
                 >
                   DAY {i + 1}
@@ -439,6 +458,8 @@ export function ItinerarySheet({
                         selected={card.cardId === selectedCardId}
                         geocoded={Boolean(geoByCardId[card.cardId])}
                         pinColor={atmosphere.pinColor}
+                        softBorder={atmosphere.softBorder}
+                        tintBg={atmosphere.tintBg}
                         onSelect={() => onSelectCard(card.cardId)}
                         onChangeTravel={(mins) => onUpdateTravelMinutes(activeDayKey, card.cardId, mins)}
                       />
@@ -470,7 +491,7 @@ export function ItinerarySheet({
               />
               <button
                 type="submit"
-                className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                className="rounded-xl bg-[#6e7be2] px-3 py-2 text-xs font-semibold text-white hover:bg-[#5c6ad8]"
               >
                 追加
               </button>
@@ -502,7 +523,7 @@ export function ItinerarySheet({
                     <button
                       type="button"
                       onClick={() => onPromoteCandidate(cand)}
-                      className="inline-flex items-center gap-0.5 rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800"
+                      className="inline-flex items-center gap-0.5 rounded-lg bg-[#6e7be2] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#5c6ad8]"
                       title="現在の日程に追加"
                     >
                       日程へ
@@ -543,7 +564,7 @@ export function ItinerarySheet({
               />
               <button
                 type="submit"
-                className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                className="rounded-xl bg-[#6e7be2] px-3 py-2 text-xs font-semibold text-white hover:bg-[#5c6ad8]"
               >
                 追加
               </button>
@@ -562,7 +583,7 @@ export function ItinerarySheet({
                     onClick={() => onToggleChecklist(idx)}
                     className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
                       checked
-                        ? 'border-slate-900 bg-slate-900 text-white'
+                        ? 'border-[#6e7be2] bg-[#6e7be2] text-white'
                         : 'border-slate-300 bg-white'
                     }`}
                   >
@@ -598,7 +619,7 @@ export function ItinerarySheet({
         <button
           type="button"
           onClick={onAddSpot}
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800"
+          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#6e7be2] px-3.5 text-xs font-semibold text-white shadow-[0_6px_18px_rgba(110,123,226,0.26)] transition hover:bg-[#5c6ad8]"
         >
           <Plus className="h-3.5 w-3.5" />
           スポット追加

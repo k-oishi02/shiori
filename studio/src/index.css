@@ -2,11 +2,12 @@
 
 :root {
   --font-sans: "Plus Jakarta Sans", "Noto Sans JP", system-ui, -apple-system, sans-serif;
-  --font-serif: "Shippori Mincho", "Noto Sans JP", Georgia, serif;
-  --glass-bg: rgba(255, 255, 255, 0.86);
+  --glass-bg: rgba(255, 255, 255, 0.88);
   --glass-bg-strong: rgba(255, 255, 255, 0.94);
-  --glass-border: rgba(15, 23, 42, 0.08);
-  --glass-shadow: 0 18px 48px rgba(15, 23, 42, 0.11), 0 2px 8px rgba(15, 23, 42, 0.05);
+  --glass-border: rgba(139, 122, 214, 0.14);
+  --glass-shadow: 0 16px 44px rgba(108, 99, 185, 0.09), 0 2px 8px rgba(15, 23, 42, 0.04);
+  --pastel-primary: #6e7be2;
+  --pastel-primary-hover: #5c6ad8;
 }
 
 html,
@@ -15,12 +16,20 @@ body,
   height: 100%;
   margin: 0;
   font-family: var(--font-sans);
-  background-color: #f4f6f8;
-  color: #0f172a;
+  background-color: #f7f6fb;
+  color: #2f3548;
 }
 
-.font-editorial {
-  font-family: var(--font-serif);
+button,
+input,
+textarea,
+select {
+  font-family: var(--font-sans);
+}
+
+.tabular-time {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-sans);
 }
 
 .glass-panel {
@@ -40,22 +49,23 @@ body,
 }
 
 .glass-pill {
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.90);
   backdrop-filter: blur(18px) saturate(150%);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
-  border: 1px solid rgba(15, 23, 42, 0.09);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.09);
+  border: 1px solid rgba(139, 122, 214, 0.16);
+  box-shadow: 0 8px 24px rgba(108, 99, 185, 0.09);
 }
 
-/* Subtle pale map grid texture for auth screen & empty fallback */
+/* Soft pastel grid texture for auth screen & empty fallback */
 .map-grid-bg {
-  background-color: #eef2f5;
+  background-color: #f4f5fb;
   background-image:
-    linear-gradient(to right, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
-    radial-gradient(circle at 20% 25%, rgba(56, 189, 248, 0.14), transparent 45%),
-    radial-gradient(circle at 80% 75%, rgba(244, 114, 182, 0.10), transparent 42%);
-  background-size: 36px 36px, 36px 36px, 100% 100%, 100% 100%;
+    linear-gradient(to right, rgba(110, 123, 226, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(110, 123, 226, 0.06) 1px, transparent 1px),
+    radial-gradient(circle at 18% 22%, rgba(186, 226, 255, 0.45), transparent 45%),
+    radial-gradient(circle at 82% 76%, rgba(249, 214, 236, 0.42), transparent 44%),
+    radial-gradient(circle at 55% 40%, rgba(217, 245, 232, 0.35), transparent 42%);
+  background-size: 36px 36px, 36px 36px, 100% 100%, 100% 100%, 100% 100%;
 }
 
 /* Thin elegant scrollbars */
@@ -67,11 +77,11 @@ body,
   background: transparent;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.14);
+  background: rgba(110, 123, 226, 0.18);
   border-radius: 9999px;
 }
 .thin-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(15, 23, 42, 0.25);
+  background: rgba(110, 123, 226, 0.32);
 }
 
 /* Google Maps container & custom overlay pins */
@@ -93,15 +103,16 @@ body,
   transform-origin: bottom center;
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
   user-select: none;
+  font-family: var(--font-sans);
 }
 
 .shiori-pin:hover {
-  transform: scale(1.1) translateY(-2px);
+  transform: scale(1.08) translateY(-2px);
   z-index: 40;
 }
 
 .shiori-pin--active {
-  transform: scale(1.18) translateY(-4px);
+  transform: scale(1.16) translateY(-4px);
   z-index: 50;
 }
 
@@ -115,29 +126,30 @@ body,
   border: 2.5px solid #ffffff;
   color: #ffffff;
   font-size: 12px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.24);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 6px 18px rgba(108, 99, 185, 0.26);
 }
 
 .shiori-pin--active .shiori-pin-bubble {
-  box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.65), 0 12px 28px rgba(15, 23, 42, 0.28);
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.78), 0 10px 24px rgba(108, 99, 185, 0.3);
 }
 
 .shiori-pin-label {
   margin-top: 3px;
-  max-width: 148px;
+  max-width: 152px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  padding: 2px 8px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(139, 122, 214, 0.18);
+  padding: 2px 9px;
   font-size: 11px;
   font-weight: 600;
-  color: #0f172a;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+  color: #363c52;
+  box-shadow: 0 4px 14px rgba(108, 99, 185, 0.12);
 }
 
 .shiori-pin-dot {
@@ -146,7 +158,7 @@ body,
   margin-top: -3px;
   border-radius: 9999px;
   border: 1.5px solid #ffffff;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
+  box-shadow: 0 2px 6px rgba(108, 99, 185, 0.22);
 }
 
 @keyframes drawerSlideIn {
@@ -182,7 +194,7 @@ body,
 @keyframes pulseRing {
   0% {
     transform: scale(0.9);
-    opacity: 0.7;
+    opacity: 0.65;
   }
   100% {
     transform: scale(1.65);

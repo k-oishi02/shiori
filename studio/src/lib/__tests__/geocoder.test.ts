@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { extractCoordsFromMapUrl, matchSeedLandmark, parseGsiResponse } from '../geocoder';
+import {
+  extractCoordsFromMapUrl,
+  geocodeCard,
+  matchSeedLandmark,
+  normalizeGeocodeQuery,
+  parseGsiResponse,
+} from '../geocoder';
 
 describe('geocoder', () => {
   it('extracts lat/lng from common Google Maps URL formats', () => {
@@ -40,6 +46,21 @@ describe('geocoder', () => {
     expect(terminal?.lat).toBeCloseTo(35.6541, 3);
     expect(atre?.lat).toBeCloseTo(35.656, 3);
     expect(atre?.lat).not.toBe(terminal?.lat);
+  });
+
+  it('strips parenthetical annotations and guards Osanbashi against Aomori outlier', async () => {
+    expect(normalizeGeocodeQuery('横浜大さん橋（乗船受付＆ヨルノヨ2026）')).toBe('横浜大さん橋');
+    const pt = await geocodeCard(
+      {
+        cardId: 'day1-06-osanbashi',
+        title: '横浜大さん橋（乗船受付＆ヨルノヨ2026）',
+        mapUrl: 'https://maps.app.goo.gl/ZdevtBy5bRCPAueq5',
+      },
+      { forceRefresh: true }
+    );
+    expect(pt).not.toBeNull();
+    expect(pt?.lat).toBeCloseTo(35.4519, 3);
+    expect(pt?.lng).toBeCloseTo(139.6479, 3);
   });
 
   it('parses GSI AddressSearch GeoJSON array responses', () => {

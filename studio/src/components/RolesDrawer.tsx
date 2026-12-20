@@ -83,7 +83,7 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
       <div className="glass-panel-strong flex h-full w-full max-w-[420px] flex-col p-6 animate-drawer-in">
         <div className="flex items-center justify-between border-b border-slate-200/80 pb-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#6e7be2] text-white">
               <Shield className="h-4 w-4" />
             </div>
             <div>
@@ -204,7 +204,7 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
                   <button
                     type="submit"
                     disabled={saving}
-                    className="w-full rounded-xl bg-slate-900 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                    className="w-full rounded-xl bg-[#6e7be2] py-2 text-xs font-semibold text-white transition hover:bg-[#5c6ad8] disabled:opacity-50"
                   >
                     {saving ? '保存中…' : '保存する'}
                   </button>

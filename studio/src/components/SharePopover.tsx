@@ -211,7 +211,7 @@ export function SharePopover({
           <button
             type="button"
             onClick={onSaveDraft}
-            className="ml-1 inline-flex items-center gap-1 rounded-full bg-slate-900 px-2.5 py-1 text-[10px] font-bold text-white transition hover:bg-slate-800"
+            className="ml-1 inline-flex items-center gap-1 rounded-full bg-[#6e7be2] px-2.5 py-1 text-[10px] font-bold text-white transition hover:bg-[#5c6ad8]"
           >
             <Save className="h-3 w-3" />
             保存
@@ -223,7 +223,7 @@ export function SharePopover({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-11 items-center gap-2 rounded-full bg-slate-900 px-5 text-sm font-semibold text-white shadow-[0_10px_28px_rgba(15,23,42,0.24)] transition hover:bg-slate-800"
+        className="inline-flex h-11 items-center gap-2 rounded-full bg-[#6e7be2] px-5 text-sm font-semibold text-white shadow-[0_10px_26px_rgba(110,123,226,0.32)] transition hover:bg-[#5c6ad8]"
       >
         <Share2 className="h-4 w-4" />
         <span>共有・公開</span>
@@ -268,7 +268,7 @@ export function SharePopover({
               <button
                 type="button"
                 onClick={onExportParticipantJson}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-xs font-bold text-white hover:bg-slate-800"
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#6e7be2] text-xs font-bold text-white hover:bg-[#5c6ad8]"
               >
                 <Download className="h-4 w-4" />
                 参加者用 JSON をダウンロード
@@ -307,7 +307,7 @@ export function SharePopover({
                     type="button"
                     disabled={saving || validationErrors.length > 0}
                     onClick={onPublish}
-                    className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                    className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#6e7be2] text-xs font-bold text-white transition hover:bg-[#5c6ad8] disabled:opacity-50"
                   >
                     <Rocket className="h-4 w-4" />
                     {saving ? '反映中…' : published ? '最新内容を再公開' : '参加者へ公開'}
@@ -351,7 +351,7 @@ export function SharePopover({
                         <button
                           type="button"
                           onClick={() => void handleCopy(dist.id, joinUrl)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-slate-800"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#6e7be2] px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-[#5c6ad8]"
                         >
                           {copiedId === dist.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                           {copiedId === dist.id ? '済' : '招待URL'}
@@ -388,8 +388,8 @@ export function SharePopover({
                             onClick={() => toggleUid(m.uid)}
                             className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                               checked
-                                ? 'bg-sky-600 text-white'
-                                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50'
+                                ? 'bg-[#6e7be2] text-white'
+                                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-[#f2f0fb]'
                             }`}
                           >
                             {m.nickname}
@@ -422,7 +422,7 @@ export function SharePopover({
                     <button
                       type="submit"
                       disabled={creatingRoom}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#6e7be2] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       作成
