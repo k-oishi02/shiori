@@ -1,17 +1,22 @@
 import type { GeoPoint, PlaceSearchResult, TripCard } from '../types/trip';
+import { isGoogleMapsLoaded } from './googleMaps';
 import { geocodeWithGoogle, reverseGeocodeWithGoogle } from './googlePlaces';
 
-const GEO_CACHE_KEY = 'shiori_studio_geo_v1';
+const GEO_CACHE_KEY = 'shiori_studio_geo_v2';
 
-// Built-in landmarks so sample itineraries render instant map pins even offline
+// Built-in landmarks so sample itineraries render accurate map pins even offline
+// Keep more specific rules BEFORE broader area/station rules!
 const SEED_LANDMARKS: Array<{ match: RegExp; lat: number; lng: number; name: string }> = [
+  { match: /大船ルミネウィング|Penno\s*Penna/i, lat: 35.3529, lng: 139.5315, name: '大船ルミネウィング' },
   { match: /大船駅/, lat: 35.3541, lng: 139.5313, name: '大船駅' },
-  { match: /パシフィコ横浜|文具女子博/, lat: 35.4581, lng: 139.6368, name: 'パシフィコ横浜' },
-  { match: /赤レンガ/, lat: 35.4526, lng: 139.6428, name: '横浜赤レンガ倉庫' },
-  { match: /ポケモンセンターヨコハマ|マルイシティ横浜/, lat: 35.4651, lng: 139.6246, name: '横浜駅東口・マルイシティ横浜' },
-  { match: /Penno\s*Penna|そごう横浜/i, lat: 35.4656, lng: 139.6249, name: '横浜駅東口' },
+  { match: /横浜スカイビル|ポケモンセンターヨコハマ|マルイシティ横浜/, lat: 35.4645, lng: 139.6247, name: '横浜スカイビル' },
+  { match: /そごう横浜/, lat: 35.4656, lng: 139.6249, name: 'そごう横浜' },
+  { match: /パシフィコ横浜|文具女子博/, lat: 35.46, lng: 139.6353, name: 'パシフィコ横浜 展示ホール' },
+  { match: /大さん橋/, lat: 35.4519, lng: 139.6479, name: '横浜港大さん橋国際客船ターミナル' },
   { match: /ピア赤レンガ|シーバス|横浜クルーズ/, lat: 35.4534, lng: 139.6451, name: 'ピア赤レンガ桟橋' },
-  { match: /竹芝|竹芝桟橋/, lat: 35.6542, lng: 139.7618, name: '竹芝客船ターミナル' },
+  { match: /赤レンガ/, lat: 35.4524, lng: 139.6429, name: '横浜赤レンガ倉庫' },
+  { match: /アトレ竹芝|ウォーターズ竹芝/, lat: 35.656, lng: 139.763, name: 'アトレ竹芝' },
+  { match: /竹芝客船ターミナル|竹芝桟橋/, lat: 35.6541, lng: 139.7627, name: '竹芝客船ターミナル' },
   { match: /横浜駅/, lat: 35.4658, lng: 139.6223, name: '横浜駅' },
   { match: /みなとみらい/, lat: 35.4574, lng: 139.6326, name: 'みなとみらい' },
   { match: /中華街/, lat: 35.4426, lng: 139.6451, name: '横浜中華街' },
@@ -213,35 +218,46 @@ function mergeUniqueResults(list: PlaceSearchResult[]): PlaceSearchResult[] {
   return out;
 }
 
-export async function geocodeCard(card: TripCard): Promise<GeoPoint | null> {
+export async function geocodeCard(
+  card: TripCard,
+  options: { forceRefresh?: boolean } = {}
+): Promise<GeoPoint | null> {
+  const { forceRefresh = false } = options;
   const fromUrl = extractCoordsFromMapUrl(card.mapUrl);
   if (fromUrl) return fromUrl;
 
   const query = String(card.mapQuery || card.title || '').trim();
   if (!query) return null;
 
+  const googleLoaded = isGoogleMapsLoaded();
   const cacheKey = query.toLowerCase();
   const cache = readCache();
-  if (cache[cacheKey]) {
-    return { ...cache[cacheKey], source: cache[cacheKey].source || 'cache' };
+  const cached = cache[cacheKey];
+  if (!forceRefresh && cached && !(googleLoaded && cached.source === 'seed')) {
+    return { ...cached, source: cached.source || 'cache' };
   }
 
-  const fromSeed = matchSeedLandmark(`${card.mapQuery || ''} ${card.title || ''}`);
+  // 1. Try Google Maps Geocoder first when SDK is loaded for highest accuracy
+  if (googleLoaded) {
+    const fromGoogle = await geocodeWithGoogle(query);
+    if (fromGoogle) {
+      cache[cacheKey] = fromGoogle;
+      writeCache(cache);
+      return fromGoogle;
+    }
+  }
+
+  // 2. Match built-in verified landmarks (prefer mapQuery before title so specific queries aren't shadowed)
+  const fromSeed =
+    (card.mapQuery ? matchSeedLandmark(card.mapQuery) : null) ||
+    (card.title ? matchSeedLandmark(card.title) : null);
   if (fromSeed) {
     cache[cacheKey] = fromSeed;
     writeCache(cache);
     return fromSeed;
   }
 
-  // Try Google Maps Geocoder first when SDK is loaded
-  const fromGoogle = await geocodeWithGoogle(query);
-  if (fromGoogle) {
-    cache[cacheKey] = fromGoogle;
-    writeCache(cache);
-    return fromGoogle;
-  }
-
-  // Fallback to GSI AddressSearch
+  // 3. Fallback to GSI AddressSearch
   try {
     const res = await fetch(
       `https://msearch.gsi.go.jp/address-search/AddressSearch?q=${encodeURIComponent(query)}`

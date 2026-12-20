@@ -125,13 +125,14 @@ export function StudioWorkspace({
     [trip, planning, session.mode, published, onRecordUpdated]
   );
 
-  // Auto-geocode cards on active day
+  // Auto-geocode cards on active day (and upgrade offline seed pins once Google Maps finishes loading)
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
       const updates: Record<string, GeoPoint> = {};
       for (const card of activeCards) {
-        if (geoByCardId[card.cardId]) continue;
+        const existing = geoByCardId[card.cardId];
+        if (existing && !(googleReady && existing.source === 'seed')) continue;
         const pt = await geocodeCard(card);
         if (cancelled) return;
         if (pt) {
@@ -345,7 +346,7 @@ export function StudioWorkspace({
   const handleReGeocodeCard = async (card: TripCard) => {
     setGeocodingCardId(card.cardId);
     try {
-      const pt = await geocodeCard({ ...card, mapUrl: card.mapUrl });
+      const pt = await geocodeCard({ ...card, mapUrl: card.mapUrl }, { forceRefresh: true });
       if (pt) {
         setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
         onNotify(`ピン位置を更新しました (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`, 'success');

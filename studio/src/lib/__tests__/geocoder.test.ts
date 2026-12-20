@@ -18,8 +18,28 @@ describe('geocoder', () => {
   it('matches built-in landmarks for instant offline pins', () => {
     const pt = matchSeedLandmark('パシフィコ横浜 文具女子博');
     expect(pt).not.toBeNull();
-    expect(pt?.lat).toBeCloseTo(35.4581, 3);
-    expect(pt?.lng).toBeCloseTo(139.6368, 3);
+    expect(pt?.lat).toBeCloseTo(35.46, 3);
+    expect(pt?.lng).toBeCloseTo(139.6353, 3);
+  });
+
+  it('resolves all 20261219 spots accurately without cross-matching', () => {
+    const penno = matchSeedLandmark('大船ルミネウィング');
+    expect(penno?.lat).toBeCloseTo(35.3529, 3);
+    expect(penno?.lng).toBeCloseTo(139.5315, 3);
+
+    const sky = matchSeedLandmark('横浜スカイビル');
+    expect(sky?.lat).toBeCloseTo(35.4645, 3);
+    expect(sky?.lng).toBeCloseTo(139.6247, 3);
+
+    const osanbashi = matchSeedLandmark('横浜港大さん橋国際客船ターミナル');
+    expect(osanbashi?.lat).toBeCloseTo(35.4519, 3);
+    expect(osanbashi?.lng).toBeCloseTo(139.6479, 3);
+
+    const terminal = matchSeedLandmark('竹芝客船ターミナル');
+    const atre = matchSeedLandmark('アトレ竹芝');
+    expect(terminal?.lat).toBeCloseTo(35.6541, 3);
+    expect(atre?.lat).toBeCloseTo(35.656, 3);
+    expect(atre?.lat).not.toBe(terminal?.lat);
   });
 
   it('parses GSI AddressSearch GeoJSON array responses', () => {

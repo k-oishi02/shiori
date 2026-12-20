@@ -246,7 +246,7 @@ export async function geocodeWithGoogle(query: string): Promise<GeoPoint | null>
       lat: first.geometry.location.lat(),
       lng: first.geometry.location.lng(),
       displayName: first.formatted_address,
-      source: 'gsi',
+      source: 'google',
     };
   } catch {
     return null;

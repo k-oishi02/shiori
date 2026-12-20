@@ -273,7 +273,7 @@ export interface GeoPoint {
   lat: number;
   lng: number;
   displayName?: string;
-  source: 'url' | 'seed' | 'cache' | 'gsi' | 'nominatim' | 'manual';
+  source: 'url' | 'seed' | 'cache' | 'gsi' | 'nominatim' | 'manual' | 'google';
 }
 
 export interface PlaceSearchResult {
