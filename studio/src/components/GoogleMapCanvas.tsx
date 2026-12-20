@@ -59,8 +59,9 @@ interface GoogleMapCanvasProps {
   travelMode: TravelMode;
   routePath: Array<{ lat: number; lng: number }>;
   routeLoading: boolean;
-  routeApiNotEnabled: boolean;
+  routeError: string | null;
   onChangeTravelMode: (mode: TravelMode) => void;
+  onDismissRouteError: () => void;
   onAdoptSuggestion: (s: RoomSuggestion, target: 'day' | 'candidate') => void;
   onDeclineSuggestion: (s: RoomSuggestion) => void;
   onHoverSearchPin: (id: string | null) => void;
@@ -140,8 +141,9 @@ export function GoogleMapCanvas({
   travelMode,
   routePath,
   routeLoading,
-  routeApiNotEnabled,
+  routeError,
   onChangeTravelMode,
+  onDismissRouteError,
   onAdoptSuggestion,
   onDeclineSuggestion,
   onHoverSearchPin,
@@ -691,7 +693,7 @@ export function GoogleMapCanvas({
                     Google Cloud Console
                     <ExternalLink className="h-3 w-3" />
                   </a>{' '}
-                  で <code>Maps JavaScript API</code>・<code>Places API (New)</code>・<code>Geocoding API</code> を有効化。
+                  で <code>Maps JavaScript API</code>・<code>Places API (New)</code>・<code>Geocoding API</code>・<code>Routes API</code>（実ルート表示用）を有効化。
                 </li>
                 <li>
                   認証情報で API キーを作成し、HTTP リファラー制限に <code>http://localhost:4173/*</code> と{' '}
@@ -840,11 +842,20 @@ export function GoogleMapCanvas({
         </div>
       )}
 
-      {/* Routes API hint chip */}
-      {routeApiNotEnabled && travelMode !== 'STRAIGHT' && (
-        <div className="pointer-events-none fixed bottom-20 left-1/2 z-20 -translate-x-1/2">
-          <div className="glass-pill rounded-full border border-amber-200 bg-amber-50/95 px-4 py-1.5 text-[11px] font-semibold text-amber-900">
-            Google Cloud で <code>Routes API</code> を有効化すると実ルート＆移動時間を自動表示できます（月10,000回無料）
+      {/* Routes API error banner */}
+      {routeError && travelMode !== 'STRAIGHT' && (
+        <div className="pointer-events-auto fixed bottom-20 left-1/2 z-20 w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 animate-popover-in">
+          <div className="glass-panel-strong flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/95 px-4 py-2.5 text-[11px] leading-relaxed font-medium text-amber-950 shadow-lg">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <span className="flex-1 break-words">{routeError}</span>
+            <button
+              type="button"
+              onClick={onDismissRouteError}
+              className="shrink-0 rounded-lg p-1 text-amber-700 transition hover:bg-amber-100 hover:text-amber-950"
+              aria-label="ルートエラーを閉じる"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       )}

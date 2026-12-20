@@ -116,12 +116,12 @@ export function StudioWorkspace({
   const [expandedBeyondView, setExpandedBeyondView] = useState(false);
   const [lastSearchCenter, setLastSearchCenter] = useState<{ lat: number; lng: number } | null>(null);
 
-  // Google Routes API v2 state
+  // Google Routes (Maps JavaScript API Routes library) state
   const [travelMode, setTravelMode] = useState<TravelMode>('STRAIGHT');
   const [routePath, setRoutePath] = useState<Array<{ lat: number; lng: number }>>([]);
   const [routeLegsByToCardId, setRouteLegsByToCardId] = useState<Record<string, RouteLegResult>>({});
   const [routeLoading, setRouteLoading] = useState(false);
-  const [routeApiNotEnabled, setRouteApiNotEnabled] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
 
   // Participant suggestions state (synced from rooms/{roomId}/suggestions)
   const [suggestions, setSuggestions] = useState<RoomSuggestion[]>([]);
@@ -227,21 +227,21 @@ export function StudioWorkspace({
     };
   }, [activeDayKey, googleReady, activeCards.map((c) => `${c.cardId}:${c.mapQuery || ''}:${c.mapUrl || ''}`).join('|')]);
 
-  // Compute real routes & travel times via Google Routes API v2 Essentials
+  // Compute real routes & travel times via Maps JS API Routes library
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
       if (travelMode === 'STRAIGHT') {
         setRouteLegsByToCardId({});
         setRoutePath([]);
-        setRouteApiNotEnabled(false);
+        setRouteError(null);
         setRouteLoading(false);
         return;
       }
-      const key = getStoredGoogleMapsApiKey();
-      if (!key) {
+      if (!googleReady) {
         setRouteLegsByToCardId({});
         setRoutePath([]);
+        setRouteError(null);
         setRouteLoading(false);
         return;
       }
@@ -251,7 +251,7 @@ export function StudioWorkspace({
           cards: activeCards,
           geoByCardId,
           mode: travelMode,
-          apiKey: key,
+          apiKey: getStoredGoogleMapsApiKey(),
         });
         if (cancelled) return;
         const byTo: Record<string, RouteLegResult> = {};
@@ -260,7 +260,7 @@ export function StudioWorkspace({
         });
         setRouteLegsByToCardId(byTo);
         setRoutePath(res.fullPath);
-        setRouteApiNotEnabled(res.apiNotEnabled);
+        setRouteError(res.routeError);
       } finally {
         if (!cancelled) setRouteLoading(false);
       }
@@ -271,6 +271,7 @@ export function StudioWorkspace({
     };
   }, [
     travelMode,
+    googleReady,
     activeDayKey,
     activeCards.map((c) => `${c.cardId}:${geoByCardId[c.cardId]?.lat ?? ''},${geoByCardId[c.cardId]?.lng ?? ''}`).join('|'),
   ]);
@@ -679,8 +680,9 @@ export function StudioWorkspace({
         travelMode={travelMode}
         routePath={routePath}
         routeLoading={routeLoading}
-        routeApiNotEnabled={routeApiNotEnabled}
+        routeError={routeError}
         onChangeTravelMode={setTravelMode}
+        onDismissRouteError={() => setRouteError(null)}
         onAdoptSuggestion={handleAdoptSuggestion}
         onDeclineSuggestion={handleDeclineSuggestion}
         onHoverSearchPin={setHoveredSearchPinId}
