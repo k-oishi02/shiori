@@ -23,8 +23,9 @@ import {
   migrateTripToV2,
 } from '../lib/tripSchema';
 import { geocodeCard, reverseGeocode, saveManualGeoPoint } from '../lib/geocoder';
+import type { GooglePlaceDetail } from '../lib/googlePlaces';
 import { saveOrPublishTrip } from '../lib/firestoreAdmin';
-import { MapLibreCanvas } from './MapLibreCanvas';
+import { GoogleMapCanvas } from './GoogleMapCanvas';
 import { MapSearchBar } from './MapSearchBar';
 import { ItinerarySheet } from './ItinerarySheet';
 import { SpotDrawer } from './SpotDrawer';
@@ -83,6 +84,11 @@ export function StudioWorkspace({
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [addMode, setAddMode] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
+  const [googleReady, setGoogleReady] = useState(false);
+  const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number }>({
+    lat: 35.4581,
+    lng: 139.6368,
+  });
 
   const [geoByCardId, setGeoByCardId] = useState<Record<string, GeoPoint>>({});
   const [geocodingCardId, setGeocodingCardId] = useState<string | null>(null);
@@ -141,7 +147,7 @@ export function StudioWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeDayKey, activeCards.map((c) => `${c.cardId}:${c.mapQuery || ''}:${c.mapUrl || ''}`).join('|')]);
+  }, [activeDayKey, googleReady, activeCards.map((c) => `${c.cardId}:${c.mapQuery || ''}:${c.mapUrl || ''}`).join('|')]);
 
   const handleSave = useCallback(
     async (publish: boolean) => {
@@ -253,11 +259,17 @@ export function StudioWorkspace({
     );
   };
 
-  const handleAddSpotFromPlace = (place: PlaceSearchResult) => {
+  const handleAddSpotFromPlace = (place: PlaceSearchResult | GooglePlaceDetail) => {
+    const rich = place as GooglePlaceDetail;
     const card = createBlankCard(activeDayKey, activeCards.length, {
       title: place.name,
+      badge: rich.badge || 'SPOT',
       mapQuery: place.address || place.name,
-      mapUrl: `https://www.google.com/maps/search/?api=1&query=${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+      mapUrl:
+        rich.googleMapsUrl ||
+        `https://www.google.com/maps/search/?api=1&query=${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+      ...(rich.website ? { official: rich.website } : {}),
+      ...(rich.phone ? { reservation: { phone: rich.phone } } : {}),
     });
     const pt: GeoPoint = {
       lat: place.lat,
@@ -272,15 +284,26 @@ export function StudioWorkspace({
     onNotify(`「${place.name}」を追加しました。`, 'success');
   };
 
-  const handleAddCandidateFromPlace = (place: PlaceSearchResult) => {
+  const handleAddCandidateFromPlace = (place: PlaceSearchResult | GooglePlaceDetail) => {
+    const rich = place as GooglePlaceDetail;
     const cand = cleanCandidate({
       title: place.name,
-      category: 'sightseeing',
+      category:
+        rich.badge === 'GOURMET' || rich.badge === 'CAFE'
+          ? 'gourmet'
+          : rich.badge === 'HOTEL'
+            ? 'hotel'
+            : rich.badge === 'TRAIN' || rich.badge === 'DRIVE'
+              ? 'transport'
+              : 'sightseeing',
       priority: 'normal',
       durationMinutes: 60,
       status: 'draft',
       mapQuery: place.address || place.name,
-      mapUrl: `https://www.google.com/maps/search/?api=1&query=${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+      mapUrl:
+        rich.googleMapsUrl ||
+        `https://www.google.com/maps/search/?api=1&query=${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+      ...(rich.website ? { official: rich.website } : {}),
     });
     if (!cand) return;
     const nextPlanning = cleanPlanning({
@@ -395,8 +418,8 @@ export function StudioWorkspace({
 
   return (
     <div className="relative h-screen w-screen overflow-hidden">
-      {/* 100% Full-Bleed Map Canvas */}
-      <MapLibreCanvas
+      {/* 100% Full-Bleed Google Maps Canvas */}
+      <GoogleMapCanvas
         cards={activeCards}
         geoByCardId={geoByCardId}
         selectedCardId={selectedCardId}
@@ -406,6 +429,13 @@ export function StudioWorkspace({
         onToggleAddMode={() => setAddMode((v) => !v)}
         onSelectCard={(id) => setSelectedCardId(id)}
         onMapClickAdd={(lat, lng) => void handleMapClickAdd(lat, lng)}
+        onAddPoiSpot={(detail) => {
+          setAddMode(false);
+          handleAddSpotFromPlace(detail);
+        }}
+        onAddPoiCandidate={handleAddCandidateFromPlace}
+        onGoogleReadyChange={setGoogleReady}
+        onMapCenterChange={setMapCenter}
         focusTrigger={focusTrigger}
       />
 
@@ -533,6 +563,8 @@ export function StudioWorkspace({
       {/* Floating Top-Center Place Search */}
       <MapSearchBar
         rightOffset={Boolean(selectedCard)}
+        googleReady={googleReady}
+        mapCenter={mapCenter}
         onAddSpot={handleAddSpotFromPlace}
         onAddCandidate={handleAddCandidateFromPlace}
       />

@@ -1,4 +1,5 @@
 import type { GeoPoint, PlaceSearchResult, TripCard } from '../types/trip';
+import { geocodeWithGoogle, reverseGeocodeWithGoogle } from './googlePlaces';
 
 const GEO_CACHE_KEY = 'shiori_studio_geo_v1';
 
@@ -232,7 +233,15 @@ export async function geocodeCard(card: TripCard): Promise<GeoPoint | null> {
     return fromSeed;
   }
 
-  // Try GSI AddressSearch first
+  // Try Google Maps Geocoder first when SDK is loaded
+  const fromGoogle = await geocodeWithGoogle(query);
+  if (fromGoogle) {
+    cache[cacheKey] = fromGoogle;
+    writeCache(cache);
+    return fromGoogle;
+  }
+
+  // Fallback to GSI AddressSearch
   try {
     const res = await fetch(
       `https://msearch.gsi.go.jp/address-search/AddressSearch?q=${encodeURIComponent(query)}`
@@ -285,6 +294,9 @@ export async function geocodeCard(card: TripCard): Promise<GeoPoint | null> {
 }
 
 export async function reverseGeocode(lat: number, lng: number): Promise<{ name: string; address: string }> {
+  const fromGoogle = await reverseGeocodeWithGoogle(lat, lng);
+  if (fromGoogle) return fromGoogle;
+
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=json&accept-language=ja&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}`

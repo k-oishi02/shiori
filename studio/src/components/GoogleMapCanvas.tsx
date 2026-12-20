@@ -1,0 +1,709 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Plus,
+  Minus,
+  Maximize2,
+  MapPinPlus,
+  KeyRound,
+  Layers,
+  X,
+  Check,
+  BookmarkPlus,
+  MapPin,
+  Loader2,
+  AlertCircle,
+  ExternalLink,
+} from 'lucide-react';
+import type { AtmosphereMeta, GeoPoint, TripCard } from '../types/trip';
+import {
+  clearGoogleMapsApiKey,
+  getStoredGoogleMapsApiKey,
+  loadGoogleMapsApi,
+  onGoogleMapsAuthFailure,
+  saveGoogleMapsApiKey,
+  SHIORI_PALE_MAP_STYLES,
+} from '../lib/googleMaps';
+import { fetchGooglePlaceDetails, type GooglePlaceDetail } from '../lib/googlePlaces';
+
+interface GoogleMapCanvasProps {
+  cards: TripCard[];
+  geoByCardId: Record<string, GeoPoint>;
+  selectedCardId: string | null;
+  atmosphere: AtmosphereMeta;
+  rightDrawerOpen: boolean;
+  addMode: boolean;
+  onToggleAddMode: () => void;
+  onSelectCard: (cardId: string) => void;
+  onMapClickAdd: (lat: number, lng: number) => void;
+  onAddPoiSpot: (detail: GooglePlaceDetail) => void;
+  onAddPoiCandidate: (detail: GooglePlaceDetail) => void;
+  onGoogleReadyChange: (ready: boolean) => void;
+  onMapCenterChange?: (center: { lat: number; lng: number }) => void;
+  focusTrigger: number;
+}
+
+type MapStyleMode = 'pale' | 'roadmap' | 'hybrid';
+
+interface PinOverlayHandle {
+  setMap: (map: google.maps.Map | null) => void;
+}
+
+function createNumberedPinOverlay(
+  googleSdk: typeof google,
+  position: { lat: number; lng: number },
+  content: HTMLElement,
+  zIndex: number
+): PinOverlayHandle {
+  class NumberedPinOverlay extends googleSdk.maps.OverlayView {
+    private div: HTMLElement;
+    private latLng: google.maps.LatLng;
+    private z: number;
+
+    constructor(pos: { lat: number; lng: number }, el: HTMLElement, idx: number) {
+      super();
+      this.latLng = new googleSdk.maps.LatLng(pos.lat, pos.lng);
+      this.div = el;
+      this.z = idx;
+      this.div.style.position = 'absolute';
+      this.div.style.transform = 'translate(-50%, -100%)';
+      this.div.style.zIndex = String(idx);
+    }
+
+    onAdd() {
+      const panes = this.getPanes();
+      panes?.overlayMouseTarget.appendChild(this.div);
+    }
+
+    draw() {
+      const projection = this.getProjection();
+      if (!projection) return;
+      const point = projection.fromLatLngToDivPixel(this.latLng);
+      if (!point) return;
+      this.div.style.left = `${point.x}px`;
+      this.div.style.top = `${point.y}px`;
+      this.div.style.zIndex = String(this.z);
+    }
+
+    onRemove() {
+      if (this.div.parentNode) {
+        this.div.parentNode.removeChild(this.div);
+      }
+    }
+  }
+
+  return new NumberedPinOverlay(position, content, zIndex);
+}
+
+export function GoogleMapCanvas({
+  cards,
+  geoByCardId,
+  selectedCardId,
+  atmosphere,
+  rightDrawerOpen,
+  addMode,
+  onToggleAddMode,
+  onSelectCard,
+  onMapClickAdd,
+  onAddPoiSpot,
+  onAddPoiCandidate,
+  onGoogleReadyChange,
+  onMapCenterChange,
+  focusTrigger,
+}: GoogleMapCanvasProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<google.maps.Map | null>(null);
+  const sdkRef = useRef<typeof google | null>(null);
+  const overlaysRef = useRef<PinOverlayHandle[]>([]);
+  const routeCasingRef = useRef<google.maps.Polyline | null>(null);
+  const routeLineRef = useRef<google.maps.Polyline | null>(null);
+
+  const [apiKey, setApiKey] = useState<string>(() => getStoredGoogleMapsApiKey());
+  const [draftKey, setDraftKey] = useState<string>(() => getStoredGoogleMapsApiKey());
+  const [loading, setLoading] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [mapStyle, setMapStyle] = useState<MapStyleMode>('pale');
+
+  // Native Google Maps POI click preview
+  const [poiDetail, setPoiDetail] = useState<GooglePlaceDetail | null>(null);
+  const [poiLoading, setPoiLoading] = useState(false);
+
+  const addModeRef = useRef(addMode);
+  const onMapClickAddRef = useRef(onMapClickAdd);
+  const onAddPoiSpotRef = useRef(onAddPoiSpot);
+  const onSelectCardRef = useRef(onSelectCard);
+  const onMapCenterChangeRef = useRef(onMapCenterChange);
+  addModeRef.current = addMode;
+  onMapClickAddRef.current = onMapClickAdd;
+  onAddPoiSpotRef.current = onAddPoiSpot;
+  onSelectCardRef.current = onSelectCard;
+  onMapCenterChangeRef.current = onMapCenterChange;
+
+  const computePadding = (): google.maps.Padding => ({
+    top: 86,
+    bottom: 72,
+    left: window.innerWidth >= 768 ? 410 : 32,
+    right: rightDrawerOpen && window.innerWidth >= 1024 ? 420 : 48,
+  });
+
+  const fitAllPoints = (points: GeoPoint[]) => {
+    const map = mapRef.current;
+    const sdk = sdkRef.current;
+    if (!map || !sdk || !points.length) return;
+    if (points.length === 1) {
+      map.panTo({ lat: points[0].lat, lng: points[0].lng });
+      map.setZoom(14);
+      return;
+    }
+    const bounds = new sdk.maps.LatLngBounds();
+    points.forEach((p) => bounds.extend({ lat: p.lat, lng: p.lng }));
+    map.fitBounds(bounds, computePadding());
+  };
+
+  // Subscribe to Google Maps auth failures
+  useEffect(() => {
+    return onGoogleMapsAuthFailure(() => {
+      setErrorText(
+        'Google Maps API キーの認証に失敗しました。請求先設定・有効なAPI（Maps JavaScript API / Places API）・HTTPリファラー制限を確認してください。'
+      );
+      setReady(false);
+      onGoogleReadyChange(false);
+    });
+  }, [onGoogleReadyChange]);
+
+  // Load Google Maps SDK & initialize map
+  useEffect(() => {
+    let cancelled = false;
+    if (!apiKey) {
+      setReady(false);
+      onGoogleReadyChange(false);
+      return;
+    }
+
+    setLoading(true);
+    setErrorText(null);
+
+    loadGoogleMapsApi(apiKey)
+      .then((sdk) => {
+        if (cancelled || !containerRef.current) return;
+        sdkRef.current = sdk;
+
+        const map = new sdk.maps.Map(containerRef.current, {
+          center: { lat: 35.4581, lng: 139.6368 },
+          zoom: 12,
+          styles: SHIORI_PALE_MAP_STYLES,
+          mapTypeId: 'roadmap',
+          disableDefaultUI: true,
+          clickableIcons: true,
+          gestureHandling: 'greedy',
+        });
+
+        routeCasingRef.current = new sdk.maps.Polyline({
+          map,
+          geodesic: true,
+          strokeColor: '#ffffff',
+          strokeOpacity: 0.92,
+          strokeWeight: 7,
+          zIndex: 1,
+        });
+
+        routeLineRef.current = new sdk.maps.Polyline({
+          map,
+          geodesic: true,
+          strokeColor: atmosphere.routeColor,
+          strokeOpacity: 0,
+          strokeWeight: 3.5,
+          icons: [
+            {
+              icon: {
+                path: 'M 0,-1 0,1',
+                strokeOpacity: 0.95,
+                scale: 3,
+                strokeColor: atmosphere.routeColor,
+              },
+              offset: '0',
+              repeat: '14px',
+            },
+          ],
+          zIndex: 2,
+        });
+
+        map.addListener('idle', () => {
+          const c = map.getCenter();
+          if (c && onMapCenterChangeRef.current) {
+            onMapCenterChangeRef.current({ lat: c.lat(), lng: c.lng() });
+          }
+        });
+
+        map.addListener('click', (e: google.maps.MapMouseEvent & { placeId?: string }) => {
+          if (e.placeId) {
+            e.stop?.();
+            setPoiLoading(true);
+            setPoiDetail(null);
+            void fetchGooglePlaceDetails(e.placeId, map)
+              .then((detail) => {
+                if (!detail) return;
+                if (addModeRef.current) {
+                  onAddPoiSpotRef.current(detail);
+                } else {
+                  setPoiDetail(detail);
+                }
+              })
+              .finally(() => setPoiLoading(false));
+            return;
+          }
+
+          setPoiDetail(null);
+          if (addModeRef.current && e.latLng) {
+            onMapClickAddRef.current(e.latLng.lat(), e.latLng.lng());
+          }
+        });
+
+        mapRef.current = map;
+        setReady(true);
+        setLoading(false);
+        onGoogleReadyChange(true);
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setLoading(false);
+        setReady(false);
+        setErrorText(err.message);
+        onGoogleReadyChange(false);
+      });
+
+    return () => {
+      cancelled = true;
+      overlaysRef.current.forEach((o) => o.setMap(null));
+      overlaysRef.current = [];
+      routeCasingRef.current?.setMap(null);
+      routeLineRef.current?.setMap(null);
+      mapRef.current = null;
+    };
+  }, [apiKey]);
+
+  // Apply map style mode (pale / roadmap / hybrid)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (mapStyle === 'pale') {
+      map.setMapTypeId('roadmap');
+      map.setOptions({ styles: SHIORI_PALE_MAP_STYLES });
+    } else if (mapStyle === 'roadmap') {
+      map.setMapTypeId('roadmap');
+      map.setOptions({ styles: [] });
+    } else {
+      map.setMapTypeId('hybrid');
+      map.setOptions({ styles: [] });
+    }
+  }, [mapStyle, ready]);
+
+  // Update route color when atmosphere changes
+  useEffect(() => {
+    const line = routeLineRef.current;
+    if (!line) return;
+    line.setOptions({
+      strokeColor: atmosphere.routeColor,
+      icons: [
+        {
+          icon: {
+            path: 'M 0,-1 0,1',
+            strokeOpacity: 0.95,
+            scale: 3,
+            strokeColor: atmosphere.routeColor,
+          },
+          offset: '0',
+          repeat: '14px',
+        },
+      ],
+    });
+  }, [atmosphere.routeColor]);
+
+  // Render numbered HTML pins & polyline
+  useEffect(() => {
+    const map = mapRef.current;
+    const sdk = sdkRef.current;
+    if (!map || !sdk || !ready) return;
+
+    overlaysRef.current.forEach((o) => o.setMap(null));
+    overlaysRef.current = [];
+
+    const orderedPoints: GeoPoint[] = [];
+
+    cards.forEach((card, index) => {
+      const pt = geoByCardId[card.cardId];
+      if (!pt) return;
+      orderedPoints.push(pt);
+      const isActive = card.cardId === selectedCardId;
+
+      const el = document.createElement('div');
+      el.className = `shiori-pin${isActive ? ' shiori-pin--active' : ''}`;
+      el.setAttribute('role', 'button');
+      el.setAttribute('aria-label', `${index + 1}. ${card.title || 'スポット'}`);
+
+      if (isActive) {
+        const pulse = document.createElement('div');
+        pulse.className = 'pin-pulse';
+        pulse.style.background = atmosphere.pinColor;
+        el.appendChild(pulse);
+      }
+
+      const bubble = document.createElement('div');
+      bubble.className = 'shiori-pin-bubble';
+      bubble.style.background = isActive ? '#0f172a' : atmosphere.pinColor;
+      bubble.textContent = String(index + 1).padStart(2, '0');
+      el.appendChild(bubble);
+
+      const dot = document.createElement('div');
+      dot.className = 'shiori-pin-dot';
+      dot.style.background = isActive ? '#0f172a' : atmosphere.pinColor;
+      el.appendChild(dot);
+
+      const label = document.createElement('div');
+      label.className = 'shiori-pin-label';
+      label.textContent = card.title || 'スポット';
+      el.appendChild(label);
+
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onSelectCardRef.current(card.cardId);
+      });
+
+      const overlay = createNumberedPinOverlay(sdk, { lat: pt.lat, lng: pt.lng }, el, isActive ? 50 : 10 + index);
+      overlay.setMap(map);
+      overlaysRef.current.push(overlay);
+    });
+
+    const path = orderedPoints.map((p) => ({ lat: p.lat, lng: p.lng }));
+    routeCasingRef.current?.setPath(path);
+    routeLineRef.current?.setPath(path);
+  }, [cards, geoByCardId, selectedCardId, atmosphere.pinColor, ready]);
+
+  // Fit bounds on day change or explicit focus trigger
+  useEffect(() => {
+    if (!ready) return;
+    const pts = cards.map((c) => geoByCardId[c.cardId]).filter(Boolean);
+    if (pts.length > 0) fitAllPoints(pts);
+  }, [focusTrigger, ready]);
+
+  // Pan to selected card smoothly
+  useEffect(() => {
+    if (!selectedCardId || !ready) return;
+    const pt = geoByCardId[selectedCardId];
+    const map = mapRef.current;
+    if (!pt || !map) return;
+    map.panTo({ lat: pt.lat, lng: pt.lng });
+    if ((map.getZoom() || 0) < 14) map.setZoom(14);
+  }, [selectedCardId, ready]);
+
+  const handleSaveKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = draftKey.trim();
+    saveGoogleMapsApiKey(cleaned);
+    setApiKey(cleaned);
+    setKeyModalOpen(false);
+    if (!cleaned) {
+      setReady(false);
+      onGoogleReadyChange(false);
+    } else if (apiKey && cleaned !== apiKey) {
+      // Reload page cleanly when switching an already initialized Google Maps key
+      window.location.reload();
+    }
+  };
+
+  const handleClearKey = () => {
+    clearGoogleMapsApiKey();
+    setDraftKey('');
+    setApiKey('');
+    setReady(false);
+    setErrorText(null);
+    setKeyModalOpen(false);
+    onGoogleReadyChange(false);
+  };
+
+  const mappedPoints = cards.map((c) => geoByCardId[c.cardId]).filter(Boolean);
+
+  return (
+    <div className={`fixed inset-0 h-screen w-screen overflow-hidden map-grid-bg ${addMode ? 'map-cursor-add' : ''}`}>
+      <div ref={containerRef} className="h-full w-full" />
+
+      {/* API Key Setup Overlay when no key or auth failure */}
+      {(!apiKey || errorText) && (
+        <div className="fixed inset-0 z-10 flex items-center justify-center p-6 md:pl-[400px]">
+          <form
+            onSubmit={handleSaveKey}
+            className="glass-panel-strong w-full max-w-[440px] rounded-[28px] p-7 text-slate-900 animate-popover-in"
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-slate-900 text-white">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-extrabold">Google Maps API キーを設定</h2>
+                <p className="text-xs text-slate-500">キーはブラウザ内にのみ安全に保存されます</p>
+              </div>
+            </div>
+
+            {errorText && (
+              <div className="mb-4 flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50/95 p-3 text-xs leading-relaxed text-rose-800">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{errorText}</span>
+              </div>
+            )}
+
+            <input
+              type="password"
+              value={draftKey}
+              onChange={(e) => setDraftKey(e.target.value)}
+              placeholder="AIzaSy...（Google Maps API キー）"
+              className="w-full rounded-2xl bg-white px-4 py-3 font-mono text-xs text-slate-900 ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900 focus:outline-none"
+              autoFocus
+            />
+
+            <button
+              type="submit"
+              disabled={!draftKey.trim()}
+              className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-45"
+            >
+              <Check className="h-4 w-4" />
+              保存して Google マップを表示
+            </button>
+
+            <details className="mt-5 rounded-2xl bg-slate-50/90 p-3.5 text-[11px] leading-relaxed text-slate-600 ring-1 ring-slate-200/70">
+              <summary className="cursor-pointer font-bold text-slate-700">
+                実質 0円で使うための 3ステップ設定ガイド
+              </summary>
+              <ol className="mt-2.5 list-decimal space-y-1.5 pl-4">
+                <li>
+                  <a
+                    href="https://console.cloud.google.com/apis/library"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 font-semibold text-sky-700 hover:underline"
+                  >
+                    Google Cloud Console
+                    <ExternalLink className="h-3 w-3" />
+                  </a>{' '}
+                  で <code>Maps JavaScript API</code>・<code>Places API (New)</code>・<code>Geocoding API</code> を有効化。
+                </li>
+                <li>
+                  認証情報で API キーを作成し、HTTP リファラー制限に <code>http://localhost:4173/*</code> と{' '}
+                  <code>https://k-oishi02.github.io/*</code> を登録。
+                </li>
+                <li>
+                  各 API の1日クォータ上限を <strong>200</strong> に設定すれば、月間無料枠（10,000回）を超えないため課金 0円に固定できます。
+                </li>
+              </ol>
+            </details>
+          </form>
+        </div>
+      )}
+
+      {/* Loading Indicator */}
+      {loading && apiKey && !errorText && (
+        <div className="pointer-events-none fixed bottom-20 left-1/2 z-20 -translate-x-1/2">
+          <div className="glass-pill flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-slate-700">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
+            Google マップを読み込み中…
+          </div>
+        </div>
+      )}
+
+      {/* Native Google Maps POI Click Preview Pill */}
+      {(poiLoading || poiDetail) && (
+        <div className="fixed bottom-7 left-1/2 z-30 -translate-x-1/2 animate-popover-in">
+          <div className="glass-panel-strong flex items-center gap-3 rounded-2xl px-4 py-3 text-slate-900">
+            {poiLoading ? (
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
+                スポット情報を取得中…
+              </div>
+            ) : poiDetail ? (
+              <>
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+                  <MapPin className="h-4 w-4" />
+                </div>
+                <div className="max-w-[210px]">
+                  <div className="truncate text-xs font-bold text-slate-900">{poiDetail.name}</div>
+                  <div className="truncate text-[10px] text-slate-500">{poiDetail.address}</div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAddPoiSpot(poiDetail);
+                      setPoiDetail(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    日程へ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAddPoiCandidate(poiDetail);
+                      setPoiDetail(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    候補
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPoiDetail(null)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    aria-label="閉じる"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* Add-mode banner */}
+      {addMode && ready && (
+        <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 -translate-x-1/2">
+          <div className="glass-panel-strong flex items-center gap-2 rounded-full bg-slate-900/90 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/20">
+            <MapPinPlus className="h-4 w-4 text-sky-300" />
+            地図上の好きな場所やお店をクリックするとスポットを追加できます
+          </div>
+        </div>
+      )}
+
+      {/* Floating Bottom-Right Controls */}
+      <div
+        className={`fixed bottom-7 z-20 flex flex-col items-end gap-2 transition-all duration-200 ${
+          rightDrawerOpen ? 'right-[416px]' : 'right-5'
+        }`}
+      >
+        {ready && (
+          <>
+            <button
+              type="button"
+              onClick={onToggleAddMode}
+              className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold shadow-lg transition ${
+                addMode
+                  ? 'bg-slate-900 text-white ring-2 ring-sky-300'
+                  : 'glass-pill text-slate-800 hover:bg-white'
+              }`}
+            >
+              <MapPinPlus className="h-4 w-4" />
+              <span>{addMode ? '追加モード中' : '地図クリックで追加'}</span>
+            </button>
+
+            <div className="glass-pill flex items-center gap-0.5 rounded-full p-1 text-[10px] font-bold">
+              <Layers className="ml-1.5 mr-1 h-3 w-3 text-slate-400" />
+              {(
+                [
+                  { id: 'pale', label: '淡色' },
+                  { id: 'roadmap', label: '標準' },
+                  { id: 'hybrid', label: '航空' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setMapStyle(m.id)}
+                  className={`rounded-full px-2 py-1 transition ${
+                    mapStyle === m.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="glass-pill flex flex-col overflow-hidden rounded-2xl">
+              <button
+                type="button"
+                onClick={() => mapRef.current?.setZoom((mapRef.current.getZoom() || 12) + 1)}
+                className="flex h-9 w-9 items-center justify-center text-slate-700 transition hover:bg-slate-900/6"
+                aria-label="拡大"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+              <div className="h-px bg-slate-200/80" />
+              <button
+                type="button"
+                onClick={() => mapRef.current?.setZoom((mapRef.current.getZoom() || 12) - 1)}
+                className="flex h-9 w-9 items-center justify-center text-slate-700 transition hover:bg-slate-900/6"
+                aria-label="縮小"
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+              <div className="h-px bg-slate-200/80" />
+              <button
+                type="button"
+                onClick={() => fitAllPoints(mappedPoints)}
+                className="flex h-9 w-9 items-center justify-center text-slate-700 transition hover:bg-slate-900/6"
+                aria-label="全体を表示"
+                title="全体を表示"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setDraftKey(apiKey);
+            setKeyModalOpen((v) => !v);
+          }}
+          className="glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold text-slate-600 transition hover:bg-white hover:text-slate-900"
+          title="Google Maps APIキー設定"
+        >
+          <KeyRound className="h-3 w-3" />
+          <span>APIキー</span>
+        </button>
+
+        {keyModalOpen && (
+          <form
+            onSubmit={handleSaveKey}
+            className="glass-panel-strong mt-1 w-72 rounded-2xl p-4 space-y-2.5 animate-popover-in"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800">Google Maps APIキー</span>
+              <button
+                type="button"
+                onClick={() => setKeyModalOpen(false)}
+                className="rounded p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <input
+              type="password"
+              value={draftKey}
+              onChange={(e) => setDraftKey(e.target.value)}
+              placeholder="AIzaSy..."
+              className="w-full rounded-xl bg-white px-3 py-2 font-mono text-[11px] ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+            />
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={handleClearKey}
+                className="flex-1 rounded-xl bg-rose-50 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                削除
+              </button>
+              <button
+                type="submit"
+                className="flex-1 rounded-xl bg-slate-900 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800"
+              >
+                保存
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

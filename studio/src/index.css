@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "maplibre-gl/dist/maplibre-gl.css";
 
 :root {
   --font-sans: "Plus Jakarta Sans", "Noto Sans JP", system-ui, -apple-system, sans-serif;
@@ -75,15 +74,14 @@ body,
   background: rgba(15, 23, 42, 0.25);
 }
 
-/* MapLibre customization */
-.maplibregl-ctrl-attrib {
-  font-size: 10px !important;
-  background: rgba(255, 255, 255, 0.78) !important;
-  backdrop-filter: blur(8px);
-  border-radius: 9999px !important;
-  padding: 2px 10px !important;
-  margin: 0 12px 10px 0 !important;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+/* Google Maps container & custom overlay pins */
+.gm-style-cc,
+.gmnoprint {
+  font-family: var(--font-sans) !important;
+}
+
+.map-cursor-add .gm-style > div:first-child {
+  cursor: crosshair !important;
 }
 
 .shiori-pin {
@@ -200,8 +198,4 @@ body,
   border-radius: 9999px;
   animation: pulseRing 1.8s ease-out infinite;
   pointer-events: none;
-}
-
-.map-cursor-add .maplibregl-canvas-container.maplibregl-interactive {
-  cursor: crosshair !important;
 }

@@ -1,18 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, MapPin, Plus, Loader2, BookmarkPlus, X } from 'lucide-react';
 import { searchPlaces } from '../lib/geocoder';
+import {
+  fetchGooglePlaceDetails,
+  searchGooglePlaces,
+  type GooglePlaceDetail,
+} from '../lib/googlePlaces';
 import type { PlaceSearchResult } from '../types/trip';
 
 interface MapSearchBarProps {
   rightOffset?: boolean;
-  onAddSpot: (place: PlaceSearchResult) => void;
-  onAddCandidate: (place: PlaceSearchResult) => void;
+  googleReady?: boolean;
+  mapCenter?: { lat: number; lng: number };
+  onAddSpot: (place: PlaceSearchResult | GooglePlaceDetail) => void;
+  onAddCandidate: (place: PlaceSearchResult | GooglePlaceDetail) => void;
 }
 
-export function MapSearchBar({ rightOffset = false, onAddSpot, onAddCandidate }: MapSearchBarProps) {
+export function MapSearchBar({
+  rightOffset = false,
+  googleReady = false,
+  mapCenter,
+  onAddSpot,
+  onAddCandidate,
+}: MapSearchBarProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PlaceSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [pickingId, setPickingId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
@@ -37,7 +51,13 @@ export function MapSearchBar({ rightOffset = false, onAddSpot, onAddCandidate }:
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const list = await searchPlaces(trimmed, controller.signal);
+        let list: PlaceSearchResult[] = [];
+        if (googleReady) {
+          list = await searchGooglePlaces(trimmed, mapCenter);
+        }
+        if (list.length === 0) {
+          list = await searchPlaces(trimmed, controller.signal);
+        }
         setResults(list);
         setOpen(true);
       } catch (err) {
@@ -52,20 +72,41 @@ export function MapSearchBar({ rightOffset = false, onAddSpot, onAddCandidate }:
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, googleReady, mapCenter?.lat, mapCenter?.lng]);
 
-  const handleSelectSpot = (place: PlaceSearchResult) => {
-    onAddSpot(place);
-    setQuery('');
-    setResults([]);
-    setOpen(false);
+  const resolvePlace = async (place: PlaceSearchResult): Promise<PlaceSearchResult | GooglePlaceDetail> => {
+    if (place.id.startsWith('gplace:')) {
+      const placeId = place.id.slice('gplace:'.length);
+      const detail = await fetchGooglePlaceDetails(placeId);
+      if (detail) return detail;
+    }
+    return place;
   };
 
-  const handleSelectCandidate = (place: PlaceSearchResult) => {
-    onAddCandidate(place);
-    setQuery('');
-    setResults([]);
-    setOpen(false);
+  const handleSelectSpot = async (place: PlaceSearchResult) => {
+    setPickingId(place.id);
+    try {
+      const resolved = await resolvePlace(place);
+      onAddSpot(resolved);
+      setQuery('');
+      setResults([]);
+      setOpen(false);
+    } finally {
+      setPickingId(null);
+    }
+  };
+
+  const handleSelectCandidate = async (place: PlaceSearchResult) => {
+    setPickingId(place.id);
+    try {
+      const resolved = await resolvePlace(place);
+      onAddCandidate(resolved);
+      setQuery('');
+      setResults([]);
+      setOpen(false);
+    } finally {
+      setPickingId(null);
+    }
   };
 
   return (
@@ -86,7 +127,11 @@ export function MapSearchBar({ rightOffset = false, onAddSpot, onAddCandidate }:
           value={query}
           onFocus={() => results.length > 0 && setOpen(true)}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="地図からスポットを検索して追加…（例: 横浜赤レンガ）"
+          placeholder={
+            googleReady
+              ? 'Googleマップからスポット・お店を検索して追加…'
+              : '地図からスポットを検索して追加…（例: 横浜赤レンガ）'
+          }
           className="h-full flex-1 bg-transparent px-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
         />
         {query && (
@@ -115,11 +160,16 @@ export function MapSearchBar({ rightOffset = false, onAddSpot, onAddCandidate }:
               >
                 <button
                   type="button"
-                  onClick={() => handleSelectSpot(place)}
+                  disabled={pickingId === place.id}
+                  onClick={() => void handleSelectSpot(place)}
                   className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                 >
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-                    <MapPin className="h-4 w-4" />
+                    {pickingId === place.id ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <MapPin className="h-4 w-4" />
+                    )}
                   </div>
                   <div className="min-w-0">
                     <div className="truncate text-sm font-semibold text-slate-900">{place.name}</div>
@@ -128,8 +178,9 @@ export function MapSearchBar({ rightOffset = false, onAddSpot, onAddCandidate }:
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSelectCandidate(place)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-200"
+                  disabled={pickingId === place.id}
+                  onClick={() => void handleSelectCandidate(place)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-200 disabled:opacity-50"
                   title="候補メモへ追加"
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" />
@@ -137,8 +188,9 @@ export function MapSearchBar({ rightOffset = false, onAddSpot, onAddCandidate }:
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSelectSpot(place)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-slate-800"
+                  disabled={pickingId === place.id}
+                  onClick={() => void handleSelectSpot(place)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
                   title="日程へ追加"
                 >
                   <Plus className="h-3.5 w-3.5" />
