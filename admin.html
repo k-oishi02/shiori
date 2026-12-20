@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#20312f">
     <title>SHIORI 管理画面 — しおり編集・メンバー共有</title>
     <link rel="icon" href="images/shiori-icon-v2.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="src/admin.css?v=420">
-    <link rel="stylesheet" href="src/admin-v2.css?v=420">
+    <link rel="stylesheet" href="src/admin.css?v=424">
+    <link rel="stylesheet" href="src/admin-v2.css?v=424">
     <link rel="stylesheet" href="src/discussion.css?v=420">
     <link rel="stylesheet" href="src/theme-v31.css?v=420">
     <link rel="stylesheet" href="src/design-v31.css?v=420">
@@ -73,23 +73,26 @@
                         </div>
                     </div>
 
-                    <div class="workflow-guide" aria-label="使い方の流れ">
-                        <div class="workflow-step-card">
-                            <span class="workflow-step-badge">STEP 1</span>
-                            <strong>旅行を作成・JSON読込</strong>
-                            <small>新規作成、または手元のJSONを読み込みます</small>
+                    <details class="workflow-guide-disclosure">
+                        <summary>はじめての使い方（3ステップガイド）</summary>
+                        <div class="workflow-guide" aria-label="使い方の流れ">
+                            <div class="workflow-step-card">
+                                <span class="workflow-step-badge">STEP 1</span>
+                                <strong>旅行を作成・JSON読込</strong>
+                                <small>新規作成、または手元のJSONを読み込みます</small>
+                            </div>
+                            <div class="workflow-step-card">
+                                <span class="workflow-step-badge">STEP 2</span>
+                                <strong>日程を整えて「公開」</strong>
+                                <small>「参加者へ公開」を押すと本番しおりに反映されます</small>
+                            </div>
+                            <div class="workflow-step-card">
+                                <span class="workflow-step-badge">STEP 3</span>
+                                <strong>メンバーへ共有</strong>
+                                <small>過去の同行者なら12桁コード不要で自動配信できます</small>
+                            </div>
                         </div>
-                        <div class="workflow-step-card">
-                            <span class="workflow-step-badge">STEP 2</span>
-                            <strong>日程を整えて「公開」</strong>
-                            <small>「参加者へ公開」を押すと本番しおりに反映されます</small>
-                        </div>
-                        <div class="workflow-step-card">
-                            <span class="workflow-step-badge">STEP 3</span>
-                            <strong>メンバーへ共有</strong>
-                            <small>過去の同行者なら12桁コード不要で自動配信できます</small>
-                        </div>
-                    </div>
+                    </details>
 
                     <div class="metric-grid" aria-label="管理状況">
                         <article><span>登録数</span><strong id="metric-trips">0</strong><small>登録されたしおり</small></article>
@@ -97,6 +100,15 @@
                         <article><span>共有ルーム</span><strong id="metric-distributions">0</strong><small>有効な共有グループ</small></article>
                     </div>
                     <div class="section-heading"><h3>しおり一覧</h3><span id="overview-updated">—</span></div>
+                    <div class="overview-filter-bar" role="search">
+                        <input id="overview-search" type="search" placeholder="タイトル・ID・メモで検索…" aria-label="しおりを検索">
+                        <div class="overview-filter-pills" role="group" aria-label="公開ステータスで絞り込み">
+                            <button type="button" class="filter-pill active" data-overview-filter="all" aria-pressed="true">すべて</button>
+                            <button type="button" class="filter-pill" data-overview-filter="published" aria-pressed="false">公開中</button>
+                            <button type="button" class="filter-pill" data-overview-filter="draft" aria-pressed="false">下書き</button>
+                            <button type="button" class="filter-pill" data-overview-filter="archived" aria-pressed="false">アーカイブ</button>
+                        </div>
+                    </div>
                     <div id="admin-trip-list" class="trip-grid" aria-live="polite"></div>
                 </section>
 
@@ -126,7 +138,7 @@
                                 </div>
                             </details>
                             <button id="preview-trip" class="button compact" type="button" aria-label="スマホ表示を確認">📱 スマホ確認</button>
-                            <button id="save-draft" class="button compact" type="button" aria-label="下書きを保存">💾 下書き保存</button>
+                            <button id="save-draft" class="button compact" type="button" aria-label="下書きを保存">💾 下書き保存 <kbd class="kbd-hint">Ctrl+S</kbd></button>
                             <button id="publish-trip" class="button primary compact" type="button">🚀 参加者へ公開</button>
                             <button class="button compact editor-go-share" type="button" data-editor-go-distribute aria-label="メンバー共有へ進む">📤 共有へ →</button>
                         </div>
@@ -149,6 +161,7 @@
                     </div>
 
                     <div class="editor-grid">
+                        <div class="editor-main-column">
                         <section class="panel itinerary-panel" data-editor-section="itinerary">
                             <div class="panel-title responsive-title">
                                 <div><span>日程編集</span><h3>1日ごとのスケジュール</h3></div>
@@ -160,12 +173,15 @@
                                 </div>
                             </div>
                             <div class="day-quick-tabs" data-day-quick-tabs aria-label="日付のクイック切替"></div>
-                            <div class="form-grid day-label-field">
-                                <label>その日の見出しラベル<input id="editor-day-label" autocomplete="off" maxlength="80" placeholder="例: 11/28 (SAT) 秩父・長瀞紅葉ドライブ"></label>
-                                <label>その日の出発時刻<input id="editor-day-departure" type="time"></label>
-                                <label class="span-2">当日の集合場所・ひとことメモ（任意）<input id="editor-day-note" maxlength="160" placeholder="例: 07:30 駅ロータリー集合・ETCカード忘れずに"></label>
-                            </div>
-                            <p class="field-help">💡 カードはドラッグ＆ドロップまたは「↑」「↓」ボタンで並べ替えできます。編集後は上部の「🚀 参加者へ公開」を押すと本番に反映されます。</p>
+                            <details class="day-meta-disclosure">
+                                <summary>日程ラベル・出発時刻・集合メモを編集</summary>
+                                <div class="form-grid day-label-field">
+                                    <label>その日の見出しラベル<input id="editor-day-label" autocomplete="off" maxlength="80" placeholder="例: 11/28 (SAT) 秩父・長瀞紅葉ドライブ"></label>
+                                    <label>その日の出発時刻<input id="editor-day-departure" type="time"></label>
+                                    <label class="span-2">当日の集合場所・ひとことメモ（任意）<input id="editor-day-note" maxlength="160" placeholder="例: 07:30 駅ロータリー集合・ETCカード忘れずに"></label>
+                                </div>
+                            </details>
+                            <p class="field-help">カードはドラッグ＆ドロップまたは「↑↓」で並べ替え、各行の「-15m / +15m / 🔒 / 複製」で素早く微調整できます。</p>
                             <details id="admin-route-map-disclosure" class="route-map-disclosure admin-route-map">
                                 <summary class="route-map-summary"><span>🗺 この日のルートを地図で確認</span><small>ピン番号と動線のムダを俯瞰</small></summary>
                                 <div id="admin-route-map-mount" class="route-map-mount"></div>
@@ -207,6 +223,23 @@
                                 <label>開始日<input id="trip-start-date" type="date"></label>
                                 <label>終了日<input id="trip-end-date" type="date"></label>
                                 <p class="v2-section-label">参加者画面の表示と便利機能</p>
+                                <div class="span-2 atmosphere-picker-wrap">
+                                    <span class="atmosphere-picker-label">しおりの雰囲気テーマ（5種類・リアルタイム反映）</span>
+                                    <select id="trip-theme-atmosphere" hidden aria-label="しおりの雰囲気テーマ">
+                                        <option value="classic">Classic</option>
+                                        <option value="ocean">Ocean</option>
+                                        <option value="autumn">Autumn</option>
+                                        <option value="islands">Islands</option>
+                                        <option value="night">Night</option>
+                                    </select>
+                                    <div class="atmosphere-swatch-grid" role="group" aria-label="雰囲気テーマ選択">
+                                        <button type="button" class="atmosphere-swatch" data-atmosphere-swatch="classic" aria-pressed="false"><span class="swatch-dot" style="background:linear-gradient(135deg,#356b68,#c4e6df)"></span><strong>Classic</strong><small>標準セージ</small></button>
+                                        <button type="button" class="atmosphere-swatch" data-atmosphere-swatch="ocean" aria-pressed="false"><span class="swatch-dot" style="background:linear-gradient(135deg,#1976d2,#cfe8fc)"></span><strong>Ocean</strong><small>海・横浜</small></button>
+                                        <button type="button" class="atmosphere-swatch" data-atmosphere-swatch="autumn" aria-pressed="false"><span class="swatch-dot" style="background:linear-gradient(135deg,#c44f24,#fae4d7)"></span><strong>Autumn</strong><small>紅葉</small></button>
+                                        <button type="button" class="atmosphere-swatch" data-atmosphere-swatch="islands" aria-pressed="false"><span class="swatch-dot" style="background:linear-gradient(135deg,#2e7d6b,#d8f0e9)"></span><strong>Islands</strong><small>島・瀬戸内</small></button>
+                                        <button type="button" class="atmosphere-swatch" data-atmosphere-swatch="night" aria-pressed="false"><span class="swatch-dot" style="background:linear-gradient(135deg,#4338ca,#dbe4ff)"></span><strong>Night</strong><small>夜景・藍</small></button>
+                                    </div>
+                                </div>
                                 <label>カラーテーマ<select id="trip-theme-mode"><option value="auto">端末の設定に合わせる（自動）</option><option value="light">ライト（明るい背景）</option><option value="dark">ダーク（暗い背景）</option></select></label>
                                 <label>アクセント色<input id="trip-theme-accent" type="color" value="#f4d35e"></label>
                                 <div class="v2-checks span-2">
@@ -227,6 +260,16 @@
                                 <button type="button" class="button primary" data-switch-editor-tab="itinerary">次へ：📅 日程・タイムラインを編集する →</button>
                             </div>
                         </section>
+                        </div>
+
+                        <aside id="editor-live-preview-pane" class="editor-preview-pane" aria-label="ライブスマホプレビュー">
+                            <div class="live-preview-head">
+                                <div class="live-preview-title"><span class="live-dot" aria-hidden="true"></span><strong>LIVE PREVIEW</strong><span id="live-preview-theme-badge" class="live-theme-chip">Classic</span></div>
+                                <button type="button" class="button compact ghost" onclick="document.getElementById('preview-trip')?.click()" aria-label="全画面プレビューを開く">拡大 ↗</button>
+                            </div>
+                            <div id="editor-live-phone-mount" class="live-phone-mount"></div>
+                            <p class="live-preview-hint">カードをタップすると編集画面が開きます</p>
+                        </aside>
                     </div>
                 </section>
 

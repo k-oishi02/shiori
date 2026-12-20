@@ -2,7 +2,7 @@
  * Admin UI Primitives, Formatting & Interactive Layout Helpers
  */
 
-import { extractCardWithGemini, GEMINI_API_KEY_STORAGE } from './admin-transfer.js';
+import { extractCardWithGemini, GEMINI_API_KEY_STORAGE, ATMOSPHERE_PRESETS, applyQuickCardAction, buildLivePhonePreviewDom } from './admin-transfer.js';
 
 export const $ = id => document.getElementById(id);
 
@@ -158,7 +158,7 @@ export function renderDayQuickTabs(store) {
   });
 }
 
-export function buildEditorCardRow({ card, index, total, onReorder, onEdit }) {
+export function buildEditorCardRow({ card, index, total, onReorder, onEdit, onQuickAction }) {
   const row = makeElement('article', 'editor-card');
   row.draggable = true; row.dataset.cardIndex = String(index);
   row.addEventListener('dragstart', e => { row.classList.add('is-dragging'); e.dataTransfer.setData('text/plain', String(index)); });
@@ -170,32 +170,63 @@ export function buildEditorCardRow({ card, index, total, onReorder, onEdit }) {
     if (Number.isInteger(from) && from !== index && onReorder) onReorder(from, index);
   });
   const timeCol = makeElement('div', 'editor-card-time');
-  timeCol.append(makeElement('span', 'drag-grip', '⋮⋮'), makeElement('strong', '', card.time || '時刻未定'));
-  if (card.travelMinutesFromPrevious) timeCol.append(makeElement('small', 'travel-chip', `🚗 前から${card.travelMinutesFromPrevious}分`));
+  timeCol.append(makeElement('span', 'card-step-num', String(index + 1).padStart(2, '0')), makeElement('span', 'drag-grip', '⋮⋮'), makeElement('strong', '', card.time || '時刻未定'));
+  if (card.travelMinutesFromPrevious) timeCol.append(makeElement('small', 'travel-chip', `前から${card.travelMinutesFromPrevious}分`));
   const copy = makeElement('div', 'editor-card-body');
   const meta = makeElement('div', 'editor-card-badges');
   meta.append(makeElement('span', 'card-badge-chip', card.badge || 'SPOT'));
   if (card.timeLocked) meta.append(makeElement('span', 'time-locked-indicator', '🔒 固定'));
-  if (card.expenseShortcut) meta.append(makeElement('span', 'card-tag-note', '💴 立替ボタン'));
-  if (card.reservation?.number || card.reservation?.phone || card.constraints?.reservationAt) meta.append(makeElement('span', 'card-tag-note', '🎫 予約あり'));
+  if (card.expenseShortcut) meta.append(makeElement('span', 'card-tag-note', '立替'));
+  if (card.reservation?.number || card.reservation?.phone || card.constraints?.reservationAt) meta.append(makeElement('span', 'card-tag-note', '予約あり'));
   copy.append(meta, makeElement('strong', 'editor-card-title', card.title || 'タイトル未設定'));
   if (card.desc) copy.append(makeElement('p', 'editor-card-desc', card.desc));
-  const actions = makeElement('div', 'actions');
-  if (index > 0) {
-    const up = makeElement('button', 'button compact ghost icon-move', '↑');
-    up.type = 'button'; up.title = '1つ上へ移動'; up.addEventListener('click', () => onReorder?.(index, index - 1));
-    actions.append(up);
+  const actions = makeElement('div', 'actions editor-card-actions');
+  if (typeof onQuickAction === 'function') {
+    const qRow = makeElement('div', 'card-quick-ops');
+    [['shift-15', '-15m', '15分早める'], ['shift+15', '+15m', '15分遅らせる'], ['toggle-lock', '🔒', '時刻固定を切替'], ['duplicate', '複製', 'この予定を複製']].forEach(([act, lbl, tip]) => {
+      const b = makeElement('button', `button compact ghost quick-op-btn${act === 'toggle-lock' && card.timeLocked ? ' is-active' : ''}`, lbl);
+      b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip);
+      b.addEventListener('click', () => onQuickAction(index, act));
+      qRow.append(b);
+    });
+    actions.append(qRow);
   }
-  if (index < total - 1) {
-    const down = makeElement('button', 'button compact ghost icon-move', '↓');
-    down.type = 'button'; down.title = '1つ下へ移動'; down.addEventListener('click', () => onReorder?.(index, index + 1));
-    actions.append(down);
-  }
-  const edit = makeElement('button', 'button compact', '編集');
-  edit.type = 'button'; edit.addEventListener('click', () => onEdit(index));
-  actions.append(edit);
+  const navRow = typeof onQuickAction === 'function' ? makeElement('div', 'card-nav-ops') : actions;
+  if (index > 0) { const up = makeElement('button', 'button compact ghost icon-move', '↑'); up.type = 'button'; up.title = '1つ上へ移動'; up.addEventListener('click', () => onReorder?.(index, index - 1)); navRow.append(up); }
+  if (index < total - 1) { const down = makeElement('button', 'button compact ghost icon-move', '↓'); down.type = 'button'; down.title = '1つ下へ移動'; down.addEventListener('click', () => onReorder?.(index, index + 1)); navRow.append(down); }
+  const edit = makeElement('button', 'button compact', '編集'); edit.type = 'button'; edit.addEventListener('click', () => onEdit(index)); navRow.append(edit);
+  if (navRow !== actions) actions.append(navRow);
   row.append(timeCol, copy, actions);
   return row;
+}
+
+export function syncAtmosphereSwatches(atmosphere = 'classic') {
+  if (typeof document === 'undefined') return;
+  const val = ATMOSPHERE_PRESETS.some(p => p.id === atmosphere) ? atmosphere : 'classic';
+  const sel = $('trip-theme-atmosphere'); if (sel) sel.value = val;
+  document.querySelectorAll('[data-atmosphere-swatch]').forEach(btn => {
+    const active = btn.dataset.atmosphereSwatch === val;
+    btn.classList.toggle('active', active); btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
+export function syncLivePhonePreview(store, onSelectCard) {
+  if (typeof document === 'undefined') return;
+  const mount = $('editor-live-phone-mount'); if (!mount) return;
+  const state = store?.getState?.(); if (!state?.activeTrip) return;
+  const preset = ATMOSPHERE_PRESETS.find(p => p.id === (state.activeTrip.theme?.atmosphere || 'classic')) || ATMOSPHERE_PRESETS[0];
+  const badge = $('live-preview-theme-badge'); if (badge) badge.textContent = preset.label;
+  mount.replaceChildren(buildLivePhonePreviewDom(state.activeTrip, state.activeDayKey || 'day1', { onSelectCard }));
+}
+
+export function runQuickCardAction(store, index, action, callbacks = {}) {
+  const state = store.getState(); const dayKey = state.activeDayKey || 'day1';
+  const res = applyQuickCardAction(state.activeTrip, dayKey, index, action);
+  if (res.error) return showToast(res.error, true);
+  state.activeTrip.days[dayKey] = res.cards;
+  store.setState(s => ({ editorInputRevision: s.editorInputRevision + 1 }));
+  callbacks.renderCards?.(); callbacks.renderTripAudit?.(); syncLivePhonePreview(store, callbacks.onEdit);
+  showToast(res.message);
 }
 
 export function updateCharCounter(inputId, counterAttr) {
@@ -325,6 +356,17 @@ export function bindAdminUxEnhancements() {
     }
   });
 
+  document.querySelectorAll('[data-atmosphere-swatch]').forEach(btn => btn.addEventListener('click', () => {
+    const preset = ATMOSPHERE_PRESETS.find(p => p.id === btn.dataset.atmosphereSwatch); if (!preset) return;
+    syncAtmosphereSwatches(preset.id);
+    const acc = $('trip-theme-accent'); if (acc) { acc.value = preset.accent; acc.dispatchEvent(new Event('input', { bubbles: true })); }
+    $('trip-theme-atmosphere')?.dispatchEvent(new Event('change', { bubbles: true }));
+  }));
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && $('view-editor') && !$('view-editor').hidden) {
+      e.preventDefault(); $('save-draft')?.click();
+    }
+  });
   document.addEventListener('click', e => {
     document.querySelectorAll('details.editor-more-menu[open], details.card-more-menu[open]').forEach(menu => {
       if (!menu.contains(e.target) || e.target.closest?.('.menu-action-item')) menu.open = false;

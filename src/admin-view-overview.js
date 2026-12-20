@@ -6,29 +6,55 @@
 
 import { $, makeElement, text } from './admin-ui.js';
 
-export function renderTripLibrary({
-  store,
-  onOpenEditor,
-  onOpenDistribution,
-  duplicateTrip,
-  toggleTripArchive,
-  deleteTrip,
-  downloadDraftRecovery
-}) {
+let overviewFilter = { query: '', status: 'all' };
+let lastRenderArgs = null;
+
+export function filterTripEntries(entries = [], { query = '', status = 'all', publishedIds = new Set() } = {}) {
+  const q = String(query || '').trim().toLowerCase();
+  const pub = publishedIds instanceof Set ? publishedIds : new Set();
+  return (Array.isArray(entries) ? entries : []).filter(([tripId, record]) => {
+    const trip = record?.trip || {};
+    const isArchived = trip.archived === true;
+    const isPublished = pub.has(tripId);
+    if (status === 'published' && (!isPublished || isArchived)) return false;
+    if (status === 'draft' && (isPublished || isArchived)) return false;
+    if (status === 'archived' && !isArchived) return false;
+    if (!q) return true;
+    const hay = `${tripId} ${trip.title || ''} ${trip.subtitle || ''} ${trip.catchphrase || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+export function renderTripLibrary(args) {
+  lastRenderArgs = args;
+  const {
+    store,
+    onOpenEditor,
+    onOpenDistribution,
+    duplicateTrip,
+    toggleTripArchive,
+    deleteTrip,
+    downloadDraftRecovery
+  } = args;
   const list = $('admin-trip-list');
   if (!list) return;
   list.replaceChildren();
   const state = store.getState();
-  const entries = [...state.trips.entries()].sort((a, b) => text(b[1].trip?.startDate).localeCompare(text(a[1].trip?.startDate)));
+  const allEntries = [...state.trips.entries()].sort((a, b) => text(b[1].trip?.startDate).localeCompare(text(a[1].trip?.startDate)));
+  const entries = filterTripEntries(allEntries, { ...overviewFilter, publishedIds: state.publishedIds });
 
-  if ($('metric-trips')) $('metric-trips').textContent = String(entries.length);
+  if ($('metric-trips')) $('metric-trips').textContent = String(allEntries.length);
   if ($('metric-published')) $('metric-published').textContent = String(state.publishedIds.size);
   if ($('overview-updated')) {
-    $('overview-updated').textContent = `最終取得 ${new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit' }).format(new Date())}`;
+    $('overview-updated').textContent = `表示 ${entries.length}/${allEntries.length}件 · ${new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit' }).format(new Date())}`;
   }
 
-  if (!entries.length) {
+  if (!allEntries.length) {
     list.append(makeElement('div', 'empty-state', 'しおりがまだありません。右上の「＋ 新しいしおりを作成」または「📂 JSONファイルを読み込む」から始められます。'));
+    return;
+  }
+  if (!entries.length) {
+    list.append(makeElement('div', 'empty-state', '条件に一致するしおりがありません。検索語やフィルタを変更してください。'));
     return;
   }
 
@@ -127,4 +153,22 @@ export function initOverviewView({
   if ($('overview-new-trip')) {
     $('overview-new-trip').addEventListener('click', () => onNewTrip());
   }
+  const searchEl = $('overview-search');
+  if (searchEl) {
+    searchEl.addEventListener('input', () => {
+      overviewFilter.query = searchEl.value || '';
+      if (lastRenderArgs) renderTripLibrary(lastRenderArgs);
+    });
+  }
+  document.querySelectorAll('[data-overview-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      overviewFilter.status = btn.dataset.overviewFilter || 'all';
+      document.querySelectorAll('[data-overview-filter]').forEach(other => {
+        const active = other === btn;
+        other.classList.toggle('active', active);
+        other.setAttribute('aria-pressed', String(active));
+      });
+      if (lastRenderArgs) renderTripLibrary(lastRenderArgs);
+    });
+  });
 }

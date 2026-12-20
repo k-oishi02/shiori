@@ -8,6 +8,13 @@ import {
   buildEditorCardRow,
   syncCardDialogSections
 } from '../src/admin-ui.js';
+import {
+  ATMOSPHERE_PRESETS,
+  shiftCardTimeRange,
+  applyQuickCardAction,
+  buildLivePhonePreviewDom
+} from '../src/admin-transfer.js';
+import { filterTripEntries } from '../src/admin-view-overview.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const adminHtmlPath = path.resolve(__dirname, '..', 'admin.html');
@@ -209,6 +216,95 @@ describe('Admin Console Japanese UX & Progressive Disclosure Architecture', () =
       assert.equal(secRes.open, true, 'Reservation section auto-opens when reservation number is set');
     } finally {
       globalThis.document = prevDoc;
+    }
+  });
+
+  it('supports quick time shifts, lock toggling, and card duplication while protecting locked cards', () => {
+    assert.equal(shiftCardTimeRange('10:00 - 11:30', 15), '10:15 - 11:45');
+    assert.equal(shiftCardTimeRange('10:00 - 11:30', -15), '09:45 - 11:15');
+    assert.equal(shiftCardTimeRange('00:05 - 00:30', -15), null, 'must reject negative start');
+    assert.equal(shiftCardTimeRange('23:30 - 23:55', 15), null, 'must reject midnight overflow');
+    assert.equal(shiftCardTimeRange('12:30', 15), '12:45');
+    assert.equal(shiftCardTimeRange('時刻未定', 15), null);
+
+    const trip = {
+      days: {
+        day1: [
+          { cardId: 'c1', title: '横浜駅', time: '11:00 - 12:00', timeLocked: false },
+          { cardId: 'c2', title: 'さるびあ丸', time: '18:10 - 19:45', timeLocked: true },
+        ],
+      },
+    };
+    const shifted = applyQuickCardAction(trip, 'day1', 0, 'shift+15');
+    assert.equal(shifted.error, undefined);
+    assert.equal(shifted.cards[0].time, '11:15 - 12:15');
+
+    const blocked = applyQuickCardAction(trip, 'day1', 1, 'shift+15');
+    assert.ok(blocked.error, 'locked card must refuse quick time shift');
+
+    const locked = applyQuickCardAction(trip, 'day1', 0, 'toggle-lock');
+    assert.equal(locked.cards[0].timeLocked, true);
+
+    const dup = applyQuickCardAction(trip, 'day1', 0, 'duplicate');
+    assert.equal(dup.cards.length, 3);
+    assert.notEqual(dup.cards[1].cardId, 'c1');
+    assert.ok(dup.cards[1].title.includes('コピー'));
+  });
+
+  it('filters trip library entries by search query and publish/archive status', () => {
+    const entries = [
+      ['20261219', { trip: { title: '横浜クルーズ', subtitle: '文具女子博', archived: false } }],
+      ['20261130', { trip: { title: 'MMC卒業ドライブ', subtitle: '宇都宮餃子', archived: false } }],
+      ['shikoku2026', { trip: { title: '四国ドライブ', subtitle: '香川・愛媛', archived: true } }],
+    ];
+    const pub = new Set(['20261219']);
+
+    assert.equal(filterTripEntries(entries, { status: 'all', publishedIds: pub }).length, 3);
+    assert.deepEqual(filterTripEntries(entries, { status: 'published', publishedIds: pub }).map(e => e[0]), ['20261219']);
+    assert.deepEqual(filterTripEntries(entries, { status: 'draft', publishedIds: pub }).map(e => e[0]), ['20261130']);
+    assert.deepEqual(filterTripEntries(entries, { status: 'archived', publishedIds: pub }).map(e => e[0]), ['shikoku2026']);
+    assert.deepEqual(filterTripEntries(entries, { query: '餃子', publishedIds: pub }).map(e => e[0]), ['20261130']);
+    assert.deepEqual(filterTripEntries(entries, { query: '20261219', publishedIds: pub }).map(e => e[0]), ['20261219']);
+  });
+
+  it('renders live phone preview DOM and exposes 2-pane split + 5 atmosphere swatches in admin.html', () => {
+    const { doc } = createMiniDom();
+    const prevDoc = globalThis.document;
+    globalThis.document = doc;
+    try {
+      let clickedIndex = -1;
+      const preview = buildLivePhonePreviewDom(
+        {
+          title: '横浜旅',
+          startDate: '2026-12-19',
+          endDate: '2026-12-19',
+          theme: { atmosphere: 'ocean', accent: '#1976d2' },
+          dayLabels: { day1: '12/19 横浜' },
+          days: { day1: [{ cardId: 'c1', time: '10:00 - 11:00', badge: 'SPOT', title: '赤レンガ倉庫', desc: 'イルミ' }] },
+        },
+        'day1',
+        { onSelectCard: idx => { clickedIndex = idx; } },
+      );
+      const screen = preview.children.find(c => c.className === 'live-phone-screen');
+      assert.equal(screen.dataset.previewAtmosphere, 'ocean');
+      const timeline = screen.children.find(c => c.className === 'live-phone-timeline');
+      timeline.children[0].click();
+      assert.equal(clickedIndex, 0);
+    } finally {
+      globalThis.document = prevDoc;
+    }
+
+    const html = fs.readFileSync(adminHtmlPath, 'utf8');
+    for (const id of [
+      'id="editor-live-preview-pane"',
+      'id="editor-live-phone-mount"',
+      'id="overview-search"',
+      'id="trip-theme-atmosphere"',
+    ]) {
+      assert.ok(html.includes(id), `Expected admin.html to include ${id}`);
+    }
+    for (const preset of ATMOSPHERE_PRESETS) {
+      assert.ok(html.includes(`data-atmosphere-swatch="${preset.id}"`), `Missing swatch for ${preset.id}`);
     }
   });
 });

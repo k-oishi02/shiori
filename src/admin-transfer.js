@@ -417,3 +417,150 @@ export async function extractReceiptWithGemini(options = {}) {
     return { data: fallback, source: 'local' };
   }
 }
+
+export const ATMOSPHERE_PRESETS = Object.freeze([
+  Object.freeze({ id: 'classic', label: 'Classic', desc: '標準セージ', accent: '#356b68', bg: 'linear-gradient(135deg,#f7f6f2,#e9e7e0)', ink: '#242a28' }),
+  Object.freeze({ id: 'ocean', label: 'Ocean', desc: '海・横浜ブルー', accent: '#1976d2', bg: 'linear-gradient(135deg,#f2f8fc,#dcf0f8)', ink: '#192733' }),
+  Object.freeze({ id: 'autumn', label: 'Autumn', desc: '紅葉・ウォーム', accent: '#c44f24', bg: 'linear-gradient(135deg,#fcf8f3,#efe4d4)', ink: '#2b221d' }),
+  Object.freeze({ id: 'islands', label: 'Islands', desc: '島・瀬戸内', accent: '#2e7d6b', bg: 'linear-gradient(135deg,#f5faf8,#e0efe9)', ink: '#1c2e28' }),
+  Object.freeze({ id: 'night', label: 'Night', desc: '夜景・インディゴ', accent: '#4338ca', bg: 'linear-gradient(135deg,#f3f5fc,#e2e8f8)', ink: '#1e2438' })
+]);
+
+function formatMinHHMM(totalMinutes) {
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function shiftCardTimeRange(timeStr, deltaMinutes) {
+  const raw = String(timeStr || '').trim();
+  const delta = Number(deltaMinutes);
+  if (!raw || !Number.isFinite(delta) || delta === 0) return null;
+
+  const rangeMatch = raw.match(/^([01]?\d|2[0-3]):([0-5]\d)\s*[-–—〜~]\s*([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (rangeMatch) {
+    const start = Number(rangeMatch[1]) * 60 + Number(rangeMatch[2]) + delta;
+    const end = Number(rangeMatch[3]) * 60 + Number(rangeMatch[4]) + delta;
+    if (start < 0 || end < 0 || end >= 1440 || start >= end) return null;
+    return `${formatMinHHMM(start)} - ${formatMinHHMM(end)}`;
+  }
+
+  const singleMatch = raw.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (singleMatch) {
+    const next = Number(singleMatch[1]) * 60 + Number(singleMatch[2]) + delta;
+    if (next < 0 || next >= 1440) return null;
+    return formatMinHHMM(next);
+  }
+  return null;
+}
+
+export function applyQuickCardAction(trip, dayKey, index, action) {
+  const sourceCards = trip?.days?.[dayKey];
+  if (!Array.isArray(sourceCards) || index < 0 || index >= sourceCards.length) {
+    return { error: '対象の予定カードが見つかりません。' };
+  }
+  const cards = sourceCards.map(c => (typeof structuredClone === 'function' ? structuredClone(c) : JSON.parse(JSON.stringify(c))));
+  const card = cards[index];
+
+  if (action === 'shift-15' || action === 'shift+15') {
+    if (card.timeLocked === true) {
+      return { error: '固定予定は時刻をずらせません。ロックを解除してから調整してください。' };
+    }
+    const delta = action === 'shift+15' ? 15 : -15;
+    const shifted = shiftCardTimeRange(card.time, delta);
+    if (!shifted) {
+      return { error: '時刻形式が未設定または日付をまたぐため調整できません。' };
+    }
+    card.time = shifted;
+    return { cards, message: `時刻を${delta > 0 ? '+15分' : '-15分'}調整しました（${shifted}）` };
+  }
+
+  if (action === 'toggle-lock') {
+    card.timeLocked = !(card.timeLocked === true);
+    return { cards, message: card.timeLocked ? '時刻を固定しました。' : '時刻ロックを解除しました。' };
+  }
+
+  if (action === 'duplicate') {
+    const clone = typeof structuredClone === 'function' ? structuredClone(card) : JSON.parse(JSON.stringify(card));
+    clone.cardId = `${String(card.cardId || 'card').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80)}-copy-${Date.now().toString(36)}`;
+    clone.title = `${String(card.title || '予定')}（コピー）`.slice(0, 120);
+    cards.splice(index + 1, 0, clone);
+    return { cards, message: '予定カードを複製しました。' };
+  }
+
+  return { error: '未対応のクイック操作です。' };
+}
+
+function el(tag, className = '', content = '') {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content !== '') node.textContent = content;
+  return node;
+}
+
+export function buildLivePhonePreviewDom(trip, activeDayKey = 'day1', { onSelectCard } = {}) {
+  const presetId = trip?.theme?.atmosphere || 'classic';
+  const preset = ATMOSPHERE_PRESETS.find(p => p.id === presetId) || ATMOSPHERE_PRESETS[0];
+  const shell = el('div', 'live-phone-shell');
+  const notch = el('div', 'live-phone-notch');
+  const screen = el('div', 'live-phone-screen');
+  screen.dataset.previewAtmosphere = preset.id;
+  if (screen.style && typeof screen.style.setProperty === 'function') {
+    screen.style.setProperty('--preview-accent', trip?.theme?.accent || preset.accent);
+    screen.style.setProperty('--preview-bg', preset.bg);
+    screen.style.setProperty('--preview-ink', preset.ink);
+  }
+
+  const statusBar = el('div', 'live-phone-statusbar');
+  statusBar.append(el('span', '', '9:41'), el('span', 'live-phone-brand', 'SHIORI'));
+
+  const hero = el('header', 'live-phone-hero');
+  hero.append(
+    el('span', 'live-phone-badge', '旅のしおり'),
+    el('h4', '', trip?.title || '新しいしおり'),
+    el('p', '', trip?.catchphrase || trip?.subtitle || 'サブタイトル未設定')
+  );
+  const dateText = trip?.startDate && trip?.endDate
+    ? (trip.startDate === trip.endDate ? trip.startDate : `${trip.startDate} — ${trip.endDate}`)
+    : (trip?.startDate || '日程未設定');
+  hero.append(el('small', '', dateText));
+
+  const dayBox = el('div', 'live-phone-day');
+  const dayLabel = trip?.dayLabels?.[activeDayKey] || activeDayKey.toUpperCase();
+  const daySetting = trip?.daySettings?.[activeDayKey] || {};
+  dayBox.append(el('strong', '', dayLabel));
+  if (daySetting.departureTime || daySetting.note) {
+    dayBox.append(el('small', '', [daySetting.departureTime ? `${daySetting.departureTime}発` : '', daySetting.note || ''].filter(Boolean).join(' · ')));
+  }
+
+  const list = el('div', 'live-phone-timeline');
+  const cards = Array.isArray(trip?.days?.[activeDayKey]) ? trip.days[activeDayKey] : [];
+  if (!cards.length) {
+    list.append(el('p', 'live-phone-empty', '予定カードを追加するとここに即時表示されます'));
+  } else {
+    cards.forEach((card, index) => {
+      if (index > 0 && card.travelMinutesFromPrevious) {
+        list.append(el('div', 'live-phone-transit', `移動 約${card.travelMinutesFromPrevious}分`));
+      }
+      const btn = el('button', 'live-phone-card');
+      btn.type = 'button';
+      if (typeof onSelectCard === 'function') {
+        btn.addEventListener('click', () => onSelectCard(index));
+      }
+      const top = el('div', 'live-phone-card-top');
+      top.append(
+        el('span', 'live-phone-num', String(index + 1).padStart(2, '0')),
+        el('time', '', card.time || '時刻未定'),
+        el('span', 'live-phone-cat', card.badge || 'SPOT')
+      );
+      if (card.timeLocked) top.append(el('span', 'live-phone-lock', '🔒'));
+      btn.append(top, el('strong', 'live-phone-card-title', card.title || 'タイトル未設定'));
+      if (card.desc) btn.append(el('p', 'live-phone-card-desc', card.desc));
+      list.append(btn);
+    });
+  }
+
+  screen.append(statusBar, hero, dayBox, list);
+  shell.append(notch, screen);
+  return shell;
+}

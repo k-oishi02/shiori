@@ -4,7 +4,7 @@
 
 import {
   $, makeElement, showToast, deepClone, text, formatTimestamp,
-  switchEditorTab, updateEditorHeaderMeta, renderDayQuickTabs, buildEditorCardRow, syncCardDialogSections
+  switchEditorTab, updateEditorHeaderMeta, renderDayQuickTabs, buildEditorCardRow, syncCardDialogSections, syncAtmosphereSwatches, syncLivePhonePreview, runQuickCardAction
 } from './admin-ui.js';
 import {
   migrateTripToV2, cleanCard, parseCardLinks, formatCardLinks, analyzeTrip, validateTripInput
@@ -51,7 +51,7 @@ export function handleEditorInput(store, session, event) {
   if (!store.getState().activeTrip) return;
   const d = event?.target?.closest?.('#card-dialog, #candidate-dialog, #candidate-adopt-dialog');
   if (d) store.getState().dirtyDialogs.add(d.id);
-  if (d || event?.target?.closest?.('#view-editor')) { store.setState(s => ({ editorInputRevision: s.editorInputRevision + 1 })); updateSaveStatus(store, session); }
+  if (d || event?.target?.closest?.('#view-editor')) { store.setState(s => ({ editorInputRevision: s.editorInputRevision + 1 })); updateSaveStatus(store, session); syncEditorInputs(store); syncLivePhonePreview(store, idx => openCardDialog(store, idx)); }
 }
 
 export function closeEditingDialog(store, id) {
@@ -83,7 +83,7 @@ export function readTripBasics(store) {
   if (!trip) return;
   trip.tripId = $('trip-id').value.trim(); trip.title = $('trip-title').value.trim(); trip.subtitle = $('trip-subtitle').value.trim(); trip.catchphrase = $('trip-catchphrase').value.trim();
   trip.startDate = $('trip-start-date').value; trip.endDate = $('trip-end-date').value; trip.archived = $('trip-archived').checked;
-  trip.theme = { mode: $('trip-theme-mode').value, accent: $('trip-theme-accent').value };
+  const atm = $('trip-theme-atmosphere')?.value || trip.theme?.atmosphere || ''; trip.theme = { mode: $('trip-theme-mode').value, accent: $('trip-theme-accent').value, ...(atm ? { atmosphere: atm } : {}) };
   trip.features = { nowMode: $('feature-now').checked, expenses: $('feature-expenses').checked, notifications: $('feature-notifications').checked };
   if (store.getState().activeDayKey) trip.dayLabels[store.getState().activeDayKey] = $('editor-day-label').value.trim();
 }
@@ -111,7 +111,7 @@ export function renderEditor(store, session, callbacks = {}) {
   store.setState({ activePlanning: reconcileAssignments(trip, store.getState().activePlanning || blankPlanning()), activeCandidateForAdopt: null });
   $('trip-id').value = trip.tripId; $('trip-title').value = trip.title; $('trip-subtitle').value = trip.subtitle;
   $('trip-catchphrase').value = trip.catchphrase; $('trip-start-date').value = trip.startDate; $('trip-end-date').value = trip.endDate;
-  $('trip-archived').checked = trip.archived === true; $('trip-theme-mode').value = trip.theme?.mode || 'auto'; $('trip-theme-accent').value = trip.theme?.accent || '#f4d35e';
+  $('trip-archived').checked = trip.archived === true; $('trip-theme-mode').value = trip.theme?.mode || 'auto'; $('trip-theme-accent').value = trip.theme?.accent || '#f4d35e'; syncAtmosphereSwatches(trip.theme?.atmosphere || 'classic');
   $('feature-now').checked = trip.features?.nowMode !== false; $('feature-expenses').checked = trip.features?.expenses !== false; $('feature-notifications').checked = trip.features?.notifications === true;
   if ($('trip-planning-notes')) $('trip-planning-notes').value = store.getState().activePlanning?.notes || '';
   updateEditorHeaderMeta(trip, store.getState().activePlanning);
@@ -149,9 +149,11 @@ export function renderEditorCards(store, callbacks = {}) {
     list.append(buildEditorCardRow({
       card, index, total: cards.length,
       onReorder: (from, to) => callbacks.previewCardReorder?.(from, to),
-      onEdit: idx => openCardDialog(store, idx)
+      onEdit: idx => openCardDialog(store, idx),
+      onQuickAction: (idx, act) => runQuickCardAction(store, idx, act, { ...callbacks, renderCards: () => renderEditorCards(store, callbacks), onEdit: i => openCardDialog(store, i) })
     }));
   });
+  syncLivePhonePreview(store, idx => openCardDialog(store, idx));
 }
 
 export function addDay(store, callbacks = {}) {
