@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="src/discussion.css?v=420">
     <link rel="stylesheet" href="src/theme-v31.css?v=420">
     <link rel="stylesheet" href="src/design-v31.css?v=420">
-    <link rel="stylesheet" href="src/expressive-v32.css?v=422">
+    <link rel="stylesheet" href="src/expressive-v32.css?v=423">
 
     <style>
         @layer reset, legacy, tokens, base, components, expressive, themes, utilities;
@@ -260,6 +260,21 @@
                         <small>この端末を使っている人です。自分が立て替えた支出を登録するときの初期値になります。</small>
                     </label>
                     <div class="expense-quick-presets" role="group" aria-label="クイック費目入力"><button type="button" class="expense-preset-chip" onclick="window.openExpenseShortcut('交通', '高速道路・ETC料金')">高速・ETC</button><button type="button" class="expense-preset-chip" onclick="window.openExpenseShortcut('交通', 'ガソリン・給油代')">ガソリン代</button><button type="button" class="expense-preset-chip" onclick="window.openExpenseShortcut('交通', '駐車場代')">駐車場代</button><button type="button" class="expense-preset-chip" onclick="window.openExpenseShortcut('交通', 'レンタカー・カーシェア代')">レンタカー</button><button type="button" class="expense-preset-chip" onclick="window.openExpenseShortcut('食事', '食事・カフェ代')">食事・カフェ</button></div>
+                    <details id="expense-smart-details" class="expense-smart-details">
+                        <summary>📸 レシート・決済メモから自動入力</summary>
+                        <div class="expense-smart-body">
+                            <textarea id="expense-smart-text" rows="2" maxlength="2000" placeholder="レシート内容、PayPay/カード通知テキストを貼り付け…"></textarea>
+                            <div class="expense-smart-controls">
+                                <label class="j-btn smart-file-btn">📷 レシート写真<input id="expense-smart-photo" type="file" accept="image/*" capture="environment" hidden></label>
+                                <button type="button" id="expense-smart-apply" class="j-btn primary">✨ 金額・内容を抽出</button>
+                            </div>
+                            <details class="smart-key-details">
+                                <summary>Gemini APIキー設定（任意・写真OCR用）</summary>
+                                <input id="participant-gemini-key" type="password" autocomplete="off" placeholder="AIza...（この端末内のみ保存）">
+                            </details>
+                            <output id="expense-smart-status" class="expense-smart-status" aria-live="polite"></output>
+                        </div>
+                    </details>
                     <form id="expense-form" class="expense-form">
                         <label>
                             <span>金額</span>
@@ -429,12 +444,12 @@
     <div id="error-boundary-root" class="shiori-error-boundary-container" hidden></div>
 
     <!-- MAIN SHIORI ROUTER & BUILDER SCRIPT -->
-    <script type="module" src="src/viewer-app.js?v=422"></script>
+    <script type="module" src="src/viewer-app.js?v=423"></script>
 
     <!-- External Dynamic Enhancements and Auth/Sync modules -->
-    <script src="src/enhancements.js?v=422"></script>
-    <script type="module" src="src/recap.js?v=422"></script>
-    <script type="module" src="src/firebase-sync.js?v=422"></script>
+    <script src="src/enhancements.js?v=423"></script>
+    <script type="module" src="src/recap.js?v=423"></script>
+    <script type="module" src="src/firebase-sync.js?v=423"></script>
 </body>
 </html>
 

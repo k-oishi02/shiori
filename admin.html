@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="src/discussion.css?v=420">
     <link rel="stylesheet" href="src/theme-v31.css?v=420">
     <link rel="stylesheet" href="src/design-v31.css?v=420">
-    <link rel="stylesheet" href="src/expressive-v32.css?v=422">
+    <link rel="stylesheet" href="src/expressive-v32.css?v=423">
 </head>
 <body>
     <section id="admin-auth" class="auth-shell" aria-labelledby="auth-title">
@@ -382,6 +382,21 @@
             </div>
             <input id="card-index" type="hidden">
             <div class="card-form-grid">
+                <details id="card-smart-import" class="dialog-section smart-import-box">
+                    <summary>✨ 予約メール・URL・メモから自動入力（ゼロ入力アシスト）</summary>
+                    <div class="dialog-section-body smart-import-body">
+                        <textarea id="card-smart-text" rows="3" maxlength="4000" placeholder="予約確認メール、店舗URL、営業時間メモなどをそのまま貼り付け…"></textarea>
+                        <div class="smart-import-controls">
+                            <label class="button compact ghost smart-file-btn">📷 予約スクショ（任意）<input id="card-smart-image" type="file" accept="image/*" hidden></label>
+                            <button type="button" id="card-smart-apply" class="button primary compact">✨ 自動抽出して入力</button>
+                        </div>
+                        <details class="smart-key-details">
+                            <summary>Gemini APIキー設定（任意・高度な抽出＆画像OCR用）</summary>
+                            <input id="admin-gemini-key" type="password" autocomplete="off" placeholder="AIza...（このブラウザ内のみ保存・外部送信はGemini APIのみ）">
+                        </details>
+                        <output id="card-smart-status" class="field-help" aria-live="polite"></output>
+                    </div>
+                </details>
                 <div class="form-grid">
                     <label>時刻<input id="card-time" maxlength="17" placeholder="例: 09:30 - 11:00"></label>
                     <label>分類ラベル<input id="card-badge" maxlength="30" placeholder="例: SPOT / GOURMET"></label>

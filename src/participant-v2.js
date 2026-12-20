@@ -3,6 +3,7 @@ import { resolveMapFields, mapHref, mapSearchQuery, renderInteractiveRouteMap } 
 import { createDiscussionPanel } from './discussion-ui.js';
 import { createLiveItineraryController } from './live-itinerary.js';
 import { appleMapsUrl, buildNavigationTargets, navigationLaunchUrl, navigationPreference } from './navigation-picker.js';
+import { extractReceiptWithGemini, GEMINI_API_KEY_STORAGE } from './admin-transfer.js';
 
 window.shioriMapFields = resolveMapFields;
 window.shioriMapHref = mapHref;
@@ -520,6 +521,89 @@ function installDayRouteMaps(trip) {
   });
 }
 
+function compressReceiptImage(file, maxWidth = 1024, quality = 0.78) {
+  return new Promise(resolve => {
+    if (!file || typeof FileReader === 'undefined') { resolve(null); return; }
+    const reader = new FileReader();
+    reader.onerror = () => resolve(null);
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (typeof Image === 'undefined' || typeof document === 'undefined') {
+        resolve({ base64: dataUrl.split(',')[1] || '', mimeType: file.type || 'image/jpeg' });
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve({ base64: dataUrl.split(',')[1] || '', mimeType: file.type || 'image/jpeg' });
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / Math.max(1, img.width));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { resolve({ base64: dataUrl.split(',')[1] || '', mimeType: file.type || 'image/jpeg' }); return; }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        resolve({ base64: compressed.split(',')[1] || '', mimeType: 'image/jpeg' });
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function bindReceiptSmartFill() {
+  if (typeof document === 'undefined') return;
+  const applyBtn = document.getElementById('expense-smart-apply');
+  if (!applyBtn || applyBtn.dataset.bound === '1') return;
+  applyBtn.dataset.bound = '1';
+  const keyInput = document.getElementById('participant-gemini-key');
+  if (keyInput) {
+    keyInput.value = safeStorage.get(GEMINI_API_KEY_STORAGE, '');
+    keyInput.addEventListener('input', () => {
+      const v = keyInput.value.trim();
+      if (v) safeStorage.set(GEMINI_API_KEY_STORAGE, v);
+      else try { localStorage.removeItem(GEMINI_API_KEY_STORAGE); } catch {}
+    });
+  }
+  applyBtn.addEventListener('click', async () => {
+    const status = document.getElementById('expense-smart-status');
+    const rawText = document.getElementById('expense-smart-text')?.value || '';
+    const file = document.getElementById('expense-smart-photo')?.files?.[0] || null;
+    if (!rawText.trim() && !file) {
+      if (status) status.textContent = 'テキストを貼り付けるか、レシート写真を選択してください。';
+      return;
+    }
+    const apiKey = keyInput?.value?.trim() || '';
+    if (file && !apiKey) {
+      if (status) status.textContent = '写真OCRにはGemini APIキーを設定してください。';
+      return;
+    }
+    applyBtn.disabled = true;
+    const prevText = applyBtn.textContent;
+    applyBtn.textContent = '抽出中…';
+    try {
+      const img = file ? await compressReceiptImage(file) : null;
+      const res = await extractReceiptWithGemini({
+        rawText,
+        imageBase64: img?.base64 || '',
+        imageMimeType: img?.mimeType || 'image/jpeg',
+        apiKey
+      });
+      const amountEl = document.getElementById('expense-amount');
+      const catEl = document.getElementById('expense-category');
+      const noteEl = document.getElementById('expense-note');
+      if (res.data.amount > 0 && amountEl) amountEl.value = String(res.data.amount);
+      if (res.data.category && catEl) catEl.value = res.data.category;
+      if (res.data.note && noteEl) noteEl.value = res.data.note;
+      updateExpenseSplitPreview();
+      if (status) status.textContent = res.source === 'gemini' ? '✨ Gemini OCRで抽出しました。内容を確認して登録してください。' : '✨ テキストから自動抽出しました。内容を確認して登録してください。';
+    } finally {
+      applyBtn.disabled = false;
+      applyBtn.textContent = prevText;
+    }
+  });
+}
+
 export function activateParticipantV2(raw) {
   activeTrip = raw === activeTrip ? activeTrip : migrateParticipantTrip(raw);
   const savedNotifications = safeStorage.get(settingKey('notifications'));
@@ -527,6 +611,7 @@ export function activateParticipantV2(raw) {
   applyTheme(activeTrip);
   applyMapPreference();
   installDayRouteMaps(activeTrip);
+  bindReceiptSmartFill();
   installSettingsButton();
   document.removeEventListener('click', handleMapButtonClick);
   document.addEventListener('click', handleMapButtonClick);

@@ -3073,6 +3073,84 @@
     color: var(--sh-accent);
     text-decoration: underline;
   }
+
+  /* Smart Zero-Entry Assist (Admin Card & Participant Receipt) */
+  .smart-import-box,
+  .expense-smart-details {
+    margin: 0 0 14px;
+    border-radius: 14px;
+    background: var(--sh-surface-soft);
+    border: 1px solid var(--sh-line);
+    overflow: hidden;
+  }
+  .expense-smart-details > summary {
+    padding: 11px 14px;
+    font-size: .8rem;
+    font-weight: 700;
+    color: var(--sh-ink);
+    cursor: pointer;
+    list-style: none;
+  }
+  .expense-smart-details > summary::-webkit-details-marker {
+    display: none;
+  }
+  .smart-import-body,
+  .expense-smart-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 12px;
+  }
+  .smart-import-body textarea,
+  .expense-smart-body textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--sh-line);
+    background: var(--sh-input-bg);
+    color: var(--sh-ink);
+    font: 400 .84rem/1.5 var(--sh-font);
+    resize: vertical;
+  }
+  .smart-import-controls,
+  .expense-smart-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .smart-file-btn {
+    cursor: pointer;
+  }
+  .smart-key-details {
+    font-size: .72rem;
+    color: var(--sh-muted);
+  }
+  .smart-key-details > summary {
+    cursor: pointer;
+    padding: 2px 0;
+  }
+  .smart-key-details input {
+    width: 100%;
+    margin-top: 6px;
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--sh-line);
+    background: var(--sh-input-bg);
+    color: var(--sh-ink);
+    font-size: .8rem;
+  }
+  .expense-smart-status {
+    font-size: .74rem;
+    color: var(--sh-muted);
+    line-height: 1.45;
+  }
+  .live-photo-btn {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+  }
 }
 
 @layer themes {

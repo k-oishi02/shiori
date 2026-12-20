@@ -43,6 +43,13 @@ export function journeyPhase(trip, now = new Date()) {
   return 'live';
 }
 
+const MAX_PHOTO_DATA_URL_LENGTH = 180000;
+const PHOTO_DATA_URL_PATTERN = /^data:image\/(?:jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/;
+
+export function isValidJourneyPhoto(value) {
+  return typeof value === 'string' && value.length <= MAX_PHOTO_DATA_URL_LENGTH && PHOTO_DATA_URL_PATTERN.test(value);
+}
+
 export function normalizeJourneyRecord(source = {}) {
   const status = STATUS_VALUES.has(source.status) ? source.status : '';
   return {
@@ -50,7 +57,8 @@ export function normalizeJourneyRecord(source = {}) {
     arrivedAt: iso(source.arrivedAt),
     doneAt: iso(source.doneAt),
     skippedAt: iso(source.skippedAt),
-    note: text(source.note, 500)
+    note: text(source.note, 500),
+    photo: isValidJourneyPhoto(source.photo) ? source.photo : ''
   };
 }
 
@@ -88,6 +96,15 @@ export function setJourneyNote(records, cardId, note) {
   return next;
 }
 
+export function setJourneyPhoto(records, cardId, photoDataUrl) {
+  if (!ID_PATTERN.test(String(cardId || ''))) return copy(records || {});
+  const next = copy(records || {});
+  const safePhoto = photoDataUrl ? (isValidJourneyPhoto(photoDataUrl) ? photoDataUrl : '') : '';
+  if (photoDataUrl && !safePhoto) return copy(records || {});
+  next[cardId] = { ...normalizeJourneyRecord(next[cardId]), photo: safePhoto };
+  return next;
+}
+
 export function cleanJourneyStop(source = {}, fallbackId = '') {
   const cardId = ID_PATTERN.test(String(source.cardId || '')) ? String(source.cardId) : fallbackId;
   if (!ID_PATTERN.test(cardId)) return null;
@@ -110,6 +127,7 @@ export function buildJourneyRecap(trip, state, createdAt = new Date().toISOStrin
   const records = state?.records || {};
   let actualCount = 0;
   let changeCount = 0;
+  let photoCount = 0;
   const highlights = [];
   const days = Object.entries(trip?.days || {}).map(([dayKey, plannedCards], index) => {
     const dayState = state?.days?.[dayKey] || {};
@@ -132,7 +150,8 @@ export function buildJourneyRecap(trip, state, createdAt = new Date().toISOStrin
       if (!status && !card.isJourneyExtra) return;
       const time = clock(record.arrivedAt || record.doneAt || card.addedAt) || text(card.time, 40);
       const detail = record.note || card.desc || (card.isJourneyExtra ? '現地で追加した立ち寄り先' : '訪問済み');
-      events.push({ time, title: card.title, detail });
+      if (record.photo) photoCount += 1;
+      events.push({ time, title: card.title, detail, ...(record.photo ? { photo: record.photo } : {}) });
       actualCount += 1;
       if (!highlights.includes(card.title) && highlights.length < 6) highlights.push(card.title);
       if (card.isJourneyExtra) {
@@ -164,7 +183,9 @@ export function buildJourneyRecap(trip, state, createdAt = new Date().toISOStrin
     subtitle: trip.subtitle || '旅の記録 · RECAP',
     startDate: trip.startDate,
     endDate: trip.endDate,
-    summary: `旅行前の計画を残しながら、実際に訪れた${actualCount}件と予定変更${changeCount}件を記録しました。`,
+    summary: photoCount > 0
+      ? `旅行前の計画を残しながら、実際に訪れた${actualCount}件・写真${photoCount}枚と予定変更${changeCount}件を記録しました。`
+      : `旅行前の計画を残しながら、実際に訪れた${actualCount}件と予定変更${changeCount}件を記録しました。`,
     highlights,
     days,
     sourceNote: 'このRECAPは、この端末で記録したARRIVE・DONE・SKIP・現地追加・メモから作成されました。',

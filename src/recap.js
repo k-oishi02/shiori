@@ -164,6 +164,19 @@ function renderDay(day, index) {
     const copy = document.createElement('div');
     appendText(copy, 'h3', '', String(event.title || ''));
     appendText(copy, 'p', '', String(event.detail || ''));
+    if (
+      typeof event.photo === 'string' &&
+      (/^data:image\/(?:jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(event.photo) || /^\.\/images\/[A-Za-z0-9._-]+$/.test(event.photo))
+    ) {
+      const figure = document.createElement('figure');
+      figure.className = 'recap-event-photo';
+      const img = document.createElement('img');
+      img.src = event.photo;
+      img.alt = String(event.title || '旅の写真');
+      img.loading = 'lazy';
+      figure.append(img);
+      copy.append(figure);
+    }
     item.append(copy);
     timeline.append(item);
   });

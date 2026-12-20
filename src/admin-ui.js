@@ -2,6 +2,8 @@
  * Admin UI Primitives, Formatting & Interactive Layout Helpers
  */
 
+import { extractCardWithGemini, GEMINI_API_KEY_STORAGE } from './admin-transfer.js';
+
 export const $ = id => document.getElementById(id);
 
 export const deepClone = value => typeof structuredClone === 'function'
@@ -216,6 +218,43 @@ export function syncCardDialogSections(rawCard) {
   });
 }
 
+function readFileAsCompressedBase64(file, maxWidth = 1024, quality = 0.78) {
+  return new Promise(resolve => {
+    if (!file || typeof FileReader === 'undefined') { resolve(null); return; }
+    const reader = new FileReader();
+    reader.onerror = () => resolve(null);
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (typeof Image === 'undefined' || typeof document === 'undefined') {
+        resolve({ base64: dataUrl.split(',')[1] || '', mimeType: file.type || 'image/jpeg' });
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve({ base64: dataUrl.split(',')[1] || '', mimeType: file.type || 'image/jpeg' });
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / Math.max(1, img.width));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { resolve({ base64: dataUrl.split(',')[1] || '', mimeType: file.type || 'image/jpeg' }); return; }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        resolve({ base64: compressed.split(',')[1] || '', mimeType: 'image/jpeg' });
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function setCardFieldValue(id, value) {
+  const el = $(id);
+  if (!el || !value) return;
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 export function bindAdminUxEnhancements() {
   if (typeof document === 'undefined') return;
   document.querySelectorAll('[data-editor-tab]').forEach(btn => btn.addEventListener('click', () => switchEditorTab(btn.dataset.editorTab)));
@@ -229,6 +268,63 @@ export function bindAdminUxEnhancements() {
   $('trip-title')?.addEventListener('input', e => { const el = document.querySelector('[data-editor-trip-title]'); if (el) el.textContent = e.target.value.trim() || '新しいしおり'; });
   $('trip-id')?.addEventListener('input', e => { const el = document.querySelector('[data-editor-trip-id]'); if (el) el.textContent = e.target.value.trim() || 'ID未設定'; });
   $('card-form')?.addEventListener('invalid', e => { const details = e.target?.closest?.('details'); if (details && !details.open) details.open = true; }, true);
+
+  const keyInput = $('admin-gemini-key');
+  if (keyInput) {
+    try { keyInput.value = localStorage.getItem(GEMINI_API_KEY_STORAGE) || ''; } catch {}
+    keyInput.addEventListener('input', () => {
+      try {
+        const val = keyInput.value.trim();
+        if (val) localStorage.setItem(GEMINI_API_KEY_STORAGE, val);
+        else localStorage.removeItem(GEMINI_API_KEY_STORAGE);
+      } catch {}
+    });
+  }
+  $('card-smart-apply')?.addEventListener('click', async () => {
+    const btn = $('card-smart-apply');
+    const status = $('card-smart-status');
+    const rawText = $('card-smart-text')?.value || '';
+    const file = $('card-smart-image')?.files?.[0] || null;
+    if (!rawText.trim() && !file) {
+      if (status) status.textContent = 'テキストを貼り付けるか、予約スクショを選択してください。';
+      return;
+    }
+    const apiKey = $('admin-gemini-key')?.value?.trim() || '';
+    if (file && !apiKey) {
+      if (status) status.textContent = '画像OCRにはGemini APIキーの設定が必要です。';
+      return;
+    }
+    setBusy(btn, true, '抽出中…');
+    try {
+      const img = file ? await readFileAsCompressedBase64(file) : null;
+      const res = await extractCardWithGemini(rawText, {
+        apiKey,
+        imageBase64: img?.base64 || '',
+        imageMimeType: img?.mimeType || 'image/jpeg'
+      });
+      const d = res.data;
+      setCardFieldValue('card-title', d.title);
+      setCardFieldValue('card-time', d.time);
+      setCardFieldValue('card-badge', d.badge);
+      setCardFieldValue('card-desc', d.desc);
+      setCardFieldValue('card-map-query', d.mapQuery);
+      setCardFieldValue('card-map-url', d.mapUrl);
+      setCardFieldValue('card-official', d.official);
+      setCardFieldValue('card-tabelog', d.tabelog);
+      setCardFieldValue('card-jalan', d.jalan);
+      setCardFieldValue('card-asoview', d.asoview);
+      setCardFieldValue('card-reservation-number', d.reservation?.number);
+      setCardFieldValue('card-reservation-name', d.reservation?.name);
+      setCardFieldValue('card-reservation-phone', d.reservation?.phone);
+      setCardFieldValue('card-reservation-deadline', d.reservation?.deadline);
+      setCardFieldValue('card-reservation-note', d.reservation?.note);
+      syncCardDialogSections(d);
+      if (status) status.textContent = res.source === 'gemini' ? '✨ Gemini AIで自動入力しました。内容を確認して保存してください。' : '✨ オフライン自動解析で入力しました。内容を確認して保存してください。';
+    } finally {
+      setBusy(btn, false);
+    }
+  });
+
   document.addEventListener('click', e => {
     document.querySelectorAll('details.editor-more-menu[open], details.card-more-menu[open]').forEach(menu => {
       if (!menu.contains(e.target) || e.target.closest?.('.menu-action-item')) menu.open = false;

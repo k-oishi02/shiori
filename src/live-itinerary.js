@@ -8,7 +8,8 @@ import {
   journeyPhase,
   journeyRecapStorageKey,
   normalizeJourneyRecord,
-  setJourneyNote
+  setJourneyNote,
+  setJourneyPhoto
 } from './journey-v4.js';
 import {
   shiftedTime,
@@ -408,6 +409,32 @@ export function createLiveItineraryController() {
     });
   }
 
+  function compressPhotoToDataUrl(file, maxWidth = 720, quality = 0.72) {
+    return new Promise(resolve => {
+      if (!file || typeof FileReader === 'undefined') { resolve(''); return; }
+      const reader = new FileReader();
+      reader.onerror = () => resolve('');
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        if (typeof Image === 'undefined' || typeof document === 'undefined') { resolve(dataUrl); return; }
+        const img = new Image();
+        img.onerror = () => resolve('');
+        img.onload = () => {
+          const scale = Math.min(1, maxWidth / Math.max(1, img.width));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) { resolve(''); return; }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function renderDialog(timeline) {
     if (!dialog) return;
     const dayKey = selectedDayKey();
@@ -442,7 +469,21 @@ export function createLiveItineraryController() {
       const edit = element('button', 'live-mini-action', 'メモ');
       edit.type = 'button'; edit.setAttribute('aria-label', `${item.card.title}の名称または旅メモを編集`);
       edit.addEventListener('click', () => editJourneyItem(item), { signal: bindings.signal });
-      actions.append(up, down, toggle, edit);
+      const photoLabel = element('label', 'live-mini-action live-photo-btn', item.record?.photo ? '📷 済' : '📷 写真');
+      photoLabel.setAttribute('aria-label', `${item.card.title}にRECAP用写真を追加`);
+      const photoInput = document.createElement('input');
+      photoInput.type = 'file'; photoInput.accept = 'image/*'; photoInput.hidden = true;
+      photoInput.addEventListener('change', async () => {
+        const file = photoInput.files?.[0];
+        if (!file) return;
+        const dataUrl = await compressPhotoToDataUrl(file);
+        if (!dataUrl) return;
+        mutate('写真を更新', () => {
+          state.records = setJourneyPhoto(state.records, item.card.cardId, dataUrl);
+        });
+      }, { signal: bindings.signal });
+      photoLabel.append(photoInput);
+      actions.append(up, down, toggle, edit, photoLabel);
       row.append(copy, actions);
       return row;
     }));
