@@ -1,0 +1,558 @@
+import {
+  ATMOSPHERES,
+  type AtmosphereId,
+  type Candidate,
+  type Planning,
+  type Trip,
+  type TripCard,
+} from '../types/trip';
+
+export const SHIORI_SCHEMA_VERSION = 2;
+export const PLANNING_SCHEMA_VERSION = 3;
+export const MAX_PAYLOAD_BYTES = 700_000;
+export const MAX_PLANNING_BYTES = 250_000;
+
+const DAY_KEY_PATTERN = /^day\d+$/;
+const TRIP_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{2,39}$/;
+const TIME_RANGE_PATTERN = /^(\d{2}):(\d{2}) - (\d{2}):(\d{2})$/;
+const VALID_CATEGORIES = new Set(['gourmet', 'sightseeing', 'hotel', 'transport', 'other']);
+const VALID_PRIORITIES = new Set(['high', 'normal', 'low']);
+const VALID_STATUSES = new Set(['draft', 'assigned']);
+const DEFAULT_THEME = { mode: 'auto' as const, accent: '#f4d35e' };
+const DEFAULT_FEATURES = { nowMode: true, expenses: true, notifications: false };
+
+function deepClone<T>(value: T): T {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function str(value: unknown, max = 10000): string {
+  return String(value ?? '').trim().slice(0, max);
+}
+
+function int(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number | null {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
+function stableHash(value: string): string {
+  let hash = 2166136261;
+  for (const ch of String(value)) {
+    hash ^= ch.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36).padStart(7, '0');
+}
+
+function utf8Bytes(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+export function cleanHttpsUrl(value: unknown, allowAppScheme = false): string {
+  const raw = str(value, 2000);
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:') return raw;
+    const blocked = new Set(['javascript:', 'data:', 'file:', 'blob:', 'about:', 'vbscript:']);
+    if (allowAppScheme && !blocked.has(parsed.protocol) && /^[a-z][a-z0-9+.-]{1,31}:$/.test(parsed.protocol)) {
+      return raw;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export function isValidHttpsUrl(value: string): boolean {
+  if (!value || value.length > 2000 || /\s/.test(value)) return false;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' && !u.username && !u.password && (!u.port || u.port === '443');
+  } catch {
+    return false;
+  }
+}
+
+export function parseTimeRange(value: unknown): { start: number; end: number } | null {
+  const match = str(value, 32).match(TIME_RANGE_PATTERN);
+  if (!match) return null;
+  const [sh, sm, eh, em] = match.slice(1).map(Number);
+  if (sh > 23 || eh > 23 || sm > 59 || em > 59) return null;
+  const start = sh * 60 + sm;
+  const end = eh * 60 + em;
+  return end > start ? { start, end } : null;
+}
+
+export function formatMinute(value: number): string {
+  const minute = ((Math.round(value) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+}
+
+export function shiftTimeRange(timeStr: string | undefined, deltaMinutes: number): string {
+  const raw = str(timeStr, 32);
+  const range = parseTimeRange(raw);
+  if (range) {
+    const duration = range.end - range.start;
+    const nextStart = Math.max(0, Math.min(1439 - duration, range.start + deltaMinutes));
+    return `${formatMinute(nextStart)} - ${formatMinute(nextStart + duration)}`;
+  }
+  const singleMatch = raw.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (singleMatch) {
+    const mins = Number(singleMatch[1]) * 60 + Number(singleMatch[2]);
+    const nextStart = Math.max(0, Math.min(1380, mins + deltaMinutes));
+    return `${formatMinute(nextStart)} - ${formatMinute(nextStart + 60)}`;
+  }
+  return deltaMinutes >= 0 ? '10:00 - 11:00' : '09:00 - 10:00';
+}
+
+function resolveMapFields(source: Record<string, unknown>): { mapQuery?: string; mapUrl?: string } {
+  const mapQuery = str(source.mapQuery || source.mapLabel || '', 300);
+  const rawMapUrl = str(source.mapUrl || source.map || '', 2000);
+  const mapUrl = cleanHttpsUrl(rawMapUrl);
+  return {
+    ...(mapQuery ? { mapQuery } : {}),
+    ...(mapUrl ? { mapUrl } : {}),
+  };
+}
+
+export function cleanCard(card: Partial<TripCard> | Record<string, unknown>, dayKey = 'day1', index = 0): TripCard {
+  const source = card && typeof card === 'object' && !Array.isArray(card) ? (card as Record<string, unknown>) : {};
+  const cleaned: Record<string, unknown> = {};
+  const fields: Array<[keyof TripCard, number]> = [
+    ['time', 17],
+    ['badge', 40],
+    ['title', 120],
+    ['desc', 240],
+    ['routeHint', 160],
+    ['waypoints', 200],
+    ['official', 2000],
+    ['officialLabel', 40],
+    ['tabelog', 2000],
+    ['jalan', 2000],
+    ['asoview', 2000],
+    ['image', 2000],
+  ];
+  for (const [key, max] of fields) {
+    const value = str(source[key], max);
+    if (value) {
+      if (key === 'official' || key === 'tabelog' || key === 'jalan' || key === 'asoview' || key === 'image') {
+        const safe = cleanHttpsUrl(value);
+        if (safe) cleaned[key] = safe;
+      } else {
+        cleaned[key] = value;
+      }
+    }
+  }
+
+  const mapFields = resolveMapFields(source);
+  if (mapFields.mapQuery) cleaned.mapQuery = mapFields.mapQuery;
+  if (mapFields.mapUrl) cleaned.mapUrl = mapFields.mapUrl;
+
+  const existingId = str(source.cardId, 80);
+  cleaned.cardId = /^[a-z0-9][a-z0-9_-]{5,79}$/i.test(existingId)
+    ? existingId
+    : `${dayKey}-${String(index + 1).padStart(2, '0')}-${stableHash(`${dayKey}|${String(cleaned.time ?? '')}|${String(cleaned.title ?? '')}`)}`;
+
+  if (Array.isArray(source.links)) {
+    const links = source.links
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null;
+        const l = item as Record<string, unknown>;
+        const label = str(l.label, 40);
+        const url = cleanHttpsUrl(l.webUrl || l.url);
+        if (!label || !url) return null;
+        const out: Record<string, unknown> = { label, url };
+        if (l.kind === 'route') out.kind = 'route';
+        const androidUrl = cleanHttpsUrl(l.androidUrl, true);
+        const iosUrl = cleanHttpsUrl(l.iosUrl, true);
+        const icon = str(l.icon, 60);
+        if (androidUrl) out.androidUrl = androidUrl;
+        if (iosUrl) out.iosUrl = iosUrl;
+        if (icon) out.icon = icon;
+        return out;
+      })
+      .filter(Boolean);
+    if (links.length) cleaned.links = links;
+  }
+
+  if (source.expenseShortcut === true) cleaned.expenseShortcut = true;
+  const travel = int(source.travelMinutesFromPrevious, 0, 1440);
+  if (travel) cleaned.travelMinutesFromPrevious = travel;
+
+  if (Array.isArray(source.notifyBeforeMinutes)) {
+    const notify = Array.from(
+      new Set(
+        source.notifyBeforeMinutes
+          .map((v) => int(v, 0, 10080))
+          .filter((v): v is number => v != null)
+      )
+    ).sort((a, b) => b - a);
+    if (notify.length) cleaned.notifyBeforeMinutes = notify;
+  }
+
+  if (source.reservation && typeof source.reservation === 'object' && !Array.isArray(source.reservation)) {
+    const r = source.reservation as Record<string, unknown>;
+    const reservation: Record<string, string> = {};
+    const rFields: Array<[string, number]> = [
+      ['number', 120],
+      ['name', 120],
+      ['phone', 40],
+      ['deadline', 40],
+      ['note', 240],
+    ];
+    for (const [k, max] of rFields) {
+      const val = str(r[k], max);
+      if (val) reservation[k] = val;
+    }
+    const rUrl = cleanHttpsUrl(r.url);
+    if (rUrl) reservation.url = rUrl;
+    if (Object.keys(reservation).length) cleaned.reservation = reservation;
+  }
+
+  if (source.constraints && typeof source.constraints === 'object' && !Array.isArray(source.constraints)) {
+    const c = source.constraints as Record<string, unknown>;
+    const constraints: Record<string, unknown> = {};
+    for (const k of ['opensAt', 'closesAt', 'reservationAt', 'lastEntryAt', 'departureBy']) {
+      const val = str(c[k], 5);
+      if (/^\d{2}:\d{2}$/.test(val)) constraints[k] = val;
+    }
+    const buffer = int(c.arrivalBufferMinutes, 0, 360);
+    if (buffer != null) constraints.arrivalBufferMinutes = buffer;
+    if (Object.keys(constraints).length) cleaned.constraints = constraints;
+  }
+
+  if (source.timeLocked === true) cleaned.timeLocked = true;
+  return cleaned as unknown as TripCard;
+}
+
+export function migrateTripToV2(raw: unknown, fallbackId = ''): Trip {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? (deepClone(raw) as Record<string, unknown>) : {};
+  const rawTheme = source.theme && typeof source.theme === 'object' ? (source.theme as Record<string, unknown>) : {};
+  const mode = rawTheme.mode === 'dark' || rawTheme.mode === 'light' || rawTheme.mode === 'auto' ? rawTheme.mode : DEFAULT_THEME.mode;
+  const accent = /^#[0-9a-f]{6}$/i.test(str(rawTheme.accent, 7)) ? str(rawTheme.accent, 7) : DEFAULT_THEME.accent;
+  const atmosphereRaw = str(rawTheme.atmosphere, 20);
+  const atmosphere = atmosphereRaw in ATMOSPHERES ? (atmosphereRaw as AtmosphereId) : undefined;
+
+  const theme: Trip['theme'] = { ...rawTheme, mode, accent };
+  delete theme.coverImage;
+  if (atmosphere) theme.atmosphere = atmosphere;
+
+  const rawFeatures = source.features && typeof source.features === 'object' ? (source.features as Record<string, unknown>) : {};
+  const features: Trip['features'] = { ...DEFAULT_FEATURES };
+  for (const [k, v] of Object.entries(rawFeatures)) {
+    if (k === 'offline') continue;
+    features[k] = v !== false;
+  }
+
+  const daySettings: Trip['daySettings'] = {};
+  if (source.daySettings && typeof source.daySettings === 'object' && !Array.isArray(source.daySettings)) {
+    for (const [dk, val] of Object.entries(source.daySettings as Record<string, unknown>)) {
+      if (!DAY_KEY_PATTERN.test(dk) || !val || typeof val !== 'object') continue;
+      const src = val as Record<string, unknown>;
+      const entry: { departureTime?: string; note?: string } = {};
+      const dep = str(src.departureTime, 5);
+      const note = str(src.note, 160);
+      if (/^\d{2}:\d{2}$/.test(dep)) entry.departureTime = dep;
+      if (note) entry.note = note;
+      if (Object.keys(entry).length) daySettings[dk] = entry;
+    }
+  }
+
+  const sourceDays =
+    source.days && typeof source.days === 'object' && !Array.isArray(source.days)
+      ? (source.days as Record<string, unknown>)
+      : { day1: [] };
+  const sourceLabels =
+    source.dayLabels && typeof source.dayLabels === 'object' && !Array.isArray(source.dayLabels)
+      ? (source.dayLabels as Record<string, unknown>)
+      : {};
+
+  const days: Record<string, TripCard[]> = {};
+  const dayLabels: Record<string, string> = {};
+  Object.keys(sourceDays)
+    .filter((k) => DAY_KEY_PATTERN.test(k))
+    .sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))
+    .forEach((dk) => {
+      const cards = Array.isArray(sourceDays[dk]) ? (sourceDays[dk] as Record<string, unknown>[]) : [];
+      days[dk] = cards.map((card, i) => cleanCard(card, dk, i));
+      dayLabels[dk] = str(sourceLabels[dk] || dk.toUpperCase(), 80);
+    });
+
+  if (!Object.keys(days).length) {
+    days.day1 = [];
+    dayLabels.day1 = 'DAY 1';
+  }
+
+  const tripId = str(source.tripId || fallbackId, 40) || `trip-${Date.now().toString(36)}`;
+  return {
+    schemaVersion: SHIORI_SCHEMA_VERSION,
+    tripId,
+    title: str(source.title || '新しい旅行しおり', 120),
+    subtitle: str(source.subtitle, 160),
+    catchphrase: str(source.catchphrase, 200),
+    startDate: str(source.startDate, 10),
+    endDate: str(source.endDate, 10),
+    archived: source.archived === true,
+    theme,
+    features,
+    dayLabels,
+    daySettings,
+    days,
+    weatherLocations:
+      source.weatherLocations && typeof source.weatherLocations === 'object' && !Array.isArray(source.weatherLocations)
+        ? (source.weatherLocations as Record<string, unknown>)
+        : {},
+    checklist: Array.isArray(source.checklist) ? (source.checklist as Trip['checklist']) : [],
+  };
+}
+
+export function cleanCandidate(source: unknown): Candidate | null {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+  const s = source as Record<string, unknown>;
+  const title = str(s.title, 120);
+  if (!title) return null;
+  const rawId = str(s.id || s.candidateId, 80);
+  const id = /^[a-z0-9][a-z0-9_-]{3,79}$/i.test(rawId)
+    ? rawId
+    : `cand-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
+  const category = VALID_CATEGORIES.has(String(s.category)) ? (s.category as Candidate['category']) : 'sightseeing';
+  const priority = VALID_PRIORITIES.has(String(s.priority)) ? (s.priority as Candidate['priority']) : 'normal';
+  const status = VALID_STATUSES.has(String(s.status)) ? (s.status as Candidate['status']) : 'draft';
+  const durationMinutes = int(s.durationMinutes, 1, 1440) ?? 60;
+  const createdAt = str(s.createdAt, 40) || new Date().toISOString();
+  const updatedAt = str(s.updatedAt, 40) || createdAt;
+  const mapFields = resolveMapFields(s);
+
+  const out: Candidate = {
+    id,
+    title,
+    category,
+    priority,
+    durationMinutes,
+    status,
+    createdAt,
+    updatedAt,
+  };
+  if (mapFields.mapQuery) out.mapQuery = mapFields.mapQuery;
+  if (mapFields.mapUrl) out.mapUrl = mapFields.mapUrl;
+  const official = cleanHttpsUrl(s.official);
+  if (official) out.official = official;
+  const officialLabel = str(s.officialLabel, 40);
+  if (officialLabel) out.officialLabel = officialLabel;
+  const tabelog = cleanHttpsUrl(s.tabelog);
+  if (tabelog) out.tabelog = tabelog;
+  const jalan = cleanHttpsUrl(s.jalan);
+  if (jalan) out.jalan = jalan;
+  const asoview = cleanHttpsUrl(s.asoview);
+  if (asoview) out.asoview = asoview;
+  const routeHint = str(s.routeHint, 160);
+  if (routeHint) out.routeHint = routeHint;
+  const waypoints = str(s.waypoints, 200);
+  if (waypoints) out.waypoints = waypoints;
+  const notes = str(s.notes, 2000);
+  if (notes) out.notes = notes;
+  if (status === 'assigned' || s.assignedCardId) {
+    const ad = str(s.assignedDay, 20);
+    const ac = str(s.assignedCardId, 80);
+    if (ad) out.assignedDay = ad;
+    if (ac) out.assignedCardId = ac;
+  }
+  return out;
+}
+
+export function blankPlanning(): Planning {
+  return {
+    schemaVersion: PLANNING_SCHEMA_VERSION,
+    candidates: [],
+    notes: '',
+    lastSavedAt: new Date().toISOString(),
+  };
+}
+
+export function cleanPlanning(raw: unknown): Planning {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? (deepClone(raw) as Record<string, unknown>) : {};
+  const candidates = Array.isArray(source.candidates)
+    ? source.candidates.map(cleanCandidate).filter((c): c is Candidate => c !== null)
+    : [];
+  return {
+    schemaVersion: PLANNING_SCHEMA_VERSION,
+    candidates,
+    notes: str(source.notes, 5000),
+    lastSavedAt: str(source.lastSavedAt, 40) || new Date().toISOString(),
+  };
+}
+
+export function stripPlanningForPublication(trip: Trip): Trip {
+  const clean = migrateTripToV2(trip) as Trip & Record<string, unknown>;
+  delete clean.planning;
+  delete clean.candidates;
+  delete clean.planningJson;
+  return clean;
+}
+
+export function validateTripDraft(trip: Trip, planning: Planning): string[] {
+  const errors: string[] = [];
+  if (!TRIP_ID_PATTERN.test(trip.tripId)) {
+    errors.push('旅行ID（tripId）は半角英数字・ハイフン・アンダースコア3〜40文字にしてください。');
+  }
+  if (!trip.title.trim()) {
+    errors.push('旅行タイトルは必須です。');
+  }
+  const seenCardIds = new Set<string>();
+  for (const [dayKey, cards] of Object.entries(trip.days || {})) {
+    if (!DAY_KEY_PATTERN.test(dayKey)) {
+      errors.push(`日程キー「${dayKey}」の形式が不正です。`);
+      continue;
+    }
+    cards.forEach((card, i) => {
+      const label = `${dayKey} #${i + 1}`;
+      if (card.cardId) {
+        if (seenCardIds.has(card.cardId)) errors.push(`${label}: cardId「${card.cardId}」が重複しています。`);
+        seenCardIds.add(card.cardId);
+      }
+      for (const k of ['official', 'tabelog', 'jalan', 'asoview', 'mapUrl'] as const) {
+        const val = card[k];
+        if (val && !isValidHttpsUrl(val)) {
+          errors.push(`${label}: ${k} は有効な https:// URL で入力してください。`);
+        }
+      }
+      if (card.time && card.time.length > 17) {
+        errors.push(`${label}: 時刻は17文字以内（例: 09:30 - 11:00）にしてください。`);
+      }
+    });
+  }
+  try {
+    const payloadJson = JSON.stringify(stripPlanningForPublication(trip));
+    const planningJson = JSON.stringify(cleanPlanning(planning));
+    if (utf8Bytes(payloadJson) > MAX_PAYLOAD_BYTES) {
+      errors.push(`旅程データがサイズ上限（700KB）を超えています。`);
+    }
+    if (utf8Bytes(planningJson) > MAX_PLANNING_BYTES) {
+      errors.push(`候補メモデータがサイズ上限（250KB）を超えています。`);
+    }
+  } catch {
+    errors.push('下書きデータをJSONへ変換できません。');
+  }
+  return Array.from(new Set(errors));
+}
+
+export function createBlankTrip(options: {
+  title: string;
+  startDate: string;
+  endDate: string;
+  atmosphere: AtmosphereId;
+  tripId?: string;
+}): Trip {
+  const datePart = options.startDate ? options.startDate.replace(/-/g, '') : new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const rand = Math.random().toString(36).slice(2, 6);
+  const rawId = (options.tripId || `trip-${datePart}-${rand}`).toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+  const tripId = TRIP_ID_PATTERN.test(rawId) ? rawId : `trip-${datePart}-${rand}`;
+  const atmosphereMeta = ATMOSPHERES[options.atmosphere] || ATMOSPHERES.classic;
+
+  const days: Record<string, TripCard[]> = { day1: [] };
+  const dayLabels: Record<string, string> = { day1: 'DAY 1' };
+  if (options.startDate && options.endDate && options.endDate > options.startDate) {
+    const start = new Date(`${options.startDate}T00:00:00`);
+    const end = new Date(`${options.endDate}T00:00:00`);
+    const diffDays = Math.min(7, Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1));
+    for (let i = 1; i <= diffDays; i++) {
+      days[`day${i}`] = [];
+      dayLabels[`day${i}`] = `DAY ${i}`;
+    }
+  }
+
+  return {
+    schemaVersion: SHIORI_SCHEMA_VERSION,
+    tripId,
+    title: options.title.trim() || '新しい旅のしおり',
+    subtitle: '',
+    catchphrase: '',
+    startDate: options.startDate,
+    endDate: options.endDate || options.startDate,
+    archived: false,
+    theme: {
+      mode: 'auto',
+      accent: atmosphereMeta.accent,
+      atmosphere: options.atmosphere,
+    },
+    features: { ...DEFAULT_FEATURES },
+    dayLabels,
+    daySettings: {},
+    days,
+    weatherLocations: {},
+    checklist: [],
+  };
+}
+
+export function createBlankCard(dayKey: string, index: number, overrides: Partial<TripCard> = {}): TripCard {
+  const unique = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return cleanCard(
+    {
+      cardId: `${dayKey}-${String(index + 1).padStart(2, '0')}-${unique}`,
+      time: overrides.time ?? '10:00 - 11:00',
+      badge: overrides.badge ?? 'SPOT',
+      title: overrides.title ?? '新しいスポット',
+      desc: overrides.desc ?? '',
+      ...overrides,
+    },
+    dayKey,
+    index
+  );
+}
+
+export function buildTripExport(trip: Trip): Trip {
+  const cleaned = stripPlanningForPublication(trip);
+  const errors = validateTripDraft(cleaned, blankPlanning());
+  if (errors.length) throw new Error(errors.join('\n'));
+  return cleaned;
+}
+
+export function buildAdminBackup(trip: Trip, planning: Planning) {
+  return {
+    format: 'shiori-admin-backup',
+    version: 1,
+    trip: buildTripExport(trip),
+    planning: cleanPlanning(planning),
+  };
+}
+
+export function parseTripImport(raw: unknown): { trip: Trip; planning: Planning | null; kind: 'participant' | 'admin-backup' } {
+  const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('JSONデータはオブジェクトである必要があります。');
+  }
+  const obj = data as Record<string, unknown>;
+  if (obj.format === 'shiori-draft-recovery') {
+    const tripId = str(obj.tripId, 40);
+    const parsedTrip = typeof obj.payloadJson === 'string' ? JSON.parse(obj.payloadJson) : {};
+    const parsedPlanning = typeof obj.planningJson === 'string' ? JSON.parse(obj.planningJson) : {};
+    return {
+      trip: migrateTripToV2(parsedTrip, tripId),
+      planning: cleanPlanning(parsedPlanning),
+      kind: 'admin-backup',
+    };
+  }
+  if (obj.format === 'shiori-admin-backup' && obj.trip) {
+    return {
+      trip: migrateTripToV2(obj.trip),
+      planning: obj.planning ? cleanPlanning(obj.planning) : blankPlanning(),
+      kind: 'admin-backup',
+    };
+  }
+  if (obj.planning && typeof obj.planning === 'object') {
+    const copy = deepClone(obj);
+    const planning = cleanPlanning(copy.planning);
+    delete copy.planning;
+    return {
+      trip: migrateTripToV2(copy),
+      planning,
+      kind: 'admin-backup',
+    };
+  }
+  return {
+    trip: migrateTripToV2(obj),
+    planning: null,
+    kind: 'participant',
+  };
+}

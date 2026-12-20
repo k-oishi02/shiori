@@ -1,0 +1,641 @@
+import { useState } from 'react';
+import {
+  DndContext,
+  closestCenter,
+  PointerSensor,
+  KeyboardSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+  useSortable,
+  arrayMove,
+  sortableKeyboardCoordinates,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
+  ArrowLeft,
+  GripVertical,
+  Lock,
+  Plus,
+  Download,
+  Undo2,
+  Redo2,
+  Palette,
+  ArrowRight,
+  Trash2,
+  Check,
+  MapPin,
+  Clock,
+} from 'lucide-react';
+import {
+  ATMOSPHERE_LIST,
+  resolveAtmosphere,
+  type AtmosphereId,
+  type Candidate,
+  type GeoPoint,
+  type Planning,
+  type Trip,
+  type TripCard,
+} from '../types/trip';
+
+interface ItinerarySheetProps {
+  trip: Trip;
+  planning: Planning;
+  activeDayKey: string;
+  selectedCardId: string | null;
+  geoByCardId: Record<string, GeoPoint>;
+  published: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  onBackHome: () => void;
+  onSelectDay: (dayKey: string) => void;
+  onAddDay: () => void;
+  onUpdateTripMeta: (patch: Partial<Pick<Trip, 'title' | 'subtitle' | 'startDate' | 'endDate'>>) => void;
+  onUpdateDayLabel: (dayKey: string, label: string) => void;
+  onUpdateDayDeparture: (dayKey: string, departureTime: string) => void;
+  onChangeAtmosphere: (atmosphere: AtmosphereId) => void;
+  onSelectCard: (cardId: string) => void;
+  onReorderCards: (dayKey: string, nextCards: TripCard[]) => void;
+  onUpdateTravelMinutes: (dayKey: string, cardId: string, minutes: number | undefined) => void;
+  onAddSpot: () => void;
+  onAddCandidate: (title: string) => void;
+  onPromoteCandidate: (candidate: Candidate) => void;
+  onDeleteCandidate: (candidateId: string) => void;
+  onToggleChecklist: (index: number) => void;
+  onAddChecklist: (label: string) => void;
+  onDeleteChecklist: (index: number) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onExportJson: () => void;
+}
+
+type SheetTab = 'timeline' | 'candidates' | 'checklist';
+
+function SortableSpotCard({
+  card,
+  index,
+  selected,
+  geocoded,
+  pinColor,
+  onSelect,
+  onChangeTravel,
+}: {
+  card: TripCard;
+  index: number;
+  selected: boolean;
+  geocoded: boolean;
+  pinColor: string;
+  onSelect: () => void;
+  onChangeTravel: (minutes: number | undefined) => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: card.cardId,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.65 : 1,
+  };
+
+  return (
+    <div ref={setNodeRef} style={style}>
+      {index > 0 && (
+        <div className="my-1 ml-[26px] flex items-center gap-2 border-l-2 border-dashed border-slate-200 pl-3 py-0.5">
+          <Clock className="h-3 w-3 text-slate-300" />
+          <label className="inline-flex items-center gap-1 rounded-full bg-slate-100/90 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200/70">
+            <span>移動</span>
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              value={card.travelMinutesFromPrevious ?? ''}
+              placeholder="—"
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                const raw = e.target.value;
+                onChangeTravel(raw === '' ? undefined : Math.max(0, Math.min(1440, Number(raw))));
+              }}
+              className="w-9 bg-transparent text-center font-semibold text-slate-700 focus:outline-none"
+            />
+            <span>分</span>
+          </label>
+        </div>
+      )}
+
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+        className={`group relative flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 transition ${
+          selected
+            ? 'border-slate-900 bg-white shadow-[0_8px_22px_rgba(15,23,42,0.10)] ring-1 ring-slate-900/10'
+            : 'border-slate-200/70 bg-white/75 hover:border-slate-300 hover:bg-white'
+        }`}
+      >
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          onClick={(e) => e.stopPropagation()}
+          className="mt-1 cursor-grab rounded p-0.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing"
+          aria-label="ドラッグして並び替え"
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[10px] font-extrabold text-white"
+                style={{ background: selected ? '#0f172a' : pinColor }}
+              >
+                {String(index + 1).padStart(2, '0')}
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-slate-600">
+                {card.time || '時刻未定'}
+              </span>
+              {card.timeLocked && (
+                <Lock className="h-3 w-3 text-amber-600" aria-label="時刻固定" />
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              {card.badge && (
+                <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-slate-600 uppercase">
+                  {card.badge}
+                </span>
+              )}
+              <span
+                className={`h-2 w-2 rounded-full ${geocoded ? 'bg-emerald-500' : 'bg-slate-300'}`}
+                title={geocoded ? '地図にピン表示中' : '位置未特定'}
+              />
+            </div>
+          </div>
+
+          <div className="mt-1 truncate text-sm font-bold text-slate-900">
+            {card.title || '無題のスポット'}
+          </div>
+          {card.desc && (
+            <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{card.desc}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ItinerarySheet({
+  trip,
+  planning,
+  activeDayKey,
+  selectedCardId,
+  geoByCardId,
+  published,
+  canUndo,
+  canRedo,
+  onBackHome,
+  onSelectDay,
+  onAddDay,
+  onUpdateTripMeta,
+  onUpdateDayLabel,
+  onUpdateDayDeparture,
+  onChangeAtmosphere,
+  onSelectCard,
+  onReorderCards,
+  onUpdateTravelMinutes,
+  onAddSpot,
+  onAddCandidate,
+  onPromoteCandidate,
+  onDeleteCandidate,
+  onToggleChecklist,
+  onAddChecklist,
+  onDeleteChecklist,
+  onUndo,
+  onRedo,
+  onExportJson,
+}: ItinerarySheetProps) {
+  const [tab, setTab] = useState<SheetTab>('timeline');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [newCandidateTitle, setNewCandidateTitle] = useState('');
+  const [newChecklistLabel, setNewChecklistLabel] = useState('');
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  const atmosphere = resolveAtmosphere(trip.theme);
+  const dayKeys = Object.keys(trip.days || {}).sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)));
+  const activeCards = trip.days[activeDayKey] || [];
+  const draftCandidates = (planning.candidates || []).filter((c) => c.status !== 'assigned');
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = activeCards.findIndex((c) => c.cardId === active.id);
+    const newIndex = activeCards.findIndex((c) => c.cardId === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    onReorderCards(activeDayKey, arrayMove(activeCards, oldIndex, newIndex));
+  };
+
+  return (
+    <aside className="glass-panel fixed top-4 bottom-4 left-4 z-30 flex w-[calc(100vw-2rem)] max-w-[372px] flex-col overflow-hidden rounded-[24px]">
+      {/* Magazine Hero Cover */}
+      <div
+        className="relative shrink-0 p-4 text-white"
+        style={{ background: atmosphere.coverGradient }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="inline-flex items-center gap-1 rounded-full bg-white/18 px-3 py-1 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/28"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            一覧へ
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-full bg-black/20 px-2.5 py-1 text-[10px] font-bold backdrop-blur-md">
+              <span className={`h-1.5 w-1.5 rounded-full ${published ? 'bg-emerald-300' : 'bg-amber-300'}`} />
+              {published ? '公開中' : '下書き'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen((v) => !v)}
+              className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20 text-white backdrop-blur-md transition hover:bg-white/30"
+              title="表紙テーマを変更"
+              aria-label="表紙テーマを変更"
+            >
+              <Palette className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {paletteOpen && (
+          <div className="mt-2.5 flex items-center justify-between gap-1.5 rounded-2xl bg-black/25 p-2 backdrop-blur-md">
+            {ATMOSPHERE_LIST.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onChangeAtmosphere(item.id);
+                  setPaletteOpen(false);
+                }}
+                className={`flex flex-1 flex-col items-center gap-1 rounded-xl py-1 text-[9px] font-semibold transition ${
+                  atmosphere.id === item.id ? 'bg-white/25 ring-1 ring-white' : 'hover:bg-white/15'
+                }`}
+              >
+                <span
+                  className="h-4 w-4 rounded-full ring-1 ring-white/60"
+                  style={{ background: item.coverGradient }}
+                />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-3 space-y-1">
+          <input
+            type="text"
+            value={trip.title}
+            onChange={(e) => onUpdateTripMeta({ title: e.target.value })}
+            placeholder="旅行タイトル"
+            className="font-editorial w-full bg-transparent text-xl font-bold leading-snug text-white placeholder:text-white/60 focus:outline-none focus:ring-1 focus:ring-white/40 rounded-lg px-1 -mx-1"
+          />
+          <input
+            type="text"
+            value={trip.subtitle}
+            onChange={(e) => onUpdateTripMeta({ subtitle: e.target.value })}
+            placeholder="サブタイトルを入力…"
+            className="w-full bg-transparent text-xs text-white/85 placeholder:text-white/55 focus:outline-none focus:ring-1 focus:ring-white/30 rounded px-1 -mx-1"
+          />
+          <div className="flex items-center gap-1.5 pt-1 text-[11px] text-white/85">
+            <input
+              type="date"
+              value={trip.startDate}
+              onChange={(e) => onUpdateTripMeta({ startDate: e.target.value })}
+              className="rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white focus:outline-none [color-scheme:dark]"
+            />
+            <span>〜</span>
+            <input
+              type="date"
+              value={trip.endDate}
+              onChange={(e) => onUpdateTripMeta({ endDate: e.target.value })}
+              className="rounded bg-white/15 px-1.5 py-0.5 text-[11px] text-white focus:outline-none [color-scheme:dark]"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Sub Navigation */}
+      <div className="shrink-0 border-b border-slate-200/70 bg-white/50 px-3 py-2.5">
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/5 p-1">
+          {(
+            [
+              { id: 'timeline', label: '日程' },
+              { id: 'candidates', label: `候補メモ (${draftCandidates.length})` },
+              { id: 'checklist', label: `持ち物 (${trip.checklist.length})` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                tab === item.id
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'timeline' && (
+          <div className="mt-2.5 space-y-2">
+            <div className="thin-scroll flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {dayKeys.map((dk, i) => (
+                <button
+                  key={dk}
+                  type="button"
+                  onClick={() => onSelectDay(dk)}
+                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                    activeDayKey === dk
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'bg-white/80 text-slate-600 ring-1 ring-slate-200/80 hover:bg-white'
+                  }`}
+                >
+                  DAY {i + 1}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={onAddDay}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-200"
+                title="日を追加"
+              >
+                <Plus className="h-3 w-3" />
+                日を追加
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={trip.dayLabels[activeDayKey] || ''}
+                onChange={(e) => onUpdateDayLabel(activeDayKey, e.target.value)}
+                placeholder="この日の見出し（例: 横浜・赤レンガ）"
+                className="min-w-0 flex-1 rounded-lg bg-white/80 px-2.5 py-1 text-xs font-medium text-slate-800 ring-1 ring-slate-200/70 focus:ring-2 focus:ring-slate-900/20 focus:outline-none"
+              />
+              <input
+                type="time"
+                value={trip.daySettings[activeDayKey]?.departureTime || ''}
+                onChange={(e) => onUpdateDayDeparture(activeDayKey, e.target.value)}
+                className="w-[82px] shrink-0 rounded-lg bg-white/80 px-2 py-1 text-[11px] text-slate-700 ring-1 ring-slate-200/70 focus:outline-none"
+                title="出発時刻目安"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="thin-scroll flex-1 overflow-y-auto px-3 py-3">
+        {tab === 'timeline' && (
+          <>
+            {activeCards.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/50 px-4 py-12 text-center">
+                <MapPin className="mb-2 h-6 w-6 text-slate-300" />
+                <p className="text-xs font-semibold text-slate-600">まだスポットがありません</p>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  上部の検索バー・地図クリック、または下のボタンから追加できます。
+                </p>
+              </div>
+            ) : (
+              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                <SortableContext
+                  items={activeCards.map((c) => c.cardId)}
+                  strategy={verticalListSortingStrategy}
+                >
+                  <div className="space-y-1.5">
+                    {activeCards.map((card, index) => (
+                      <SortableSpotCard
+                        key={card.cardId}
+                        card={card}
+                        index={index}
+                        selected={card.cardId === selectedCardId}
+                        geocoded={Boolean(geoByCardId[card.cardId])}
+                        pinColor={atmosphere.pinColor}
+                        onSelect={() => onSelectCard(card.cardId)}
+                        onChangeTravel={(mins) => onUpdateTravelMinutes(activeDayKey, card.cardId, mins)}
+                      />
+                    ))}
+                  </div>
+                </SortableContext>
+              </DndContext>
+            )}
+          </>
+        )}
+
+        {tab === 'candidates' && (
+          <div className="space-y-2.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newCandidateTitle.trim()) return;
+                onAddCandidate(newCandidateTitle.trim());
+                setNewCandidateTitle('');
+              }}
+              className="flex gap-1.5"
+            >
+              <input
+                type="text"
+                value={newCandidateTitle}
+                onChange={(e) => setNewCandidateTitle(e.target.value)}
+                placeholder="行きたい候補スポットを追加…"
+                className="flex-1 rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900/20 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                追加
+              </button>
+            </form>
+
+            {draftCandidates.length === 0 ? (
+              <p className="py-10 text-center text-xs text-slate-400">
+                非公開の候補メモはありません。上部の検索バーから「候補」で保存することもできます。
+              </p>
+            ) : (
+              draftCandidates.map((cand) => (
+                <div
+                  key={cand.id}
+                  className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/85 p-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-bold text-slate-600 uppercase">
+                        {cand.category}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{cand.durationMinutes}分</span>
+                    </div>
+                    <div className="mt-1 truncate text-xs font-bold text-slate-900">{cand.title}</div>
+                    {cand.notes && (
+                      <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-500">{cand.notes}</p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onPromoteCandidate(cand)}
+                      className="inline-flex items-center gap-0.5 rounded-lg bg-slate-900 px-2 py-1 text-[10px] font-semibold text-white hover:bg-slate-800"
+                      title="現在の日程に追加"
+                    >
+                      日程へ
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCandidate(cand.id)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      aria-label="候補を削除"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {tab === 'checklist' && (
+          <div className="space-y-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newChecklistLabel.trim()) return;
+                onAddChecklist(newChecklistLabel.trim());
+                setNewChecklistLabel('');
+              }}
+              className="flex gap-1.5"
+            >
+              <input
+                type="text"
+                value={newChecklistLabel}
+                onChange={(e) => setNewChecklistLabel(e.target.value)}
+                placeholder="持ち物を追加…"
+                className="flex-1 rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-slate-900/20 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                追加
+              </button>
+            </form>
+
+            {trip.checklist.map((item, idx) => {
+              const label = String(item.label || item.text || '');
+              const checked = item.checked === true;
+              return (
+                <div
+                  key={item.id || `${idx}-${label}`}
+                  className="flex items-center gap-2.5 rounded-xl bg-white/85 px-3 py-2 ring-1 ring-slate-200/70"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onToggleChecklist(idx)}
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
+                      checked
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-300 bg-white'
+                    }`}
+                  >
+                    {checked && <Check className="h-3.5 w-3.5" />}
+                  </button>
+                  <span
+                    className={`flex-1 truncate text-xs font-medium ${
+                      checked ? 'text-slate-400 line-through' : 'text-slate-800'
+                    }`}
+                  >
+                    {label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteChecklist(idx)}
+                    className="rounded p-1 text-slate-300 hover:bg-rose-50 hover:text-rose-500"
+                    aria-label="削除"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+            {!trip.checklist.length && (
+              <p className="py-10 text-center text-xs text-slate-400">持ち物リストは空です。</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Footer Toolbar */}
+      <div className="shrink-0 flex items-center justify-between gap-2 border-t border-slate-200/70 bg-white/65 px-3 py-2.5">
+        <button
+          type="button"
+          onClick={onAddSpot}
+          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          スポット追加
+        </button>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={onUndo}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-900/6 disabled:opacity-30"
+            title="元に戻す (Ctrl+Z)"
+            aria-label="元に戻す"
+          >
+            <Undo2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={onRedo}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-900/6 disabled:opacity-30"
+            title="やり直す (Ctrl+Shift+Z)"
+            aria-label="やり直す"
+          >
+            <Redo2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onExportJson}
+            className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-900/6"
+            title="JSON書き出し"
+          >
+            <Download className="h-3.5 w-3.5" />
+            JSON
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}

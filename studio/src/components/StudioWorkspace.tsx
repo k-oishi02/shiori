@@ -1,0 +1,598 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  resolveAtmosphere,
+  type AdminSession,
+  type AtmosphereId,
+  type Candidate,
+  type DistributionRecord,
+  type GeoPoint,
+  type KnownMember,
+  type PlaceSearchResult,
+  type Planning,
+  type PublishHistoryEntry,
+  type Trip,
+  type TripCard,
+  type TripRecord,
+} from '../types/trip';
+import {
+  buildAdminBackup,
+  buildTripExport,
+  cleanCandidate,
+  cleanPlanning,
+  createBlankCard,
+  migrateTripToV2,
+} from '../lib/tripSchema';
+import { geocodeCard, reverseGeocode, saveManualGeoPoint } from '../lib/geocoder';
+import { saveOrPublishTrip } from '../lib/firestoreAdmin';
+import { MapLibreCanvas } from './MapLibreCanvas';
+import { MapSearchBar } from './MapSearchBar';
+import { ItinerarySheet } from './ItinerarySheet';
+import { SpotDrawer } from './SpotDrawer';
+import { SharePopover } from './SharePopover';
+
+interface StudioWorkspaceProps {
+  session: AdminSession;
+  initialRecord: TripRecord;
+  published: boolean;
+  distributions: DistributionRecord[];
+  knownMembers: KnownMember[];
+  onBackHome: () => void;
+  onRecordUpdated: (record: TripRecord) => void;
+  onNotify: (msg: string, kind?: 'success' | 'error' | 'info') => void;
+}
+
+interface SnapshotState {
+  trip: Trip;
+  planning: Planning;
+}
+
+function downloadJson(data: unknown, filename: string): void {
+  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function StudioWorkspace({
+  session,
+  initialRecord,
+  published,
+  distributions,
+  knownMembers,
+  onBackHome,
+  onRecordUpdated,
+  onNotify,
+}: StudioWorkspaceProps) {
+  const [trip, setTrip] = useState<Trip>(initialRecord.trip);
+  const [planning, setPlanning] = useState<Planning>(initialRecord.planning);
+  const [version, setVersion] = useState(initialRecord.version);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const dayKeys = useMemo(
+    () => Object.keys(trip.days || {}).sort((a, b) => Number(a.slice(3)) - Number(b.slice(3))),
+    [trip.days]
+  );
+  const [activeDayKey, setActiveDayKey] = useState(dayKeys[0] || 'day1');
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [addMode, setAddMode] = useState(false);
+  const [focusTrigger, setFocusTrigger] = useState(0);
+
+  const [geoByCardId, setGeoByCardId] = useState<Record<string, GeoPoint>>({});
+  const [geocodingCardId, setGeocodingCardId] = useState<string | null>(null);
+
+  // Undo/Redo stacks
+  const [undoStack, setUndoStack] = useState<SnapshotState[]>([]);
+  const [redoStack, setRedoStack] = useState<SnapshotState[]>([]);
+
+  const atmosphere = resolveAtmosphere(trip.theme);
+  const activeCards = trip.days[activeDayKey] || [];
+  const selectedIndex = selectedCardId ? activeCards.findIndex((c) => c.cardId === selectedCardId) : -1;
+  const selectedCard = selectedIndex >= 0 ? activeCards[selectedIndex] : null;
+
+  const commitChange = useCallback(
+    (nextTrip: Trip, nextPlanning: Planning = planning, pushUndo = true) => {
+      if (pushUndo) {
+        setUndoStack((prev) => [...prev.slice(-29), { trip, planning }]);
+        setRedoStack([]);
+      }
+      setTrip(nextTrip);
+      setPlanning(nextPlanning);
+      setDirty(true);
+      if (session.mode === 'local') {
+        onRecordUpdated({
+          trip: nextTrip,
+          planning: nextPlanning,
+          version: 'local',
+          source: 'local',
+          published,
+          updatedAt: new Date(),
+        });
+      }
+    },
+    [trip, planning, session.mode, published, onRecordUpdated]
+  );
+
+  // Auto-geocode cards on active day
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      const updates: Record<string, GeoPoint> = {};
+      for (const card of activeCards) {
+        if (geoByCardId[card.cardId]) continue;
+        const pt = await geocodeCard(card);
+        if (cancelled) return;
+        if (pt) {
+          updates[card.cardId] = pt;
+          setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+        }
+      }
+      if (!cancelled && Object.keys(updates).length > 0 && focusTrigger === 0) {
+        setFocusTrigger((v) => v + 1);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDayKey, activeCards.map((c) => `${c.cardId}:${c.mapQuery || ''}:${c.mapUrl || ''}`).join('|')]);
+
+  const handleSave = useCallback(
+    async (publish: boolean) => {
+      if (session.mode === 'local') {
+        onRecordUpdated({
+          trip,
+          planning,
+          version: 'local',
+          source: 'local',
+          published,
+          updatedAt: new Date(),
+        });
+        setDirty(false);
+        onNotify(publish ? 'ローカルモードではJSON書き出しをご利用ください。' : 'ブラウザに保存しました。', 'success');
+        return;
+      }
+      setSaving(true);
+      try {
+        const res = await saveOrPublishTrip({
+          trip,
+          planning,
+          expectedVersion: version,
+          alreadyPublished: published,
+          publish,
+          adminUid: session.uid,
+        });
+        setTrip(res.trip);
+        setPlanning(res.planning);
+        setVersion(res.version);
+        setDirty(false);
+        onRecordUpdated({
+          trip: res.trip,
+          planning: res.planning,
+          version: res.version,
+          source: 'cloud',
+          published: published || publish,
+          updatedAt: new Date(),
+          revision: res.version,
+        });
+        onNotify(publish ? '参加者画面へ公開しました！' : '下書きを保存しました。', 'success');
+      } catch (err) {
+        onNotify(`${publish ? '公開' : '保存'}できませんでした: ${(err as Error).message}`, 'error');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [session, trip, planning, version, published, onRecordUpdated, onNotify]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (!prev.length) return prev;
+      const last = prev[prev.length - 1];
+      setRedoStack((r) => [...r, { trip, planning }]);
+      setTrip(last.trip);
+      setPlanning(last.planning);
+      setDirty(true);
+      return prev.slice(0, -1);
+    });
+  }, [trip, planning]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (!prev.length) return prev;
+      const last = prev[prev.length - 1];
+      setUndoStack((u) => [...u, { trip, planning }]);
+      setTrip(last.trip);
+      setPlanning(last.planning);
+      setDirty(true);
+      return prev.slice(0, -1);
+    });
+  }, [trip, planning]);
+
+  // Keyboard shortcuts
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saveRef.current(false);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        e.preventDefault();
+        handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.shiftKey) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        e.preventDefault();
+        handleRedo();
+      } else if (e.key === 'Escape') {
+        setSelectedCardId(null);
+        setAddMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  const updateActiveDayCards = (nextCards: TripCard[], pushUndo = true) => {
+    commitChange(
+      {
+        ...trip,
+        days: { ...trip.days, [activeDayKey]: nextCards },
+      },
+      planning,
+      pushUndo
+    );
+  };
+
+  const handleAddSpotFromPlace = (place: PlaceSearchResult) => {
+    const card = createBlankCard(activeDayKey, activeCards.length, {
+      title: place.name,
+      mapQuery: place.address || place.name,
+      mapUrl: `https://www.google.com/maps/search/?api=1&query=${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+    });
+    const pt: GeoPoint = {
+      lat: place.lat,
+      lng: place.lng,
+      displayName: place.address,
+      source: place.source,
+    };
+    saveManualGeoPoint(card.mapQuery || card.title || '', pt);
+    setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+    updateActiveDayCards([...activeCards, card]);
+    setSelectedCardId(card.cardId);
+    onNotify(`「${place.name}」を追加しました。`, 'success');
+  };
+
+  const handleAddCandidateFromPlace = (place: PlaceSearchResult) => {
+    const cand = cleanCandidate({
+      title: place.name,
+      category: 'sightseeing',
+      priority: 'normal',
+      durationMinutes: 60,
+      status: 'draft',
+      mapQuery: place.address || place.name,
+      mapUrl: `https://www.google.com/maps/search/?api=1&query=${place.lat.toFixed(6)},${place.lng.toFixed(6)}`,
+    });
+    if (!cand) return;
+    const nextPlanning = cleanPlanning({
+      ...planning,
+      candidates: [...planning.candidates, cand],
+      lastSavedAt: new Date().toISOString(),
+    });
+    commitChange(trip, nextPlanning);
+    onNotify(`候補メモに「${place.name}」を保存しました。`, 'success');
+  };
+
+  const handleMapClickAdd = async (lat: number, lng: number) => {
+    setAddMode(false);
+    const info = await reverseGeocode(lat, lng);
+    const card = createBlankCard(activeDayKey, activeCards.length, {
+      title: info.name,
+      mapQuery: info.address || info.name,
+      mapUrl: `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`,
+    });
+    const pt: GeoPoint = { lat, lng, displayName: info.address, source: 'manual' };
+    setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+    updateActiveDayCards([...activeCards, card]);
+    setSelectedCardId(card.cardId);
+    onNotify(`地図上の「${info.name}」を追加しました。`, 'success');
+  };
+
+  const handleAddDay = () => {
+    const maxNum = dayKeys.reduce((m, dk) => Math.max(m, Number(dk.slice(3)) || 0), 0);
+    const nextKey = `day${maxNum + 1}`;
+    commitChange({
+      ...trip,
+      days: { ...trip.days, [nextKey]: [] },
+      dayLabels: { ...trip.dayLabels, [nextKey]: `DAY ${maxNum + 1}` },
+    });
+    setActiveDayKey(nextKey);
+    setSelectedCardId(null);
+  };
+
+  const handleReGeocodeCard = async (card: TripCard) => {
+    setGeocodingCardId(card.cardId);
+    try {
+      const pt = await geocodeCard({ ...card, mapUrl: card.mapUrl });
+      if (pt) {
+        setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+        onNotify(`ピン位置を更新しました (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`, 'success');
+      } else {
+        onNotify('位置を特定できませんでした。住所や施設名を入力してください。', 'info');
+      }
+    } finally {
+      setGeocodingCardId(null);
+    }
+  };
+
+  const handleRestoreHistory = (entry: PublishHistoryEntry) => {
+    try {
+      const restoredTrip = migrateTripToV2(JSON.parse(entry.payloadJson), trip.tripId);
+      commitChange(restoredTrip, planning);
+      setSelectedCardId(null);
+      setFocusTrigger((v) => v + 1);
+      onNotify(`公開履歴「${entry.title}」を下書きへ復元しました。`, 'success');
+    } catch (err) {
+      onNotify(`復元できませんでした: ${(err as Error).message}`, 'error');
+    }
+  };
+
+  const handleExportParticipantJson = () => {
+    try {
+      const data = buildTripExport(trip);
+      downloadJson(data, `${trip.tripId}.json`);
+      onNotify('参加者用JSONを書き出しました。', 'success');
+    } catch (err) {
+      onNotify(`書き出しエラー: ${(err as Error).message}`, 'error');
+    }
+  };
+
+  const handleExportAdminBackup = () => {
+    try {
+      const data = buildAdminBackup(trip, planning);
+      downloadJson(data, `${trip.tripId}.admin-backup.json`);
+      onNotify('管理者バックアップJSONを書き出しました。', 'success');
+    } catch (err) {
+      onNotify(`書き出しエラー: ${(err as Error).message}`, 'error');
+    }
+  };
+
+  const handlePromoteCandidate = (cand: Candidate) => {
+    const card = createBlankCard(activeDayKey, activeCards.length, {
+      title: cand.title,
+      badge: cand.category === 'gourmet' ? 'GOURMET' : cand.category === 'hotel' ? 'HOTEL' : 'SPOT',
+      mapQuery: cand.mapQuery,
+      mapUrl: cand.mapUrl,
+      official: cand.official,
+      tabelog: cand.tabelog,
+      jalan: cand.jalan,
+      asoview: cand.asoview,
+      desc: cand.notes ? cand.notes.slice(0, 75) : '',
+    });
+    const nextPlanning = cleanPlanning({
+      ...planning,
+      candidates: planning.candidates.map((c) =>
+        c.id === cand.id ? { ...c, status: 'assigned', assignedDay: activeDayKey, assignedCardId: card.cardId } : c
+      ),
+      lastSavedAt: new Date().toISOString(),
+    });
+    commitChange(
+      { ...trip, days: { ...trip.days, [activeDayKey]: [...activeCards, card] } },
+      nextPlanning
+    );
+    setSelectedCardId(card.cardId);
+    onNotify(`候補「${cand.title}」を日程へ配置しました。`, 'success');
+  };
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden">
+      {/* 100% Full-Bleed Map Canvas */}
+      <MapLibreCanvas
+        cards={activeCards}
+        geoByCardId={geoByCardId}
+        selectedCardId={selectedCardId}
+        atmosphere={atmosphere}
+        rightDrawerOpen={Boolean(selectedCard)}
+        addMode={addMode}
+        onToggleAddMode={() => setAddMode((v) => !v)}
+        onSelectCard={(id) => setSelectedCardId(id)}
+        onMapClickAdd={(lat, lng) => void handleMapClickAdd(lat, lng)}
+        focusTrigger={focusTrigger}
+      />
+
+      {/* Floating Left Frosted-Glass Magazine Sheet */}
+      <ItinerarySheet
+        trip={trip}
+        planning={planning}
+        activeDayKey={activeDayKey}
+        selectedCardId={selectedCardId}
+        geoByCardId={geoByCardId}
+        published={published}
+        canUndo={undoStack.length > 0}
+        canRedo={redoStack.length > 0}
+        onBackHome={() => {
+          if (dirty && session.mode === 'cloud') {
+            if (!window.confirm('未保存の変更があります。一覧へ戻りますか？')) return;
+          }
+          onBackHome();
+        }}
+        onSelectDay={(dk) => {
+          setActiveDayKey(dk);
+          setSelectedCardId(null);
+          setFocusTrigger((v) => v + 1);
+        }}
+        onAddDay={handleAddDay}
+        onUpdateTripMeta={(patch) => commitChange({ ...trip, ...patch })}
+        onUpdateDayLabel={(dk, label) =>
+          commitChange({ ...trip, dayLabels: { ...trip.dayLabels, [dk]: label } })
+        }
+        onUpdateDayDeparture={(dk, departureTime) =>
+          commitChange({
+            ...trip,
+            daySettings: {
+              ...trip.daySettings,
+              [dk]: { ...(trip.daySettings[dk] || {}), departureTime },
+            },
+          })
+        }
+        onChangeAtmosphere={(atm: AtmosphereId) =>
+          commitChange({
+            ...trip,
+            theme: {
+              ...trip.theme,
+              atmosphere: atm,
+              accent: resolveAtmosphere({ atmosphere: atm }).accent,
+            },
+          })
+        }
+        onSelectCard={(id) => setSelectedCardId(id)}
+        onReorderCards={(dk, nextCards) =>
+          commitChange({ ...trip, days: { ...trip.days, [dk]: nextCards } })
+        }
+        onUpdateTravelMinutes={(dk, cardId, mins) =>
+          commitChange({
+            ...trip,
+            days: {
+              ...trip.days,
+              [dk]: (trip.days[dk] || []).map((c) =>
+                c.cardId === cardId ? { ...c, travelMinutesFromPrevious: mins } : c
+              ),
+            },
+          })
+        }
+        onAddSpot={() => {
+          const card = createBlankCard(activeDayKey, activeCards.length);
+          updateActiveDayCards([...activeCards, card]);
+          setSelectedCardId(card.cardId);
+        }}
+        onAddCandidate={(title) => {
+          const cand = cleanCandidate({
+            title,
+            category: 'sightseeing',
+            priority: 'normal',
+            durationMinutes: 60,
+            status: 'draft',
+          });
+          if (!cand) return;
+          commitChange(
+            trip,
+            cleanPlanning({
+              ...planning,
+              candidates: [...planning.candidates, cand],
+              lastSavedAt: new Date().toISOString(),
+            })
+          );
+        }}
+        onPromoteCandidate={handlePromoteCandidate}
+        onDeleteCandidate={(cid) =>
+          commitChange(
+            trip,
+            cleanPlanning({
+              ...planning,
+              candidates: planning.candidates.filter((c) => c.id !== cid),
+            })
+          )
+        }
+        onToggleChecklist={(idx) =>
+          commitChange({
+            ...trip,
+            checklist: trip.checklist.map((item, i) =>
+              i === idx ? { ...item, checked: !item.checked } : item
+            ),
+          })
+        }
+        onAddChecklist={(label) =>
+          commitChange({
+            ...trip,
+            checklist: [
+              ...trip.checklist,
+              { id: `chk-${Date.now().toString(36)}`, label, checked: false },
+            ],
+          })
+        }
+        onDeleteChecklist={(idx) =>
+          commitChange({
+            ...trip,
+            checklist: trip.checklist.filter((_, i) => i !== idx),
+          })
+        }
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onExportJson={handleExportParticipantJson}
+      />
+
+      {/* Floating Top-Center Place Search */}
+      <MapSearchBar
+        rightOffset={Boolean(selectedCard)}
+        onAddSpot={handleAddSpotFromPlace}
+        onAddCandidate={handleAddCandidateFromPlace}
+      />
+
+      {/* Floating Top-Right Save & Share/Publish Popover */}
+      <SharePopover
+        session={session}
+        trip={trip}
+        planning={planning}
+        published={published}
+        dirty={dirty}
+        saving={saving}
+        distributions={distributions}
+        knownMembers={knownMembers}
+        onSaveDraft={() => void handleSave(false)}
+        onPublish={() => void handleSave(true)}
+        onRestoreHistory={handleRestoreHistory}
+        onExportParticipantJson={handleExportParticipantJson}
+        onExportAdminBackup={handleExportAdminBackup}
+        onNotify={onNotify}
+      />
+
+      {/* Floating Right Slide-In Spot Detail Drawer (Zero Modal Hell) */}
+      {selectedCard && (
+        <SpotDrawer
+          key={selectedCard.cardId}
+          card={selectedCard}
+          index={selectedIndex}
+          geoPoint={geoByCardId[selectedCard.cardId]}
+          geocoding={geocodingCardId === selectedCard.cardId}
+          onUpdate={(nextCard) => {
+            updateActiveDayCards(
+              activeCards.map((c) => (c.cardId === nextCard.cardId ? nextCard : c))
+            );
+          }}
+          onReGeocode={() => void handleReGeocodeCard(selectedCard)}
+          onFocusMap={() => setFocusTrigger((v) => v + 1)}
+          onDuplicate={() => {
+            const copy = createBlankCard(activeDayKey, activeCards.length, {
+              ...selectedCard,
+              cardId: undefined,
+              title: `${selectedCard.title || 'スポット'}（コピー）`,
+            });
+            const next = [...activeCards];
+            next.splice(selectedIndex + 1, 0, copy);
+            if (geoByCardId[selectedCard.cardId]) {
+              setGeoByCardId((prev) => ({ ...prev, [copy.cardId]: prev[selectedCard.cardId] }));
+            }
+            updateActiveDayCards(next);
+            setSelectedCardId(copy.cardId);
+          }}
+          onDelete={() => {
+            updateActiveDayCards(activeCards.filter((c) => c.cardId !== selectedCard.cardId));
+            setSelectedCardId(null);
+            onNotify('スポットを削除しました。', 'info');
+          }}
+          onClose={() => setSelectedCardId(null)}
+          onNotify={onNotify}
+        />
+      )}
+    </div>
+  );
+}
