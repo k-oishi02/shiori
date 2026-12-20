@@ -14,7 +14,7 @@ import {
   AlertCircle,
   ExternalLink,
 } from 'lucide-react';
-import type { AtmosphereMeta, GeoPoint, TripCard } from '../types/trip';
+import type { AtmosphereMeta, GeoPoint, MapViewport, TripCard } from '../types/trip';
 import {
   clearGoogleMapsApiKey,
   getStoredGoogleMapsApiKey,
@@ -23,7 +23,15 @@ import {
   saveGoogleMapsApiKey,
   SHIORI_PALE_MAP_STYLES,
 } from '../lib/googleMaps';
-import { fetchGooglePlaceDetails, type GooglePlaceDetail } from '../lib/googlePlaces';
+import {
+  fetchGooglePlaceDetails,
+  formatDistanceLabel,
+  type GooglePlaceDetail,
+} from '../lib/googlePlaces';
+
+export interface SearchPinItem extends GooglePlaceDetail {
+  letter: string;
+}
 
 interface GoogleMapCanvasProps {
   cards: TripCard[];
@@ -32,13 +40,16 @@ interface GoogleMapCanvasProps {
   atmosphere: AtmosphereMeta;
   rightDrawerOpen: boolean;
   addMode: boolean;
+  searchPins: SearchPinItem[];
+  hoveredSearchPinId: string | null;
+  onHoverSearchPin: (id: string | null) => void;
   onToggleAddMode: () => void;
   onSelectCard: (cardId: string) => void;
   onMapClickAdd: (lat: number, lng: number) => void;
   onAddPoiSpot: (detail: GooglePlaceDetail) => void;
   onAddPoiCandidate: (detail: GooglePlaceDetail) => void;
   onGoogleReadyChange: (ready: boolean) => void;
-  onMapCenterChange?: (center: { lat: number; lng: number }) => void;
+  onViewportChange?: (viewport: MapViewport) => void;
   focusTrigger: number;
 }
 
@@ -101,19 +112,23 @@ export function GoogleMapCanvas({
   atmosphere,
   rightDrawerOpen,
   addMode,
+  searchPins,
+  hoveredSearchPinId,
+  onHoverSearchPin,
   onToggleAddMode,
   onSelectCard,
   onMapClickAdd,
   onAddPoiSpot,
   onAddPoiCandidate,
   onGoogleReadyChange,
-  onMapCenterChange,
+  onViewportChange,
   focusTrigger,
 }: GoogleMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const sdkRef = useRef<typeof google | null>(null);
   const overlaysRef = useRef<PinOverlayHandle[]>([]);
+  const searchOverlaysRef = useRef<PinOverlayHandle[]>([]);
   const routeCasingRef = useRef<google.maps.Polyline | null>(null);
   const routeLineRef = useRef<google.maps.Polyline | null>(null);
 
@@ -133,12 +148,14 @@ export function GoogleMapCanvas({
   const onMapClickAddRef = useRef(onMapClickAdd);
   const onAddPoiSpotRef = useRef(onAddPoiSpot);
   const onSelectCardRef = useRef(onSelectCard);
-  const onMapCenterChangeRef = useRef(onMapCenterChange);
+  const onViewportChangeRef = useRef(onViewportChange);
+  const onHoverSearchPinRef = useRef(onHoverSearchPin);
   addModeRef.current = addMode;
   onMapClickAddRef.current = onMapClickAdd;
   onAddPoiSpotRef.current = onAddPoiSpot;
   onSelectCardRef.current = onSelectCard;
-  onMapCenterChangeRef.current = onMapCenterChange;
+  onViewportChangeRef.current = onViewportChange;
+  onHoverSearchPinRef.current = onHoverSearchPin;
 
   const computePadding = (): google.maps.Padding => ({
     top: 86,
@@ -231,8 +248,20 @@ export function GoogleMapCanvas({
 
         map.addListener('idle', () => {
           const c = map.getCenter();
-          if (c && onMapCenterChangeRef.current) {
-            onMapCenterChangeRef.current({ lat: c.lat(), lng: c.lng() });
+          if (c && onViewportChangeRef.current) {
+            const b = map.getBounds();
+            const bounds = b
+              ? {
+                  south: b.getSouthWest().lat(),
+                  west: b.getSouthWest().lng(),
+                  north: b.getNorthEast().lat(),
+                  east: b.getNorthEast().lng(),
+                }
+              : undefined;
+            onViewportChangeRef.current({
+              center: { lat: c.lat(), lng: c.lng() },
+              bounds,
+            });
           }
         });
 
@@ -277,6 +306,8 @@ export function GoogleMapCanvas({
       cancelled = true;
       overlaysRef.current.forEach((o) => o.setMap(null));
       overlaysRef.current = [];
+      searchOverlaysRef.current.forEach((o) => o.setMap(null));
+      searchOverlaysRef.current = [];
       routeCasingRef.current?.setMap(null);
       routeLineRef.current?.setMap(null);
       mapRef.current = null;
@@ -379,6 +410,50 @@ export function GoogleMapCanvas({
     routeCasingRef.current?.setPath(path);
     routeLineRef.current?.setPath(path);
   }, [cards, geoByCardId, selectedCardId, atmosphere.pinColor, ready]);
+
+  // Render temporary rose-pink comparison pins for chain-store area search
+  useEffect(() => {
+    const map = mapRef.current;
+    const sdk = sdkRef.current;
+    if (!map || !sdk || !ready) return;
+
+    searchOverlaysRef.current.forEach((o) => o.setMap(null));
+    searchOverlaysRef.current = [];
+
+    searchPins.forEach((pin, index) => {
+      const isHovered = pin.id === hoveredSearchPinId;
+      const el = document.createElement('div');
+      el.className = `shiori-search-pin${isHovered ? ' shiori-search-pin--active' : ''}`;
+      el.setAttribute('role', 'button');
+      el.setAttribute('aria-label', `${pin.letter}. ${pin.name}`);
+
+      const bubble = document.createElement('div');
+      bubble.className = 'shiori-search-pin-bubble';
+      bubble.textContent = pin.letter;
+      el.appendChild(bubble);
+
+      const label = document.createElement('div');
+      label.className = 'shiori-search-pin-label';
+      label.textContent = pin.name;
+      el.appendChild(label);
+
+      el.addEventListener('mouseenter', () => onHoverSearchPinRef.current(pin.id));
+      el.addEventListener('mouseleave', () => onHoverSearchPinRef.current(null));
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setPoiDetail(pin);
+      });
+
+      const overlay = createNumberedPinOverlay(
+        sdk,
+        { lat: pin.lat, lng: pin.lng },
+        el,
+        isHovered ? 80 : 30 + index
+      );
+      overlay.setMap(map);
+      searchOverlaysRef.current.push(overlay);
+    });
+  }, [searchPins, hoveredSearchPinId, ready]);
 
   // Fit bounds on day change or explicit focus trigger
   useEffect(() => {
@@ -524,9 +599,16 @@ export function GoogleMapCanvas({
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
                   <MapPin className="h-4 w-4" />
                 </div>
-                <div className="max-w-[210px]">
+                <div className="max-w-[230px]">
                   <div className="truncate text-xs font-bold text-slate-900">{poiDetail.name}</div>
-                  <div className="truncate text-[10px] text-slate-500">{poiDetail.address}</div>
+                  <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                    {poiDetail.distanceKm != null && (
+                      <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 font-bold text-rose-600 tabular-time">
+                        {formatDistanceLabel(poiDetail.distanceKm)}
+                      </span>
+                    )}
+                    <span className="truncate">{poiDetail.address}</span>
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button

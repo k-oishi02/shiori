@@ -1,17 +1,41 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, MapPin, Plus, Loader2, BookmarkPlus, X } from 'lucide-react';
+import {
+  Search,
+  MapPin,
+  Plus,
+  Loader2,
+  BookmarkPlus,
+  X,
+  RefreshCw,
+  Compass,
+} from 'lucide-react';
 import { searchPlaces } from '../lib/geocoder';
 import {
   fetchGooglePlaceDetails,
+  formatDistanceLabel,
   searchGooglePlaces,
+  searchGooglePlacesInArea,
   type GooglePlaceDetail,
 } from '../lib/googlePlaces';
-import type { PlaceSearchResult } from '../types/trip';
+import type { MapViewport, PlaceSearchResult } from '../types/trip';
+import type { SearchPinItem } from './GoogleMapCanvas';
 
 interface MapSearchBarProps {
   rightOffset?: boolean;
   googleReady?: boolean;
-  mapCenter?: { lat: number; lng: number };
+  viewport?: MapViewport;
+  searchPins: SearchPinItem[];
+  hoveredSearchPinId: string | null;
+  activeAreaQuery: string;
+  expandedBeyondView: boolean;
+  needsAreaRefresh: boolean;
+  onAreaSearchResults: (
+    query: string,
+    results: GooglePlaceDetail[],
+    expandedBeyondView: boolean
+  ) => void;
+  onClearSearchPins: () => void;
+  onHoverSearchPin: (id: string | null) => void;
   onAddSpot: (place: PlaceSearchResult | GooglePlaceDetail) => void;
   onAddCandidate: (place: PlaceSearchResult | GooglePlaceDetail) => void;
 }
@@ -19,15 +43,25 @@ interface MapSearchBarProps {
 export function MapSearchBar({
   rightOffset = false,
   googleReady = false,
-  mapCenter,
+  viewport,
+  searchPins,
+  hoveredSearchPinId,
+  activeAreaQuery,
+  expandedBeyondView,
+  needsAreaRefresh,
+  onAreaSearchResults,
+  onClearSearchPins,
+  onHoverSearchPin,
   onAddSpot,
   onAddCandidate,
 }: MapSearchBarProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PlaceSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [areaLoading, setAreaLoading] = useState(false);
   const [pickingId, setPickingId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [strictArea, setStrictArea] = useState(true);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,7 +87,11 @@ export function MapSearchBar({
       try {
         let list: PlaceSearchResult[] = [];
         if (googleReady) {
-          list = await searchGooglePlaces(trimmed, mapCenter);
+          list = await searchGooglePlaces(trimmed, {
+            mapCenter: viewport?.center,
+            mapBounds: viewport?.bounds,
+            strictArea,
+          });
         }
         if (list.length === 0) {
           list = await searchPlaces(trimmed, controller.signal);
@@ -72,18 +110,39 @@ export function MapSearchBar({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, googleReady, mapCenter?.lat, mapCenter?.lng]);
+  }, [query, googleReady, strictArea, viewport?.center.lat, viewport?.center.lng]);
 
-  const resolvePlace = async (place: PlaceSearchResult): Promise<PlaceSearchResult | GooglePlaceDetail> => {
-    if (place.id.startsWith('gplace:')) {
-      const placeId = place.id.slice('gplace:'.length);
-      const detail = await fetchGooglePlaceDetails(placeId);
-      if (detail) return detail;
+  const runAreaCompareSearch = async (targetQuery: string) => {
+    const trimmed = targetQuery.trim();
+    if (!trimmed || !googleReady) return;
+    setAreaLoading(true);
+    try {
+      const res = await searchGooglePlacesInArea(trimmed, {
+        mapCenter: viewport?.center,
+        mapBounds: viewport?.bounds,
+        strictArea,
+      });
+      onAreaSearchResults(trimmed, res.results, res.expandedBeyondView);
+      setOpen(true);
+    } finally {
+      setAreaLoading(false);
+    }
+  };
+
+  const resolvePlace = async (
+    place: PlaceSearchResult | GooglePlaceDetail
+  ): Promise<PlaceSearchResult | GooglePlaceDetail> => {
+    const rich = place as GooglePlaceDetail;
+    if (rich.website || rich.phone) return rich;
+    const pid = place.placeId || (place.id.startsWith('gplace:') ? place.id.slice('gplace:'.length) : '');
+    if (pid) {
+      const detail = await fetchGooglePlaceDetails(pid);
+      if (detail) return { ...detail, distanceKm: place.distanceKm ?? detail.distanceKm };
     }
     return place;
   };
 
-  const handleSelectSpot = async (place: PlaceSearchResult) => {
+  const handleSelectSpot = async (place: PlaceSearchResult | GooglePlaceDetail) => {
     setPickingId(place.id);
     try {
       const resolved = await resolvePlace(place);
@@ -91,12 +150,13 @@ export function MapSearchBar({
       setQuery('');
       setResults([]);
       setOpen(false);
+      onClearSearchPins();
     } finally {
       setPickingId(null);
     }
   };
 
-  const handleSelectCandidate = async (place: PlaceSearchResult) => {
+  const handleSelectCandidate = async (place: PlaceSearchResult | GooglePlaceDetail) => {
     setPickingId(place.id);
     try {
       const resolved = await resolvePlace(place);
@@ -109,31 +169,44 @@ export function MapSearchBar({
     }
   };
 
+  const showComparisonList = searchPins.length > 0 && (open || !query.trim());
+
   return (
     <div
       ref={wrapperRef}
       className={`pointer-events-auto fixed top-4 z-30 hidden transition-all duration-200 md:block ${
         rightOffset ? 'left-[404px] right-[420px]' : 'left-[404px] right-[320px]'
-      } mx-auto max-w-[460px]`}
+      } mx-auto max-w-[500px]`}
     >
-      <div className="glass-pill relative flex h-12 items-center rounded-full px-4 transition focus-within:ring-2 focus-within:ring-[#6e7be2]/30">
-        {loading ? (
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-600" />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (query.trim()) {
+            void runAreaCompareSearch(query);
+          }
+        }}
+        className="glass-pill relative flex h-12 items-center gap-1 rounded-full pl-4 pr-2 transition focus-within:ring-2 focus-within:ring-[#6e7be2]/30"
+      >
+        {loading || areaLoading ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#6e7be2]" />
         ) : (
           <Search className="h-4 w-4 shrink-0 text-slate-400" />
         )}
         <input
           type="text"
           value={query}
-          onFocus={() => results.length > 0 && setOpen(true)}
+          onFocus={() => {
+            if (results.length > 0 || searchPins.length > 0) setOpen(true);
+          }}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={
             googleReady
-              ? 'Googleマップからスポット・お店を検索して追加…'
-              : '地図からスポットを検索して追加…（例: 横浜赤レンガ）'
+              ? '店舗名・スポット検索（Enterで表示エリアを比較）'
+              : '地図からスポットを検索して追加…'
           }
-          className="h-full flex-1 bg-transparent px-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          className="h-full min-w-0 flex-1 bg-transparent px-2 text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none"
         />
+
         {query && (
           <button
             type="button"
@@ -148,11 +221,148 @@ export function MapSearchBar({
             <X className="h-3.5 w-3.5" />
           </button>
         )}
-      </div>
 
-      {open && results.length > 0 && (
+        {googleReady && (
+          <button
+            type="button"
+            onClick={() => setStrictArea((v) => !v)}
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-bold transition ${
+              strictArea
+                ? 'bg-[#edeafd] text-[#5452a3] ring-1 ring-[#d6cffb]'
+                : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+            }`}
+            title={
+              strictArea
+                ? '現在表示しているエリア内を優先検索中（クリックで全国検索）'
+                : '全国から検索中（クリックで表示エリア優先）'
+            }
+          >
+            <Compass className="h-3 w-3" />
+            {strictArea ? 'エリア優先' : '全国'}
+          </button>
+        )}
+      </form>
+
+      {/* Floating "Search This Area" pill after user pans/zooms */}
+      {googleReady && activeAreaQuery && needsAreaRefresh && !open && (
+        <div className="mt-2 flex justify-center animate-popover-in">
+          <button
+            type="button"
+            disabled={areaLoading}
+            onClick={() => void runAreaCompareSearch(activeAreaQuery)}
+            className="glass-pill inline-flex items-center gap-1.5 rounded-full bg-white/95 px-4 py-1.5 text-xs font-bold text-[#df5a90] ring-1 ring-[#f3bfd4] transition hover:bg-[#fff4f8]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${areaLoading ? 'animate-spin' : ''}`} />
+            このエリアで「{activeAreaQuery}」を再検索
+          </button>
+        </div>
+      )}
+
+      {/* Multi-Branch Comparison List (A, B, C...) */}
+      {showComparisonList && searchPins.length > 0 && open && (
         <div className="glass-panel-strong mt-2 overflow-hidden rounded-2xl p-1.5 animate-popover-in">
-          <div className="thin-scroll max-h-72 overflow-y-auto">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 text-[11px]">
+            <div className="min-w-0">
+              <span className="font-bold text-[#8f2d56]">
+                「{activeAreaQuery}」の店舗を {searchPins.length}件 地図で比較中
+              </span>
+              {expandedBeyondView && (
+                <span className="ml-1.5 rounded-full bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-700">
+                  表示範囲外も含む
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClearSearchPins();
+                setOpen(false);
+              }}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-200"
+            >
+              <X className="h-3 w-3" />
+              ピンを消す
+            </button>
+          </div>
+          <div className="thin-scroll max-h-72 overflow-y-auto pt-1">
+            {searchPins.map((pin) => {
+              const hovered = pin.id === hoveredSearchPinId;
+              return (
+                <div
+                  key={pin.id}
+                  onMouseEnter={() => onHoverSearchPin(pin.id)}
+                  onMouseLeave={() => onHoverSearchPin(null)}
+                  className={`flex items-center gap-2 rounded-xl px-2.5 py-2 transition ${
+                    hovered ? 'bg-[#fff0f6] ring-1 ring-[#f2c0d6]' : 'hover:bg-[#fdf6f9]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={pickingId === pin.id}
+                    onClick={() => void handleSelectSpot(pin)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                  >
+                    <div
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold text-white shadow-sm transition ${
+                        hovered ? 'bg-[#df5a90] scale-110' : 'bg-[#eb85b0]'
+                      }`}
+                    >
+                      {pin.letter}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-bold text-slate-800">{pin.name}</span>
+                        {pin.distanceKm != null && (
+                          <span className="tabular-time shrink-0 rounded-full bg-[#fff0f6] px-1.5 py-0.5 text-[10px] font-bold text-[#c24176]">
+                            {formatDistanceLabel(pin.distanceKm)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-[10.5px] text-slate-500">{pin.address}</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pickingId === pin.id}
+                    onClick={() => void handleSelectCandidate(pin)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#f2f0fb] px-2 py-1 text-[10.5px] font-semibold text-[#555078] transition hover:bg-[#e7e3f7]"
+                    title="候補メモへ追加"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    候補
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pickingId === pin.id}
+                    onClick={() => void handleSelectSpot(pin)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#6e7be2] px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-[#5c6ad8]"
+                    title="日程へ追加"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    追加
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Autocomplete Suggestions Dropdown */}
+      {open && !showComparisonList && results.length > 0 && (
+        <div className="glass-panel-strong mt-2 overflow-hidden rounded-2xl p-1.5 animate-popover-in">
+          {googleReady && query.trim() && (
+            <button
+              type="button"
+              disabled={areaLoading}
+              onClick={() => void runAreaCompareSearch(query)}
+              className="mb-1 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#fff0f6] px-3 py-2 text-xs font-bold text-[#b83d70] ring-1 ring-[#f4c7da] transition hover:bg-[#ffe3ef]"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              「{query.trim()}」を表示エリアの地図にピン並べて比較（Enter）
+            </button>
+          )}
+          <div className="thin-scroll max-h-64 overflow-y-auto">
             {results.map((place) => (
               <div
                 key={place.id}
@@ -172,7 +382,14 @@ export function MapSearchBar({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-slate-900">{place.name}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-semibold text-slate-800">{place.name}</span>
+                      {place.distanceKm != null && (
+                        <span className="tabular-time shrink-0 rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700">
+                          {formatDistanceLabel(place.distanceKm)}
+                        </span>
+                      )}
+                    </div>
                     <div className="truncate text-[11px] text-slate-500">{place.address}</div>
                   </div>
                 </button>
@@ -180,7 +397,7 @@ export function MapSearchBar({
                   type="button"
                   disabled={pickingId === place.id}
                   onClick={() => void handleSelectCandidate(place)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-200 disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#f2f0fb] px-2 py-1 text-[11px] font-semibold text-[#555078] transition hover:bg-[#e7e3f7] disabled:opacity-50"
                   title="候補メモへ追加"
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" />
@@ -202,9 +419,9 @@ export function MapSearchBar({
         </div>
       )}
 
-      {open && !loading && query.trim().length >= 2 && results.length === 0 && (
+      {open && !showComparisonList && !loading && !areaLoading && query.trim().length >= 2 && results.length === 0 && (
         <div className="glass-panel-strong mt-2 rounded-2xl px-4 py-3 text-center text-xs text-slate-500 animate-popover-in">
-          一致するスポットが見つかりませんでした。地名や駅名で検索してみてください。
+          一致するスポットが見つかりませんでした。Enterキーでエリア一括検索も試せます。
         </div>
       )}
     </div>

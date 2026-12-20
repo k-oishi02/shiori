@@ -161,6 +161,61 @@ select {
   box-shadow: 0 2px 6px rgba(108, 99, 185, 0.22);
 }
 
+/* Temporary chain-store comparison pins (pastel rose) */
+.shiori-search-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transform-origin: bottom center;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  user-select: none;
+  font-family: var(--font-sans);
+}
+
+.shiori-search-pin:hover,
+.shiori-search-pin--active {
+  transform: scale(1.18) translateY(-4px);
+  z-index: 60 !important;
+}
+
+.shiori-search-pin-bubble {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 2.5px solid #ffffff;
+  background: #eb85b0;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgba(223, 90, 144, 0.32);
+}
+
+.shiori-search-pin--active .shiori-search-pin-bubble {
+  background: #df5a90;
+  box-shadow: 0 0 0 6px rgba(235, 133, 176, 0.35), 0 10px 22px rgba(223, 90, 144, 0.42);
+}
+
+.shiori-search-pin-label {
+  margin-top: 2px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 9999px;
+  background: rgba(255, 246, 250, 0.96);
+  border: 1px solid rgba(235, 133, 176, 0.45);
+  padding: 1px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #8f2d56;
+  box-shadow: 0 3px 10px rgba(223, 90, 144, 0.16);
+}
+
 @keyframes drawerSlideIn {
   from {
     opacity: 0;

@@ -1,4 +1,4 @@
-import type { GeoPoint, PlaceSearchResult } from '../types/trip';
+import type { GeoPoint, MapBoundsRect, PlaceSearchResult } from '../types/trip';
 import { inferBadgeFromGoogleTypes, isGoogleMapsLoaded } from './googleMaps';
 
 export interface GooglePlaceDetail extends PlaceSearchResult {
@@ -9,11 +9,19 @@ export interface GooglePlaceDetail extends PlaceSearchResult {
   badge?: string;
 }
 
+export interface SearchAreaOptions {
+  mapCenter?: { lat: number; lng: number };
+  mapBounds?: MapBoundsRect;
+  strictArea?: boolean;
+  map?: google.maps.Map | null;
+}
+
 interface NewAutocompleteApi {
   fetchAutocompleteSuggestions: (req: Record<string, unknown>) => Promise<{
     suggestions?: Array<{
       placePrediction?: {
         placeId?: string;
+        distanceMeters?: number;
         mainText?: { text?: string };
         secondaryText?: { text?: string };
         text?: { text?: string };
@@ -22,64 +30,109 @@ interface NewAutocompleteApi {
   }>;
 }
 
+interface NewPlaceInstance {
+  id?: string;
+  fetchFields: (req: { fields: string[] }) => Promise<void>;
+  displayName?: string;
+  formattedAddress?: string;
+  location?: google.maps.LatLng;
+  websiteURI?: string;
+  googleMapsURI?: string;
+  nationalPhoneNumber?: string;
+  types?: string[];
+}
+
 interface NewPlaceCtor {
-  new (opts: { id: string }): {
-    fetchFields: (req: { fields: string[] }) => Promise<void>;
-    displayName?: string;
-    formattedAddress?: string;
-    location?: google.maps.LatLng;
-    websiteURI?: string;
-    googleMapsURI?: string;
-    nationalPhoneNumber?: string;
-    types?: string[];
-  };
+  new (opts: { id: string }): NewPlaceInstance;
+  searchByText?: (req: Record<string, unknown>) => Promise<{ places?: NewPlaceInstance[] }>;
+}
+
+export function haversineDistanceKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h = sinLat * sinLat + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+export function formatDistanceLabel(km?: number): string {
+  if (km == null || !Number.isFinite(km)) return '';
+  if (km < 1) return `${Math.max(10, Math.round((km * 1000) / 10) * 10)}m`;
+  if (km < 10) return `${km.toFixed(1)}km`;
+  return `${Math.round(km)}km`;
 }
 
 export async function searchGooglePlaces(
   query: string,
-  mapCenter?: { lat: number; lng: number }
+  options: SearchAreaOptions = {}
 ): Promise<PlaceSearchResult[]> {
   const q = String(query || '').trim();
   if (q.length < 2 || !isGoogleMapsLoaded() || !window.google?.maps?.places) {
     return [];
   }
 
+  const { mapCenter, mapBounds, strictArea = true } = options;
   const placesNs = window.google.maps.places as unknown as {
     AutocompleteSuggestion?: NewAutocompleteApi;
     AutocompleteService?: typeof google.maps.places.AutocompleteService;
   };
 
-  // 1. Prefer Places API (New) AutocompleteSuggestion
+  // 1. Prefer Places API (New) AutocompleteSuggestion with viewport bounds + distanceMeters
   if (placesNs.AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
-    try {
+    const runNew = async (useRestriction: boolean): Promise<PlaceSearchResult[]> => {
       const req: Record<string, unknown> = {
         input: q,
         includedRegionCodes: ['jp'],
         language: 'ja',
       };
       if (mapCenter) {
-        req.locationBias = {
-          center: mapCenter,
-          radius: 50000,
-        };
+        req.origin = mapCenter;
       }
-      const { suggestions } = await placesNs.AutocompleteSuggestion.fetchAutocompleteSuggestions(req);
+      if (mapBounds) {
+        if (useRestriction) {
+          req.locationRestriction = mapBounds;
+        } else {
+          req.locationBias = mapBounds;
+        }
+      } else if (mapCenter) {
+        req.locationBias = { center: mapCenter, radius: 15000 };
+      }
+
+      const { suggestions } = await placesNs.AutocompleteSuggestion!.fetchAutocompleteSuggestions(req);
       const parsed: PlaceSearchResult[] = [];
       (suggestions || []).slice(0, 8).forEach((s) => {
         const pred = s.placePrediction;
         if (!pred?.placeId) return;
         const name = pred.mainText?.text || pred.text?.text || q;
         const address = pred.secondaryText?.text || pred.text?.text || '';
+        const distanceKm =
+          typeof pred.distanceMeters === 'number' ? pred.distanceMeters / 1000 : undefined;
         parsed.push({
           id: `gplace:${pred.placeId}`,
+          placeId: pred.placeId,
           name,
           address,
           lat: mapCenter?.lat ?? 35.4581,
           lng: mapCenter?.lng ?? 139.6368,
+          distanceKm,
           source: 'gsi',
         });
       });
-      if (parsed.length > 0) return parsed;
+      return parsed.sort((a, b) => (a.distanceKm ?? 99999) - (b.distanceKm ?? 99999));
+    };
+
+    try {
+      const restricted = await runNew(Boolean(strictArea && mapBounds));
+      if (restricted.length > 0) return restricted;
+      if (strictArea && mapBounds) {
+        const biased = await runNew(false);
+        if (biased.length > 0) return biased;
+      }
     } catch {
       // Fall through to Classic AutocompleteService
     }
@@ -90,32 +143,38 @@ export async function searchGooglePlaces(
     try {
       const svc = new placesNs.AutocompleteService();
       const response = await new Promise<google.maps.places.AutocompletePrediction[]>((resolve) => {
-        svc.getPlacePredictions(
-          {
-            input: q,
-            componentRestrictions: { country: 'jp' },
-            ...(mapCenter
-              ? {
-                  location: new window.google!.maps.LatLng(mapCenter.lat, mapCenter.lng),
-                  radius: 50000,
-                }
-              : {}),
-          },
-          (preds, status) => {
-            if (status === window.google!.maps.places.PlacesServiceStatus.OK && preds) {
-              resolve(preds);
-            } else {
-              resolve([]);
-            }
+        const req: google.maps.places.AutocompletionRequest = {
+          input: q,
+          componentRestrictions: { country: 'jp' },
+        };
+        if (mapCenter) {
+          req.origin = new window.google!.maps.LatLng(mapCenter.lat, mapCenter.lng);
+        }
+        if (mapBounds) {
+          req.locationBias = mapBounds;
+        } else if (mapCenter) {
+          req.locationBias = {
+            center: mapCenter,
+            radius: 15000,
+          };
+        }
+        svc.getPlacePredictions(req, (preds, status) => {
+          if (status === window.google!.maps.places.PlacesServiceStatus.OK && preds) {
+            resolve(preds);
+          } else {
+            resolve([]);
           }
-        );
+        });
       });
       return response.slice(0, 8).map((pred) => ({
         id: `gplace:${pred.place_id}`,
+        placeId: pred.place_id,
         name: pred.structured_formatting?.main_text || pred.description,
         address: pred.structured_formatting?.secondary_text || pred.description,
         lat: mapCenter?.lat ?? 35.4581,
         lng: mapCenter?.lng ?? 139.6368,
+        distanceKm:
+          typeof pred.distance_meters === 'number' ? pred.distance_meters / 1000 : undefined,
         source: 'gsi',
       }));
     } catch {
@@ -124,6 +183,141 @@ export async function searchGooglePlaces(
   }
 
   return [];
+}
+
+/**
+ * Multi-branch area search for comparing chain stores / candidates directly on the map.
+ * Uses Pro-tier fields only (5,000 free calls/month) to stay cost-safe.
+ */
+export async function searchGooglePlacesInArea(
+  query: string,
+  options: SearchAreaOptions = {}
+): Promise<{ results: GooglePlaceDetail[]; expandedBeyondView: boolean }> {
+  const q = String(query || '').trim();
+  if (q.length < 1 || !isGoogleMapsLoaded() || !window.google?.maps?.places) {
+    return { results: [], expandedBeyondView: false };
+  }
+
+  const { mapCenter, mapBounds, strictArea = true, map } = options;
+  const placesNs = window.google.maps.places as unknown as {
+    Place?: NewPlaceCtor;
+    PlacesService?: typeof google.maps.places.PlacesService;
+  };
+
+  const sortWithDistance = (items: GooglePlaceDetail[]) =>
+    items
+      .map((item) => ({
+        ...item,
+        distanceKm: mapCenter
+          ? haversineDistanceKm(mapCenter, { lat: item.lat, lng: item.lng })
+          : item.distanceKm,
+      }))
+      .sort((a, b) => (a.distanceKm ?? 99999) - (b.distanceKm ?? 99999));
+
+  // 1. Places API (New) Place.searchByText
+  if (placesNs.Place?.searchByText) {
+    const runSearchByText = async (useRestriction: boolean): Promise<GooglePlaceDetail[]> => {
+      const req: Record<string, unknown> = {
+        textQuery: q,
+        fields: ['id', 'displayName', 'formattedAddress', 'location', 'googleMapsURI', 'types'],
+        language: 'ja',
+        region: 'jp',
+        maxResultCount: 12,
+      };
+      if (mapBounds) {
+        if (useRestriction) {
+          req.locationRestriction = mapBounds;
+        } else {
+          req.locationBias = mapBounds;
+        }
+      } else if (mapCenter) {
+        req.locationBias = { center: mapCenter, radius: 15000 };
+      }
+
+      const { places } = await placesNs.Place!.searchByText!(req);
+      const out: GooglePlaceDetail[] = [];
+      (places || []).forEach((p, idx) => {
+        if (!p.location) return;
+        const lat = p.location.lat();
+        const lng = p.location.lng();
+        const pid = p.id || `txt-${idx}-${lat.toFixed(5)}-${lng.toFixed(5)}`;
+        out.push({
+          id: `gplace:${pid}`,
+          placeId: pid,
+          name: p.displayName || q,
+          address: String(p.formattedAddress || '').replace(/^日本、\s*/, ''),
+          lat,
+          lng,
+          googleMapsUrl:
+            p.googleMapsURI ||
+            `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}&query_place_id=${encodeURIComponent(pid)}`,
+          badge: inferBadgeFromGoogleTypes(p.types || []),
+          source: 'gsi',
+        });
+      });
+      return sortWithDistance(out);
+    };
+
+    try {
+      const first = await runSearchByText(Boolean(strictArea && mapBounds));
+      if (first.length > 0) {
+        return { results: first, expandedBeyondView: false };
+      }
+      if (strictArea && mapBounds) {
+        const expanded = await runSearchByText(false);
+        return { results: expanded, expandedBeyondView: expanded.length > 0 };
+      }
+      return { results: [], expandedBeyondView: false };
+    } catch {
+      // Fall through to Classic TextSearch
+    }
+  }
+
+  // 2. Classic PlacesService.textSearch fallback
+  if (placesNs.PlacesService) {
+    try {
+      const service = new placesNs.PlacesService(map || document.createElement('div'));
+      const res = await new Promise<google.maps.places.PlaceResult[]>((resolve) => {
+        service.textSearch(
+          {
+            query: q,
+            language: 'ja',
+            ...(mapBounds ? { bounds: mapBounds } : {}),
+          },
+          (items, status) => {
+            if (status === window.google!.maps.places.PlacesServiceStatus.OK && items) {
+              resolve(items);
+            } else {
+              resolve([]);
+            }
+          }
+        );
+      });
+      const out: GooglePlaceDetail[] = [];
+      res.slice(0, 12).forEach((item, idx) => {
+        if (!item.geometry?.location) return;
+        const lat = item.geometry.location.lat();
+        const lng = item.geometry.location.lng();
+        const pid = item.place_id || `ctxt-${idx}-${lat.toFixed(5)}-${lng.toFixed(5)}`;
+        out.push({
+          id: `gplace:${pid}`,
+          placeId: pid,
+          name: item.name || q,
+          address: String(item.formatted_address || '').replace(/^日本、\s*/, ''),
+          lat,
+          lng,
+          googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}&query_place_id=${encodeURIComponent(pid)}`,
+          badge: inferBadgeFromGoogleTypes(item.types || []),
+          source: 'gsi',
+        });
+      });
+      return { results: sortWithDistance(out), expandedBeyondView: false };
+    } catch {
+      return { results: [], expandedBeyondView: false };
+    }
+  }
+
+  return { results: [], expandedBeyondView: false };
 }
 
 export async function fetchGooglePlaceDetails(
@@ -161,7 +355,7 @@ export async function fetchGooglePlaceDetails(
           id: `gplace:${placeId}`,
           placeId,
           name: place.displayName || '選択したスポット',
-          address: place.formattedAddress || '',
+          address: String(place.formattedAddress || '').replace(/^日本、\s*/, ''),
           lat,
           lng,
           website: place.websiteURI || undefined,
@@ -213,7 +407,7 @@ export async function fetchGooglePlaceDetails(
           id: `gplace:${placeId}`,
           placeId,
           name: res.name || '選択したスポット',
-          address: res.formatted_address || '',
+          address: String(res.formatted_address || '').replace(/^日本、\s*/, ''),
           lat,
           lng,
           website: res.website || undefined,

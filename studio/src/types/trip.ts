@@ -300,6 +300,18 @@ export interface GeoPoint {
   source: 'url' | 'seed' | 'cache' | 'gsi' | 'nominatim' | 'manual' | 'google';
 }
 
+export interface MapBoundsRect {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+}
+
+export interface MapViewport {
+  center: { lat: number; lng: number };
+  bounds?: MapBoundsRect;
+}
+
 export interface PlaceSearchResult {
   id: string;
   name: string;
@@ -307,6 +319,8 @@ export interface PlaceSearchResult {
   lat: number;
   lng: number;
   source: 'gsi' | 'nominatim' | 'seed';
+  distanceKm?: number;
+  placeId?: string;
 }
 
 export interface AdminSession {

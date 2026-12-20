@@ -7,6 +7,7 @@ import {
   type DistributionRecord,
   type GeoPoint,
   type KnownMember,
+  type MapViewport,
   type PlaceSearchResult,
   type Planning,
   type PublishHistoryEntry,
@@ -23,9 +24,13 @@ import {
   migrateTripToV2,
 } from '../lib/tripSchema';
 import { geocodeCard, reverseGeocode, saveManualGeoPoint } from '../lib/geocoder';
-import type { GooglePlaceDetail } from '../lib/googlePlaces';
+import {
+  fetchGooglePlaceDetails,
+  haversineDistanceKm,
+  type GooglePlaceDetail,
+} from '../lib/googlePlaces';
 import { saveOrPublishTrip } from '../lib/firestoreAdmin';
-import { GoogleMapCanvas } from './GoogleMapCanvas';
+import { GoogleMapCanvas, type SearchPinItem } from './GoogleMapCanvas';
 import { MapSearchBar } from './MapSearchBar';
 import { ItinerarySheet } from './ItinerarySheet';
 import { SpotDrawer } from './SpotDrawer';
@@ -85,10 +90,54 @@ export function StudioWorkspace({
   const [addMode, setAddMode] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [googleReady, setGoogleReady] = useState(false);
-  const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number }>({
-    lat: 35.4581,
-    lng: 139.6368,
+  const [viewport, setViewport] = useState<MapViewport>({
+    center: { lat: 35.4581, lng: 139.6368 },
   });
+  const [searchPins, setSearchPins] = useState<SearchPinItem[]>([]);
+  const [hoveredSearchPinId, setHoveredSearchPinId] = useState<string | null>(null);
+  const [activeAreaQuery, setActiveAreaQuery] = useState('');
+  const [expandedBeyondView, setExpandedBeyondView] = useState(false);
+  const [lastSearchCenter, setLastSearchCenter] = useState<{ lat: number; lng: number } | null>(null);
+
+  const needsAreaRefresh = Boolean(
+    activeAreaQuery &&
+      lastSearchCenter &&
+      haversineDistanceKm(viewport.center, lastSearchCenter) > 0.4
+  );
+
+  const handleClearSearchPins = useCallback(() => {
+    setSearchPins([]);
+    setHoveredSearchPinId(null);
+    setActiveAreaQuery('');
+    setExpandedBeyondView(false);
+    setLastSearchCenter(null);
+  }, []);
+
+  const handleAreaSearchResults = useCallback(
+    (query: string, results: GooglePlaceDetail[], expanded: boolean) => {
+      const letters = 'ABCDEFGHIJKL';
+      const pins: SearchPinItem[] = results.slice(0, 12).map((item, idx) => ({
+        ...item,
+        letter: letters[idx] || String(idx + 1),
+      }));
+      setSearchPins(pins);
+      setHoveredSearchPinId(null);
+      setActiveAreaQuery(query);
+      setExpandedBeyondView(expanded);
+      setLastSearchCenter(viewport.center);
+      if (pins.length === 0) {
+        onNotify(`「${query}」の店舗が周辺で見つかりませんでした。`, 'info');
+      } else {
+        onNotify(
+          expanded
+            ? `表示範囲内に無かったため、周辺も含め ${pins.length}件 を表示しました。`
+            : `「${query}」の店舗を ${pins.length}件 地図上に表示しました。`,
+          'success'
+        );
+      }
+    },
+    [viewport.center, onNotify]
+  );
 
   const [geoByCardId, setGeoByCardId] = useState<Record<string, GeoPoint>>({});
   const [geocodingCardId, setGeocodingCardId] = useState<string | null>(null);
@@ -243,11 +292,12 @@ export function StudioWorkspace({
       } else if (e.key === 'Escape') {
         setSelectedCardId(null);
         setAddMode(false);
+        handleClearSearchPins();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, handleClearSearchPins]);
 
   const updateActiveDayCards = (nextCards: TripCard[], pushUndo = true) => {
     commitChange(
@@ -427,16 +477,34 @@ export function StudioWorkspace({
         atmosphere={atmosphere}
         rightDrawerOpen={Boolean(selectedCard)}
         addMode={addMode}
+        searchPins={searchPins}
+        hoveredSearchPinId={hoveredSearchPinId}
+        onHoverSearchPin={setHoveredSearchPinId}
         onToggleAddMode={() => setAddMode((v) => !v)}
         onSelectCard={(id) => setSelectedCardId(id)}
         onMapClickAdd={(lat, lng) => void handleMapClickAdd(lat, lng)}
         onAddPoiSpot={(detail) => {
           setAddMode(false);
-          handleAddSpotFromPlace(detail);
+          void (async () => {
+            const enriched =
+              !detail.website && !detail.phone && detail.placeId
+                ? (await fetchGooglePlaceDetails(detail.placeId)) || detail
+                : detail;
+            handleAddSpotFromPlace(enriched);
+            handleClearSearchPins();
+          })();
         }}
-        onAddPoiCandidate={handleAddCandidateFromPlace}
+        onAddPoiCandidate={(detail) => {
+          void (async () => {
+            const enriched =
+              !detail.website && !detail.phone && detail.placeId
+                ? (await fetchGooglePlaceDetails(detail.placeId)) || detail
+                : detail;
+            handleAddCandidateFromPlace(enriched);
+          })();
+        }}
         onGoogleReadyChange={setGoogleReady}
-        onMapCenterChange={setMapCenter}
+        onViewportChange={setViewport}
         focusTrigger={focusTrigger}
       />
 
@@ -565,7 +633,15 @@ export function StudioWorkspace({
       <MapSearchBar
         rightOffset={Boolean(selectedCard)}
         googleReady={googleReady}
-        mapCenter={mapCenter}
+        viewport={viewport}
+        searchPins={searchPins}
+        hoveredSearchPinId={hoveredSearchPinId}
+        activeAreaQuery={activeAreaQuery}
+        expandedBeyondView={expandedBeyondView}
+        needsAreaRefresh={needsAreaRefresh}
+        onAreaSearchResults={handleAreaSearchResults}
+        onClearSearchPins={handleClearSearchPins}
+        onHoverSearchPin={setHoveredSearchPinId}
         onAddSpot={handleAddSpotFromPlace}
         onAddCandidate={handleAddCandidateFromPlace}
       />

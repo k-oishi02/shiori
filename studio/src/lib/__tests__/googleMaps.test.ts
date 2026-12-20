@@ -6,6 +6,7 @@ import {
   saveGoogleMapsApiKey,
   SHIORI_PALE_MAP_STYLES,
 } from '../googleMaps';
+import { formatDistanceLabel, haversineDistanceKm } from '../googlePlaces';
 
 describe('googleMaps helpers', () => {
   beforeEach(() => {
@@ -40,5 +41,18 @@ describe('googleMaps helpers', () => {
   it('provides non-empty pale editorial map styles', () => {
     expect(SHIORI_PALE_MAP_STYLES.length).toBeGreaterThan(5);
     expect(SHIORI_PALE_MAP_STYLES.some((s) => s.featureType === 'water')).toBe(true);
+  });
+
+  it('computes haversine distance and formats distance pills', () => {
+    const km = haversineDistanceKm(
+      { lat: 35.4524, lng: 139.6429 }, // Akarenga
+      { lat: 35.4519, lng: 139.6479 } // Osanbashi
+    );
+    expect(km).toBeGreaterThan(0.3);
+    expect(km).toBeLessThan(0.7);
+    expect(formatDistanceLabel(0.45)).toBe('450m');
+    expect(formatDistanceLabel(2.34)).toBe('2.3km');
+    expect(formatDistanceLabel(18.7)).toBe('19km');
+    expect(formatDistanceLabel(undefined)).toBe('');
   });
 });
