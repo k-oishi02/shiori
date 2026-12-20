@@ -158,29 +158,29 @@ describe('SHIORI Atmosphere & Typography Cards Experience', () => {
     assert.ok(nightInkMatch, 'night atmosphere must define hex --sh-ink');
     assert.notEqual(nightInkMatch[1].toLowerCase(), '#f8fafc', 'night atmosphere --sh-ink must not be light text');
     assert.notEqual(nightInkMatch[1].toLowerCase(), '#ffffff', 'night atmosphere --sh-ink must not be white text');
-    assert.match(nightBlockMatch[1], /--sh-surface:\s*#ffffff\s*!important/i, 'night atmosphere must use light surface');
+    assert.match(nightBlockMatch[1], /--sh-surface:\s*#ffffff(?:\s*!important)?/i, 'night atmosphere must use light surface');
     assert.doesNotMatch(css, /html\[data-shiori-atmosphere="night"\]\s+\.j-card-ttl/, 'night atmosphere must not force white card title text');
 
     // 1. Seamless road-trip timeline connection
-    assert.match(css, /\.v2-travel-hint::before[\s\S]*?left:\s*-25px\s*!important/, 'Travel hint must align on -25px track');
-    assert.match(css, /\.j-card:not\(\.checklist-card\):not\(\.expense-card\)::after[\s\S]*?left:\s*-25px\s*!important/, 'Card timeline must align on -25px track');
+    assert.match(css, /\.v2-travel-hint::before[\s\S]*?left:\s*-25px(?:\s*!important)?/, 'Travel hint must align on -25px track');
+    assert.match(css, /\.j-card:not\(\.checklist-card\):not\(\.expense-card\)::after[\s\S]*?left:\s*-25px(?:\s*!important)?/, 'Card timeline must align on -25px track');
 
     // 2. Pure typography (no pill frames on numbers or badges)
-    assert.match(css, /\.j-card-num-inline[\s\S]*?background:\s*transparent\s*!important/, 'Spot number must not have background box');
-    assert.match(css, /\.j-card-cat[\s\S]*?background:\s*transparent\s*!important/, 'Category badge must not have pill frame');
+    assert.match(css, /\.j-card-num-inline[\s\S]*?background:\s*transparent(?:\s*!important)?/, 'Spot number must not have background box');
+    assert.match(css, /\.j-card-cat[\s\S]*?background:\s*transparent(?:\s*!important)?/, 'Category badge must not have pill frame');
 
     // 3. Architectural button styles (clean 8px/9px radii)
-    assert.match(css, /\.j-btn\.primary[\s\S]*?border-radius:\s*9px\s*!important/, 'Primary button must use crisp architectural radius');
-    assert.match(css, /\.j-btn:not\(\.primary\)[\s\S]*?border-radius:\s*8px\s*!important/, 'Secondary button must use crisp architectural radius');
+    assert.match(css, /\.j-btn\.primary[\s\S]*?border-radius:\s*9px(?:\s*!important)?/, 'Primary button must use crisp architectural radius');
+    assert.match(css, /\.j-btn:not\(\.primary\)[\s\S]*?border-radius:\s*8px(?:\s*!important)?/, 'Secondary button must use crisp architectural radius');
 
     // 4. Second-tab and expense breathing room
-    assert.match(css, /\.expense-card[\s\S]*?padding:\s*24px 22px\s*!important/, 'Expense card must have generous padding');
-    assert.match(css, /\.share-room-panel[\s\S]*?padding:\s*20px 22px\s*!important/, 'Share room panel must have generous padding');
-    assert.match(css, /\.talk-header[\s\S]*?padding:\s*(20px 0 18px|24px 0 20px)\s*!important/, 'Discussion header must have generous breathing room');
+    assert.match(css, /\.expense-card[\s\S]*?padding:\s*24px 22px(?:\s*!important)?/, 'Expense card must have generous padding');
+    assert.match(css, /\.share-room-panel[\s\S]*?padding:\s*20px 22px(?:\s*!important)?/, 'Share room panel must have generous padding');
+    assert.match(css, /\.talk-header[\s\S]*?padding:\s*(20px 0 18px|24px 0 20px)(?:\s*!important)?/, 'Discussion header must have generous breathing room');
 
     // 5. Full-bleed sticky navigation bar with generous vertical whitespace
-    assert.match(css, /\.j-nav-sticky[\s\S]*?margin-left:\s*-20px\s*!important/, 'Sticky nav bar must extend full bleed to edges');
-    assert.match(css, /\.j-nav-sticky[\s\S]*?padding:\s*12px 20px\s*!important/, 'Sticky nav bar must provide generous vertical breathing room');
+    assert.match(css, /\.j-nav-sticky[\s\S]*?margin-left:\s*-20px(?:\s*!important)?/, 'Sticky nav bar must extend full bleed to edges');
+    assert.match(css, /\.j-nav-sticky[\s\S]*?padding:\s*12px 20px(?:\s*!important)?/, 'Sticky nav bar must provide generous vertical breathing room');
   });
 
   it('always renders primary 地図 button in .j-card-summary even when preferredMapUrl returns non-https scheme or window helpers are absent', () => {

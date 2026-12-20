@@ -9,32 +9,40 @@
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="images/shiori-icon-v2.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="images/shiori-icon-v2-180.png">
-    <link rel="stylesheet" href="src/participant-v2.css?v=412">
-    <link rel="stylesheet" href="src/recap.css?v=412">
-    <link rel="stylesheet" href="src/enhancements.css?v=412">
-    <link rel="stylesheet" href="src/discussion.css?v=412">
-    <link rel="stylesheet" href="src/theme-v31.css?v=412">
-    <link rel="stylesheet" href="src/design-v31.css?v=412">
-    <link rel="stylesheet" href="src/expressive-v32.css?v=413">
+    <link rel="stylesheet" href="src/participant-v2.css?v=420">
+    <link rel="stylesheet" href="src/recap.css?v=420">
+    <link rel="stylesheet" href="src/enhancements.css?v=420">
+    <link rel="stylesheet" href="src/discussion.css?v=420">
+    <link rel="stylesheet" href="src/theme-v31.css?v=420">
+    <link rel="stylesheet" href="src/design-v31.css?v=420">
+    <link rel="stylesheet" href="src/expressive-v32.css?v=420">
 
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        html { scroll-behavior: smooth; }
-        body { line-height: 1.7; padding-bottom: 72px; overflow-x: hidden; }
-        a { text-decoration: none; color: inherit; }
-        .l-container { width: 100%; max-width: 680px; margin: 0 auto; padding: 0 20px; position: relative; }
-        .j-tab-panel { display: none !important; touch-action: pan-y; }
-        .j-tab-panel.active { display: block !important; animation: fadeIn 0.22s ease; }
+        @layer reset, legacy, tokens, base, components, expressive, themes, utilities;
+
+        @layer reset {
+            * { box-sizing: border-box; margin: 0; padding: 0; }
+            html { scroll-behavior: smooth; }
+            body { line-height: 1.7; padding-bottom: 72px; overflow-x: hidden; }
+            a { text-decoration: none; color: inherit; }
+            .l-container { width: 100%; max-width: 680px; margin: 0 auto; padding: 0 20px; position: relative; }
+            .portal-overlay, .welcome-overlay { display: none; position: fixed; inset: 0; z-index: 9999; overflow-y: auto; }
+            .welcome-overlay { z-index: 10000; }
+            .portal-overlay.active, .welcome-overlay.active { display: block; }
+            .portal-inner, .welcome-inner { max-width: 540px; margin: 0 auto; padding: 56px 20px 80px; }
+            .portal-cards { display: flex; flex-direction: column; gap: 16px; }
+            .j-app-icon { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+            .update-prompt { display: none; position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 12px 20px; z-index: 11000; gap: 12px; align-items: center; border-radius: 999px; background: var(--sh-ink); color: var(--sh-surface); box-shadow: 0 12px 32px rgba(0,0,0,0.28); font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+            .update-prompt.active { display: flex; }
+            .update-prompt button { background: var(--sh-accent); border: 0; border-radius: 999px; color: var(--sh-on-accent); padding: 6px 14px; font-size: 0.72rem; font-weight: 700; cursor: pointer; }
+        }
+
         @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
-        .portal-overlay, .welcome-overlay { display: none; position: fixed; inset: 0; z-index: 9999; overflow-y: auto; }
-        .welcome-overlay { z-index: 10000; }
-        .portal-overlay.active, .welcome-overlay.active { display: block; }
-        .portal-inner, .welcome-inner { max-width: 540px; margin: 0 auto; padding: 56px 20px 80px; }
-        .portal-cards { display: flex; flex-direction: column; gap: 16px; }
-        .j-app-icon { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; flex-shrink: 0; display: inline-block; vertical-align: middle; }
-        .update-prompt { display: none; position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 12px 20px; z-index: 11000; gap: 12px; align-items: center; border-radius: 999px; background: var(--sh-ink); color: var(--sh-surface); box-shadow: 0 12px 32px rgba(0,0,0,0.28); font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
-        .update-prompt.active { display: flex; }
-        .update-prompt button { background: var(--sh-accent); border: 0; border-radius: 999px; color: var(--sh-on-accent); padding: 6px 14px; font-size: 0.72rem; font-weight: 700; cursor: pointer; }
+
+        @layer utilities {
+            .j-tab-panel { display: none !important; touch-action: pan-y; }
+            .j-tab-panel.active { display: block !important; animation: fadeIn 0.22s ease; }
+        }
     </style>
 </head>
 <body>
