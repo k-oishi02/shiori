@@ -157,6 +157,7 @@ export interface CardTransit {
   departureTime?: string;
   arrivalTime?: string;
   gate?: string;
+  arrivalGate?: string;
   seat?: string;
   bookingRef?: string;
   bookingStatus?: ReservationStatus;
@@ -173,6 +174,8 @@ export interface TransitModeMeta {
   arrivalPlaceholder: string;
   gateLabel: string;
   gatePlaceholder: string;
+  arrivalGateLabel: string;
+  arrivalGatePlaceholder: string;
   seatLabel: string;
   seatPlaceholder: string;
   cardClass: string;
@@ -193,6 +196,8 @@ export const TRANSIT_MODE_META: Record<TransitMode, TransitModeMeta> = {
     arrivalPlaceholder: '例: 横浜駅',
     gateLabel: 'ホーム / 番線',
     gatePlaceholder: '例: 16番線ホーム',
+    arrivalGateLabel: '到着ホーム / 出口',
+    arrivalGatePlaceholder: '例: 中央北口',
     seatLabel: '号車・座席',
     seatPlaceholder: '例: 7号車 12A',
     cardClass: 'border-emerald-200/90 bg-emerald-50/85',
@@ -209,8 +214,10 @@ export const TRANSIT_MODE_META: Record<TransitMode, TransitModeMeta> = {
     carrierPlaceholder: '例: JAL / ANA',
     departurePlaceholder: '例: 羽田空港 (HND)',
     arrivalPlaceholder: '例: 函館空港 (HKD)',
-    gateLabel: 'ターミナル / ゲート',
+    gateLabel: '出発ターミナル / ゲート',
     gatePlaceholder: '例: 第1ターミナル 14番',
+    arrivalGateLabel: '到着ターミナル / 出口',
+    arrivalGatePlaceholder: '例: 国内線ターミナル 1F到着',
     seatLabel: '座席',
     seatPlaceholder: '例: 22A（窓側）',
     cardClass: 'border-sky-200/90 bg-sky-50/85',
@@ -229,6 +236,8 @@ export const TRANSIT_MODE_META: Record<TransitMode, TransitModeMeta> = {
     arrivalPlaceholder: '例: 函館駅前',
     gateLabel: 'のりば / プラットフォーム',
     gatePlaceholder: '例: 3番のりば',
+    arrivalGateLabel: '降車バス停',
+    arrivalGatePlaceholder: '例: 函館駅前 1番おりば',
     seatLabel: '座席',
     seatPlaceholder: '例: 4C / 自由席',
     cardClass: 'border-amber-200/90 bg-amber-50/85',
@@ -247,6 +256,8 @@ export const TRANSIT_MODE_META: Record<TransitMode, TransitModeMeta> = {
     arrivalPlaceholder: '例: 竹芝客船ターミナル',
     gateLabel: 'ターミナル / 桟橋',
     gatePlaceholder: '例: A岸壁 / 1番桟橋',
+    arrivalGateLabel: '到着ターミナル / 桟橋',
+    arrivalGatePlaceholder: '例: 竹芝桟橋 1F',
     seatLabel: '船室 / 席',
     seatPlaceholder: '例: 特2等 / 甲板',
     cardClass: 'border-cyan-200/90 bg-cyan-50/85',
@@ -265,6 +276,8 @@ export const TRANSIT_MODE_META: Record<TransitMode, TransitModeMeta> = {
     arrivalPlaceholder: '例: 赤レンガ倉庫駐車場',
     gateLabel: '駐車場 / IC',
     gatePlaceholder: '例: みなとみらい出口',
+    arrivalGateLabel: '到着駐車場 / 出口',
+    arrivalGatePlaceholder: '例: 第1駐車場',
     seatLabel: '車両 / 同乗',
     seatPlaceholder: '例: 1号車（6名）',
     cardClass: 'border-indigo-200/90 bg-indigo-50/85',
@@ -283,6 +296,8 @@ export const TRANSIT_MODE_META: Record<TransitMode, TransitModeMeta> = {
     arrivalPlaceholder: '例: 横浜大さん橋',
     gateLabel: '出口 / 目印',
     gatePlaceholder: '例: 海沿い遊歩道',
+    arrivalGateLabel: '到着目印',
+    arrivalGatePlaceholder: '例: 正面エントランス',
     seatLabel: '備考',
     seatPlaceholder: '例: 景観ルート',
     cardClass: 'border-slate-200/90 bg-slate-50/90',

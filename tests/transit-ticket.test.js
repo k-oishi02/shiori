@@ -189,14 +189,26 @@ describe('Between-spot Transit Ticket (TRAIN / AIRPLANE / BUS / FERRY)', () => {
     assert.match(reqHtml, /要予約/);
 
     const bookedHtml = renderTransitTicketHtml(
-      { transit: { mode: 'TRAIN', serviceName: '北斗13号', bookingRef: 'EX-1234' } },
+      {
+        transit: {
+          mode: 'AIRPLANE',
+          serviceName: 'GK101',
+          gate: '第3ターミナル（LCC）',
+          arrivalGate: '国内線旅客ターミナル',
+          bookingRef: 'EX-1234',
+        },
+      },
       1,
-      28,
+      85,
       '',
       '',
       escapeHtml
     );
     assert.match(bookedHtml, /v2-booking-pill is-booked/);
     assert.match(bookedHtml, /予約済/);
+    assert.match(bookedHtml, /出発ターミナル/);
+    assert.match(bookedHtml, /第3ターミナル（LCC）/);
+    assert.match(bookedHtml, /到着ターミナル/);
+    assert.match(bookedHtml, /国内線旅客ターミナル/);
   });
 });

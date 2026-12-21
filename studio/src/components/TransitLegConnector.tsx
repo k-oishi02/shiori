@@ -6,11 +6,14 @@ import {
   Check,
   Clock,
   Footprints,
+  Loader2,
   Pencil,
   Plane,
   Plus,
   Route,
+  Search,
   Ship,
+  Sparkles,
   Ticket,
   TrainFront,
   Trash2,
@@ -20,6 +23,7 @@ import {
   TRANSIT_MODE_LIST,
   TRANSIT_MODE_META,
   type CardTransit,
+  type GeoPoint,
   type ReservationStatus,
   type TransitMode,
   type TripCard,
@@ -27,14 +31,22 @@ import {
 import {
   formatRouteDistance,
   formatRouteDuration,
+  searchLegRoutes,
+  type LegRouteCandidate,
   type RouteLegResult,
 } from '../lib/googleRoutes';
 import {
   cleanTransit,
   computeTransitDurationMinutes,
+  formatMinute,
+  parseTimeRange,
   resolveTransitBookingStatus,
   suggestContextualTransit,
 } from '../lib/tripSchema';
+import {
+  formatMatchedAirlineLabel,
+  suggestAirportTerminals,
+} from '../lib/airportTerminals';
 
 const BOOKING_STATUS_OPTIONS: Array<{ value: ReservationStatus; label: string; activeClass: string }> = [
   { value: 'none', label: '予約不要', activeClass: 'bg-slate-600 text-white ring-slate-600' },
@@ -109,6 +121,7 @@ export function TransitTicketCard({
   );
   const details = [
     transit.gate ? `${meta.gateLabel}: ${transit.gate}` : '',
+    transit.arrivalGate ? `${meta.arrivalGateLabel}: ${transit.arrivalGate}` : '',
     transit.seat ? `${meta.seatLabel}: ${transit.seat}` : '',
     transit.bookingRef ? `予約番号: ${transit.bookingRef}` : '',
   ].filter(Boolean);
@@ -282,6 +295,16 @@ export function TransitEditorForm({
   const currentBookingStatus = resolveTransitBookingStatus(draft);
   const hasValidArrivalTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.arrivalTime || '');
 
+  const terminalHint =
+    draft.mode === 'AIRPLANE'
+      ? suggestAirportTerminals({
+          departure: draft.departure || previousCardTitle,
+          arrival: draft.arrival || currentCardTitle,
+          carrier: draft.carrier,
+          serviceName: draft.serviceName,
+        })
+      : null;
+
   const patch = <K extends keyof CardTransit>(key: K, value: CardTransit[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
   };
@@ -294,6 +317,16 @@ export function TransitEditorForm({
       }
       return next;
     });
+  };
+
+  const handleApplyTerminalHint = () => {
+    if (!terminalHint) return;
+    setDraft((prev) => ({
+      ...prev,
+      ...(terminalHint.departureTerminal ? { gate: terminalHint.departureTerminal } : {}),
+      ...(terminalHint.arrivalTerminal ? { arrivalGate: terminalHint.arrivalTerminal } : {}),
+      ...(!prev.note?.trim() && terminalHint.note ? { note: terminalHint.note } : {}),
+    }));
   };
 
   const handleSave = () => {
@@ -472,7 +505,40 @@ export function TransitEditorForm({
         </label>
       )}
 
-      {/* Gate / Seat */}
+      {/* Airport Terminal Auto-Fill Helper */}
+      {terminalHint && (
+        <div className="space-y-1.5 rounded-xl border border-sky-200/90 bg-sky-50/85 p-2.5 text-[10px] text-sky-950">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-0.5 leading-relaxed">
+              <div className="font-bold text-sky-800">
+                <Sparkles className="mr-1 inline h-3 w-3 text-sky-600" />
+                ターミナル候補
+                {terminalHint.matchedAirline
+                  ? `（${formatMatchedAirlineLabel(terminalHint.matchedAirline)}）`
+                  : ''}
+              </div>
+              {terminalHint.departureTerminal && (
+                <div>出発: <strong>{terminalHint.departureTerminal}</strong></div>
+              )}
+              {terminalHint.arrivalTerminal && (
+                <div>到着: <strong>{terminalHint.arrivalTerminal}</strong></div>
+              )}
+              {terminalHint.note && (
+                <div className="text-[9.5px] text-sky-800/90">{terminalHint.note}</div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleApplyTerminalHint}
+              className="shrink-0 rounded-lg bg-sky-600 px-2 py-1 text-[10px] font-bold text-white shadow-sm transition hover:bg-sky-700"
+            >
+              ターミナル情報を自動入力
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Departure / Arrival Gates & Terminals */}
       <div className="grid grid-cols-2 gap-1.5">
         <label className="space-y-0.5 text-[10px] font-bold text-slate-500">
           <span>{meta.gateLabel}</span>
@@ -486,6 +552,21 @@ export function TransitEditorForm({
           />
         </label>
         <label className="space-y-0.5 text-[10px] font-bold text-slate-500">
+          <span>{meta.arrivalGateLabel}</span>
+          <input
+            type="text"
+            value={draft.arrivalGate || ''}
+            maxLength={80}
+            onChange={(e) => patch('arrivalGate', e.target.value)}
+            placeholder={meta.arrivalGatePlaceholder}
+            className="w-full rounded-lg bg-slate-50/70 px-2 py-1.5 text-[11px] font-medium text-slate-800 ring-1 ring-slate-200 focus:bg-white focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+          />
+        </label>
+      </div>
+
+      {/* Seat / Booking ref */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="space-y-0.5 text-[10px] font-bold text-slate-500">
           <span>{meta.seatLabel}</span>
           <input
             type="text"
@@ -496,20 +577,18 @@ export function TransitEditorForm({
             className="w-full rounded-lg bg-slate-50/70 px-2 py-1.5 text-[11px] font-medium text-slate-800 ring-1 ring-slate-200 focus:bg-white focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
           />
         </label>
+        <label className="space-y-0.5 text-[10px] font-bold text-slate-500">
+          <span>予約番号（入力で自動予約済）</span>
+          <input
+            type="text"
+            value={draft.bookingRef || ''}
+            maxLength={80}
+            onChange={(e) => handleBookingRefChange(e.target.value)}
+            placeholder="例: ABC123"
+            className="w-full rounded-lg bg-slate-50/70 px-2 py-1.5 text-[11px] font-medium text-slate-800 ring-1 ring-slate-200 focus:bg-white focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+          />
+        </label>
       </div>
-
-      {/* Booking ref & note */}
-      <label className="block space-y-0.5 text-[10px] font-bold text-slate-500">
-        <span>予約番号 / 確認コード（入力すると自動で予約済）</span>
-        <input
-          type="text"
-          value={draft.bookingRef || ''}
-          maxLength={80}
-          onChange={(e) => handleBookingRefChange(e.target.value)}
-          placeholder="例: ABC123 / EX予約番号"
-          className="w-full rounded-lg bg-slate-50/70 px-2 py-1.5 text-[11px] font-medium text-slate-800 ring-1 ring-slate-200 focus:bg-white focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
-        />
-      </label>
 
       <label className="block space-y-0.5 text-[10px] font-bold text-slate-500">
         <span>乗換・搭乗メモ</span>
@@ -563,6 +642,10 @@ export function TransitLegConnector({
   index,
   card,
   previousCard,
+  originPoint,
+  destinationPoint,
+  activeDayDate,
+  googleReady,
   computedLeg,
   onChangeTravel,
   onChangeTransit,
@@ -570,6 +653,10 @@ export function TransitLegConnector({
   index: number;
   card: TripCard;
   previousCard?: TripCard;
+  originPoint?: GeoPoint;
+  destinationPoint?: GeoPoint;
+  activeDayDate?: string;
+  googleReady?: boolean;
   computedLeg?: RouteLegResult;
   onChangeTravel: (minutes: number | undefined) => void;
   onChangeTransit: (
@@ -580,6 +667,10 @@ export function TransitLegConnector({
 }) {
   const [editing, setEditing] = useState(false);
   const [seedTransit, setSeedTransit] = useState<CardTransit | undefined>(undefined);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [candidates, setCandidates] = useState<LegRouteCandidate[]>([]);
 
   if (index === 0 && !card.transit && !editing) {
     return null;
@@ -588,6 +679,36 @@ export function TransitLegConnector({
   const meta = card.transit ? TRANSIT_MODE_META[card.transit.mode] : null;
   const suggestedTransit = !card.transit ? suggestContextualTransit(previousCard, card) : undefined;
   const suggestedMeta = suggestedTransit ? TRANSIT_MODE_META[suggestedTransit.mode] : null;
+  const canSearchRoutes = Boolean(index > 0 && googleReady && originPoint && destinationPoint);
+
+  const handleToggleSearch = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (pickerOpen) {
+      setPickerOpen(false);
+      return;
+    }
+    if (!originPoint || !destinationPoint) return;
+    setEditing(false);
+    setPickerOpen(true);
+    setSearching(true);
+    setSearchError(null);
+    const prevRange = previousCard?.time ? parseTimeRange(previousCard.time) : null;
+    const departureTimeHHMM = prevRange ? formatMinute(prevRange.end) : undefined;
+    try {
+      const res = await searchLegRoutes({
+        origin: originPoint,
+        destination: destinationPoint,
+        originName: previousCard?.title,
+        destinationName: card.title,
+        tripDate: activeDayDate,
+        departureTimeHHMM,
+      });
+      setCandidates(res.candidates);
+      setSearchError(res.error);
+    } finally {
+      setSearching(false);
+    }
+  };
 
   return (
     <div className="my-1.5 ml-[22px] space-y-1.5 border-l-2 border-dashed border-slate-200 pl-3 py-0.5">
@@ -627,11 +748,27 @@ export function TransitLegConnector({
               {computedLeg.distanceMeters > 0 ? ` · ${formatRouteDistance(computedLeg.distanceMeters)}` : ''}
             </button>
           )}
+          {canSearchRoutes && (
+            <button
+              type="button"
+              onClick={(e) => void handleToggleSearch(e)}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 transition ${
+                pickerOpen
+                  ? 'bg-[#6e7be2] text-white ring-[#6e7be2]'
+                  : 'bg-[#f2f0fb] text-[#5452a3] ring-[#d8d3f6] hover:bg-[#e7e3f9]'
+              }`}
+              title="Google Routes APIで電車・バス・車・徒歩ルートを検索"
+            >
+              <Search className="h-2.5 w-2.5" />
+              <span>ルート検索</span>
+            </button>
+          )}
           {suggestedTransit && suggestedMeta ? (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                setPickerOpen(false);
                 setSeedTransit(suggestedTransit);
                 setEditing(true);
               }}
@@ -646,6 +783,7 @@ export function TransitLegConnector({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                setPickerOpen(false);
                 setSeedTransit(undefined);
                 setEditing((v) => !v);
               }}
@@ -671,11 +809,86 @@ export function TransitLegConnector({
         </div>
       )}
 
+      {/* Route Candidates Picker */}
+      {pickerOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="space-y-1.5 rounded-2xl border border-[#d8d3f6] bg-white/95 p-2.5 shadow-md"
+        >
+          <div className="flex items-center justify-between px-0.5">
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#4a4894]">
+              <Search className="h-3 w-3" />
+              経路候補（クリックでチケットへ反映）
+            </span>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(false)}
+              className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              aria-label="閉じる"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+          {searching ? (
+            <div className="flex items-center gap-2 py-3 text-[11px] font-medium text-slate-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6e7be2]" />
+              Google Routes API で経路を検索中…
+            </div>
+          ) : searchError && candidates.length === 0 ? (
+            <div className="rounded-xl bg-amber-50 px-2.5 py-2 text-[10px] font-medium text-amber-900 ring-1 ring-amber-200/80">
+              {searchError}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {candidates.map((cand) => {
+                const cMeta = TRANSIT_MODE_META[cand.mode];
+                return (
+                  <button
+                    key={cand.id}
+                    type="button"
+                    onClick={() => {
+                      onChangeTransit(cand.transit, cand.durationMinutes);
+                      setPickerOpen(false);
+                    }}
+                    className={`flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition hover:brightness-97 ${cMeta.cardClass}`}
+                  >
+                    <span className={`mt-0.5 inline-flex shrink-0 rounded-full p-1 ${cMeta.badgeClass}`}>
+                      <TransitModeIcon mode={cand.mode} className="h-3 w-3" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[11px] font-bold text-slate-800">
+                          {cand.label}
+                        </span>
+                        <span className="tabular-time shrink-0 text-[10px] font-bold text-slate-600">
+                          {cand.summary}
+                        </span>
+                      </div>
+                      {(cand.departure || cand.arrival) && (
+                        <div className="truncate text-[10px] text-slate-600">
+                          {cand.departure || '出発'} → {cand.arrival || '到着'}
+                        </div>
+                      )}
+                      {cand.note && (
+                        <div className="mt-0.5 line-clamp-1 text-[9.5px] text-slate-500">
+                          {cand.note}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Existing ticket card */}
       {card.transit && !editing && (
         <TransitTicketCard
           transit={card.transit}
           onEdit={() => {
+            setPickerOpen(false);
             setSeedTransit(undefined);
             setEditing(true);
           }}

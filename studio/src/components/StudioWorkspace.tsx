@@ -775,6 +775,7 @@ export function StudioWorkspace({
         activeDayKey={activeDayKey}
         selectedCardId={selectedCardId}
         geoByCardId={geoByCardId}
+        googleReady={googleReady}
         routeLegsByToCardId={routeLegsByToCardId}
         suggestions={suggestions}
         published={published}

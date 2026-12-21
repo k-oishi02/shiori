@@ -55,6 +55,7 @@ interface ItinerarySheetProps {
   activeDayKey: string;
   selectedCardId: string | null;
   geoByCardId: Record<string, GeoPoint>;
+  googleReady: boolean;
   routeLegsByToCardId: Record<string, RouteLegResult>;
   suggestions: RoomSuggestion[];
   published: boolean;
@@ -97,6 +98,10 @@ type SheetTab = 'timeline' | 'candidates' | 'checklist';
 function SortableSpotCard({
   card,
   previousCard,
+  originPoint,
+  destinationPoint,
+  activeDayDate,
+  googleReady,
   index,
   selected,
   geocoded,
@@ -110,6 +115,10 @@ function SortableSpotCard({
 }: {
   card: TripCard;
   previousCard?: TripCard;
+  originPoint?: GeoPoint;
+  destinationPoint?: GeoPoint;
+  activeDayDate?: string;
+  googleReady: boolean;
   index: number;
   selected: boolean;
   geocoded: boolean;
@@ -142,6 +151,10 @@ function SortableSpotCard({
         index={index}
         card={card}
         previousCard={previousCard}
+        originPoint={originPoint}
+        destinationPoint={destinationPoint}
+        activeDayDate={activeDayDate}
+        googleReady={googleReady}
         computedLeg={computedLeg}
         onChangeTravel={onChangeTravel}
         onChangeTransit={onChangeTransit}
@@ -227,6 +240,7 @@ export function ItinerarySheet({
   activeDayKey,
   selectedCardId,
   geoByCardId,
+  googleReady,
   routeLegsByToCardId,
   suggestions,
   published,
@@ -269,6 +283,14 @@ export function ItinerarySheet({
 
   const atmosphere = resolveAtmosphere(trip.theme);
   const dayKeys = Object.keys(trip.days || {}).sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)));
+  const activeDayDate = (() => {
+    const m = String(trip.startDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return undefined;
+    const idx = Math.max(0, dayKeys.indexOf(activeDayKey));
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + idx);
+    if (Number.isNaN(d.getTime())) return undefined;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
   const activeCards = trip.days[activeDayKey] || [];
   const draftCandidates = (planning.candidates || []).filter((c) => c.status !== 'assigned');
   const openSuggestions = suggestions.filter((s) => s.status === 'open');
@@ -493,6 +515,10 @@ export function ItinerarySheet({
                         key={card.cardId}
                         card={card}
                         previousCard={index > 0 ? activeCards[index - 1] : undefined}
+                        originPoint={index > 0 ? geoByCardId[activeCards[index - 1].cardId] : undefined}
+                        destinationPoint={geoByCardId[card.cardId]}
+                        activeDayDate={activeDayDate}
+                        googleReady={googleReady}
                         index={index}
                         selected={card.cardId === selectedCardId}
                         geocoded={Boolean(geoByCardId[card.cardId])}

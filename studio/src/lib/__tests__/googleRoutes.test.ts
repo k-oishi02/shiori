@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildSafeTransitDepartureDate,
   computeDayRoutes,
   decodeEncodedPolyline,
   formatRouteDistance,
   formatRouteDuration,
+  searchLegRoutes,
   toMapsJsTravelMode,
 } from '../googleRoutes';
 
@@ -181,5 +183,109 @@ describe('googleRoutes helpers', () => {
     expect(res.legs[0].toCardId).toBe('c3');
     // Segment 1 (c1 -> c2: 2 pts) + Segment 2 (c2 -> c3: 3 pts minus duplicate junction = 2 pts) = 4 pts
     expect(res.fullPath).toHaveLength(4);
+  });
+
+  it('keeps in-window transit departure dates and rolls far dates to the next matching weekday', () => {
+    const now = new Date(2026, 11, 21, 9, 0, 0); // Mon Dec 21, 2026
+    const near = buildSafeTransitDepartureDate('2026-12-25', '14:30', now);
+    expect(near?.getFullYear()).toBe(2026);
+    expect(near?.getMonth()).toBe(11);
+    expect(near?.getDate()).toBe(25);
+    expect(near?.getHours()).toBe(14);
+    expect(near?.getMinutes()).toBe(30);
+
+    const far = buildSafeTransitDepartureDate('2027-06-05', '11:15', now); // Saturday
+    expect(far).toBeDefined();
+    expect(far?.getDay()).toBe(6); // Preserves Saturday
+    expect(far?.getHours()).toBe(11);
+    expect(far?.getMinutes()).toBe(15);
+    const diffDays = ((far?.getTime() || 0) - now.getTime()) / 86_400_000;
+    expect(diffDays).toBeGreaterThanOrEqual(0);
+    expect(diffDays).toBeLessThanOrEqual(7.5);
+  });
+
+  it('searches leg routes across TRANSIT (train/bus/transfers), DRIVING, and WALKING', async () => {
+    const computeRoutes = vi.fn().mockImplementation(async (req: { travelMode: string }) => {
+      if (req.travelMode === 'TRANSIT') {
+        return {
+          routes: [
+            {
+              durationMillis: 1500000, // 25 min
+              distanceMeters: 6200,
+              legs: [
+                {
+                  steps: [
+                    {
+                      transitDetails: {
+                        stopDetails: {
+                          departureStop: { name: '横浜駅' },
+                          arrivalStop: { name: '桜木町駅' },
+                          departureTime: new Date(2026, 11, 21, 11, 12, 0),
+                          arrivalTime: new Date(2026, 11, 21, 11, 16, 0),
+                        },
+                        transitLine: {
+                          shortName: '京浜東北線',
+                          agencies: [{ name: 'JR東日本' }],
+                          vehicle: { type: 'HEAVY_RAIL' },
+                        },
+                        headsign: '大船',
+                      },
+                    },
+                    {
+                      transitDetails: {
+                        stopDetails: {
+                          departureStop: { name: '桜木町駅前' },
+                          arrivalStop: { name: '赤レンガ倉庫' },
+                          departureTime: new Date(2026, 11, 21, 11, 24, 0),
+                          arrivalTime: new Date(2026, 11, 21, 11, 37, 0),
+                        },
+                        transitLine: {
+                          shortName: 'あかいくつ',
+                          agencies: [{ name: '横浜市営バス' }],
+                          vehicle: { type: 'BUS' },
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+      }
+      if (req.travelMode === 'DRIVING') {
+        return { routes: [{ durationMillis: 900000, distanceMeters: 4800 }] };
+      }
+      if (req.travelMode === 'WALKING') {
+        return { routes: [{ durationMillis: 1800000, distanceMeters: 2100 }] };
+      }
+      return { routes: [] };
+    });
+    setMockGoogleRoutesLibrary(computeRoutes);
+
+    const res = await searchLegRoutes({
+      origin: { lat: 35.4658, lng: 139.6223, source: 'google' },
+      destination: { lat: 35.4526, lng: 139.6428, source: 'google' },
+      originName: '横浜駅',
+      destinationName: '赤レンガ倉庫',
+      tripDate: '2026-12-21',
+      departureTimeHHMM: '11:10',
+    });
+
+    expect(res.error).toBeNull();
+    expect(res.candidates).toHaveLength(3);
+    const transit = res.candidates[0];
+    expect(transit.mode).toBe('TRAIN');
+    expect(transit.departure).toBe('横浜駅');
+    expect(transit.arrival).toBe('赤レンガ倉庫');
+    expect(transit.departureTime).toBe('11:12');
+    expect(transit.arrivalTime).toBe('11:37');
+    expect(transit.carrier).toBe('JR東日本');
+    expect(transit.note).toContain('乗換1回');
+    expect(transit.note).toContain('あかいくつ');
+    expect(res.candidates[1].mode).toBe('DRIVE');
+    expect(res.candidates[1].durationMinutes).toBe(15);
+    expect(res.candidates[2].mode).toBe('WALK');
+    expect(res.candidates[2].durationMinutes).toBe(30);
   });
 });

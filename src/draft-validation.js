@@ -332,6 +332,7 @@ export function validateTripInput(t) {
               checkOptionalString(card.transit.departure, 80, `${label}の出発地`, errors);
               checkOptionalString(card.transit.arrival, 80, `${label}の到着地`, errors);
               checkOptionalString(card.transit.gate, 80, `${label}のゲート・のりば`, errors);
+              checkOptionalString(card.transit.arrivalGate, 80, `${label}の到着ターミナル・出口`, errors);
               checkOptionalString(card.transit.seat, 80, `${label}の座席・号車`, errors);
               checkOptionalString(card.transit.bookingRef, 80, `${label}の便予約番号`, errors);
               checkOptionalString(card.transit.note, 200, `${label}の便メモ`, errors);

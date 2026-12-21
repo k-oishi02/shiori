@@ -144,6 +144,7 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
     ['departure', 80],
     ['arrival', 80],
     ['gate', 80],
+    ['arrivalGate', 80],
     ['seat', 80],
     ['bookingRef', 80],
     ['note', 200],
