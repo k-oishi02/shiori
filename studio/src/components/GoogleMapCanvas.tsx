@@ -194,6 +194,10 @@ export function GoogleMapCanvas({
   const previewCasingRef = useRef<google.maps.Polyline | null>(null);
   const previewLineRef = useRef<google.maps.Polyline | null>(null);
   const previewStopsRef = useRef<PinOverlayHandle[]>([]);
+  const previewFocusIdsRef = useRef<Set<string> | null>(null);
+  const lastFocusKeyRef = useRef<string>('');
+  const geoByCardIdRef = useRef<Record<string, GeoPoint>>(geoByCardId);
+  geoByCardIdRef.current = geoByCardId;
   const [selectedSuggestion, setSelectedSuggestion] = useState<RoomSuggestion | null>(null);
 
   const [apiKey, setApiKey] = useState<string>(() => getStoredGoogleMapsApiKey());
@@ -237,8 +241,16 @@ export function GoogleMapCanvas({
   const applyPinLayoutRef = useRef<() => void>(() => {
     const entries = spotPinsRef.current;
     if (entries.length === 0) return;
-    const inputs: Array<{ id: string; x: number; y: number; labelWidth: number }> = [];
+    const focusSet = previewFocusIdsRef.current;
+    const visibleEntries = focusSet
+      ? entries.filter((entry) => focusSet.has(entry.id))
+      : entries;
     for (const entry of entries) {
+      entry.el.style.display = focusSet && !focusSet.has(entry.id) ? 'none' : '';
+    }
+    if (visibleEntries.length === 0) return;
+    const inputs: Array<{ id: string; x: number; y: number; labelWidth: number }> = [];
+    for (const entry of visibleEntries) {
       const pt = entry.overlay.getScreenPoint();
       if (!pt) continue;
       inputs.push({
@@ -250,11 +262,11 @@ export function GoogleMapCanvas({
     }
     if (inputs.length === 0) return;
     const layout = computePinLayout(inputs, selectedCardIdRef.current);
-    for (const entry of entries) {
+    for (const entry of visibleEntries) {
       const res = layout[entry.id];
       if (!res) continue;
       entry.overlay.setOffset(res.offsetX, res.offsetY);
-      entry.el.classList.toggle('shiori-pin--label-hidden', !res.showLabel);
+      entry.el.classList.toggle('shiori-pin--label-hidden', focusSet ? false : !res.showLabel);
     }
   });
   addModeRef.current = addMode;
@@ -498,7 +510,7 @@ export function GoogleMapCanvas({
     routeLineRef.current?.setPath(activePath);
   }, [routePath, cards, geoByCardId, ready]);
 
-  // Render hovered/focused route candidate preview polyline & via-stop markers
+  // Render hovered/focused route candidate preview polyline, via-stop markers & focus mode
   useEffect(() => {
     const map = mapRef.current;
     const sdk = sdkRef.current;
@@ -510,7 +522,42 @@ export function GoogleMapCanvas({
     previewStopsRef.current.forEach((o) => o.setMap(null));
     previewStopsRef.current = [];
 
-    if (!map || !sdk || !ready || !previewRoute || previewRoute.path.length < 2) {
+    const focusIds = previewRoute?.focusCardIds?.filter(Boolean) || [];
+    const hasFocus = focusIds.length > 0;
+    previewFocusIdsRef.current = hasFocus ? new Set(focusIds) : null;
+    routeCasingRef.current?.setVisible(!hasFocus);
+    routeLineRef.current?.setVisible(!hasFocus);
+    applyPinLayoutRef.current();
+
+    if (!map || !sdk || !ready || !previewRoute) {
+      lastFocusKeyRef.current = '';
+      return;
+    }
+
+    const focusKey = focusIds.join('|');
+    if (focusKey && focusKey !== lastFocusKeyRef.current) {
+      const focusPoints: GeoPoint[] = focusIds
+        .map((id) => geoByCardIdRef.current[id])
+        .filter((p): p is GeoPoint => Boolean(p));
+      if (focusPoints.length === 0 && previewRoute.path.length >= 2) {
+        focusPoints.push(
+          { lat: previewRoute.path[0].lat, lng: previewRoute.path[0].lng, source: 'manual' },
+          {
+            lat: previewRoute.path[previewRoute.path.length - 1].lat,
+            lng: previewRoute.path[previewRoute.path.length - 1].lng,
+            source: 'manual',
+          }
+        );
+      }
+      if (focusPoints.length > 0) {
+        fitAllPoints(focusPoints);
+      }
+      lastFocusKeyRef.current = focusKey;
+    } else if (!focusKey) {
+      lastFocusKeyRef.current = '';
+    }
+
+    if (previewRoute.path.length < 2) {
       return;
     }
 

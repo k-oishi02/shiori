@@ -25,6 +25,7 @@ export interface RoutePreviewPayload {
   label: string;
   meta?: string;
   stops?: Array<{ name: string; lat: number; lng: number }>;
+  focusCardIds?: string[];
 }
 
 export interface LegRouteCandidate {

@@ -873,36 +873,10 @@ export function TransitLegConnector({
     }
   });
 
-  useEffect(() => {
-    if (!pickerOpen) {
-      setPreviewedCandId(null);
-      onPreviewRoute?.(null);
-    }
-  }, [pickerOpen, onPreviewRoute]);
-
-  useEffect(() => {
-    return () => {
-      onPreviewRoute?.(null);
-    };
-  }, [onPreviewRoute]);
-
-  if (index === 0 && !card.transit && !editing) {
-    return null;
-  }
-
-  const meta = card.transit ? TRANSIT_MODE_META[card.transit.mode] : null;
-  const suggestedTransit = !card.transit ? suggestContextualTransit(previousCard, card) : undefined;
-  const suggestedMeta = suggestedTransit ? TRANSIT_MODE_META[suggestedTransit.mode] : null;
-  const canSearchRoutes = Boolean(index > 0 && googleReady && originPoint && destinationPoint);
+  const focusCardIds = [previousCard?.cardId, card.cardId].filter(
+    (id): id is string => Boolean(id)
+  );
   const allCandidates = [...aiCandidates, ...candidates];
-  const fastestMinutes =
-    allCandidates.length >= 2
-      ? Math.min(...allCandidates.map((c) => c.durationMinutes))
-      : null;
-  const paidFares = allCandidates
-    .map((c) => c.fareYen)
-    .filter((f): f is number => typeof f === 'number' && f > 0);
-  const cheapestTransitFare = paidFares.length >= 2 ? Math.min(...paidFares) : null;
 
   const getFareLabel = (cand: LegRouteCandidate): string => {
     if (cand.fareText) return cand.fareText;
@@ -918,6 +892,18 @@ export function TransitLegConnector({
       return `乗換${cand.transferCount}回`;
     }
     return null;
+  };
+
+  const buildLegFocusOnlyPreview = (): RoutePreviewPayload | null => {
+    if (focusCardIds.length < 2) return null;
+    return {
+      path: [],
+      color: '#6e7be2',
+      dashed: true,
+      label: `${previousCard?.title || '出発'} → ${card.title || '到着'}`,
+      meta: '経路を検索中…',
+      focusCardIds,
+    };
   };
 
   const buildCandidatePreview = (cand: LegRouteCandidate): RoutePreviewPayload | null => {
@@ -954,19 +940,63 @@ export function TransitLegConnector({
       label: cand.label,
       meta: metaParts.join(' · '),
       ...(stops.length > 0 ? { stops } : {}),
+      ...(focusCardIds.length > 0 ? { focusCardIds } : {}),
     };
   };
 
   const triggerPreview = (cand: LegRouteCandidate) => {
     const preview = buildCandidatePreview(cand);
     setPreviewedCandId(preview ? cand.id : null);
-    onPreviewRoute?.(preview);
+    onPreviewRoute?.(preview ?? buildLegFocusOnlyPreview());
   };
 
   const clearPreview = () => {
     setPreviewedCandId(null);
     onPreviewRoute?.(null);
   };
+
+  useEffect(() => {
+    if (pickerOpen) {
+      onPreviewRoute?.(buildLegFocusOnlyPreview());
+    } else {
+      setPreviewedCandId(null);
+      onPreviewRoute?.(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerOpen, onPreviewRoute]);
+
+  useEffect(() => {
+    if (pickerOpen && allCandidates.length > 0 && !previewedCandId) {
+      triggerPreview(allCandidates[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerOpen, allCandidates.length, previewedCandId]);
+
+  useEffect(() => {
+    return () => {
+      if (pickerOpen) {
+        onPreviewRoute?.(null);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerOpen, onPreviewRoute]);
+
+  if (index === 0 && !card.transit && !editing) {
+    return null;
+  }
+
+  const meta = card.transit ? TRANSIT_MODE_META[card.transit.mode] : null;
+  const suggestedTransit = !card.transit ? suggestContextualTransit(previousCard, card) : undefined;
+  const suggestedMeta = suggestedTransit ? TRANSIT_MODE_META[suggestedTransit.mode] : null;
+  const canSearchRoutes = Boolean(index > 0 && googleReady && originPoint && destinationPoint);
+  const fastestMinutes =
+    allCandidates.length >= 2
+      ? Math.min(...allCandidates.map((c) => c.durationMinutes))
+      : null;
+  const paidFares = allCandidates
+    .map((c) => c.fareYen)
+    .filter((f): f is number => typeof f === 'number' && f > 0);
+  const cheapestTransitFare = paidFares.length >= 2 ? Math.min(...paidFares) : null;
   const hasAnyPublicTransit = allCandidates.some(
     (c) => c.mode === 'TRAIN' || c.mode === 'BUS' || c.mode === 'FERRY'
   );
@@ -1178,7 +1208,7 @@ export function TransitLegConnector({
                 </div>
               )}
 
-              <div className="space-y-1.5" onMouseLeave={clearPreview}>
+              <div className="space-y-1.5">
               {allCandidates.map((cand) => {
                 const cMeta = TRANSIT_MODE_META[cand.mode];
                 const isFastest =
