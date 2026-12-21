@@ -43,7 +43,6 @@ import {
     normalizeAccountState,
     resolveGoogleLinkAction,
     classifyGoogleAuthError,
-    isInAppBrowser,
     mergeShelfAccessEntries,
     selectLatestActiveDistributions
 } from './trip-store.js';
@@ -216,6 +215,10 @@ function withTimeout(promise, ms, code = 'sync/timeout') {
     return Promise.race([promise, timeout]).finally(() => {
         if (timerId !== undefined) clearTimeout(timerId);
     });
+}
+
+function isInAppBrowser(ua = '') {
+    return /\b(Line\/|FBAN|FBAV|Instagram|MicroMessenger|Twitter|GSA\/)\b|; wv\)/i.test(String(ua || ''));
 }
 
 async function sha256(value) {
