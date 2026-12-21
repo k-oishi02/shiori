@@ -1135,63 +1135,37 @@ export function TransitLegConnector({
               {!aiSearching && !hasAnyPublicTransit && (
                 <div className="space-y-1.5 rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200/80">
                   {aiError && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[10px] text-amber-900 ring-1 ring-amber-200/70">
-                      <span>{aiError}</span>
-                      {geminiKeyInput.trim() && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[10px] text-amber-900 ring-1 ring-amber-200/70">
+                      <span className="min-w-0 flex-1">{aiError}</span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {geminiKeyInput.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => void runGeminiTransitSearch(geminiKeyInput)}
+                            className="rounded bg-white px-1.5 py-0.5 font-bold text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100"
+                          >
+                            再試行
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => void runGeminiTransitSearch(geminiKeyInput)}
-                          className="shrink-0 rounded bg-white px-1.5 py-0.5 font-bold text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100"
+                          onClick={() => setGeminiKeyOpen(true)}
+                          className="rounded bg-white px-1.5 py-0.5 font-bold text-[#4a4894] ring-1 ring-[#c9c3f0] hover:bg-[#f2f0fb]"
                         >
-                          再試行
+                          キーを変更
                         </button>
-                      )}
+                      </div>
                     </div>
                   )}
-                  {!geminiKeyInput.trim() || geminiKeyOpen ? (
-                    <div className="space-y-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setGeminiKeyOpen((v) => !v)}
-                        className="flex w-full items-center justify-center gap-1 rounded-lg bg-[#f2f0fb] py-1.5 text-[10px] font-bold text-[#4a4894] ring-1 ring-[#d8d3f6] hover:bg-[#e7e3f9]"
-                      >
-                        <Sparkles className="h-3 w-3" />
-                        AIで電車・バス候補を表示（Gemini APIキー設定）
-                      </button>
-                      {geminiKeyOpen && (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const trimmed = geminiKeyInput.trim();
-                            if (!trimmed) return;
-                            try {
-                              localStorage.setItem(GEMINI_API_KEY_STORAGE, trimmed);
-                            } catch {
-                              // ignore storage quota errors
-                            }
-                            setGeminiKeyOpen(false);
-                            void runGeminiTransitSearch(trimmed);
-                          }}
-                          className="flex gap-1"
-                        >
-                          <input
-                            type="password"
-                            value={geminiKeyInput}
-                            onChange={(e) => setGeminiKeyInput(e.target.value)}
-                            placeholder="AIza..."
-                            autoComplete="off"
-                            className="min-w-0 flex-1 rounded-lg bg-white px-2 py-1 text-[10.5px] ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
-                          />
-                          <button
-                            type="submit"
-                            disabled={!geminiKeyInput.trim()}
-                            className="shrink-0 rounded-lg bg-[#6e7be2] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
-                          >
-                            保存して検索
-                          </button>
-                        </form>
-                      )}
-                    </div>
+                  {!geminiKeyInput.trim() ? (
+                    <button
+                      type="button"
+                      onClick={() => setGeminiKeyOpen((v) => !v)}
+                      className="flex w-full items-center justify-center gap-1 rounded-lg bg-[#f2f0fb] py-1.5 text-[10px] font-bold text-[#4a4894] ring-1 ring-[#d8d3f6] hover:bg-[#e7e3f9]"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      AIで電車・バス候補を表示（Gemini APIキー設定）
+                    </button>
                   ) : (
                     !aiError && (
                       <button
@@ -1209,6 +1183,58 @@ export function TransitLegConnector({
             </div>
           )}
 
+          {/* Always-accessible inline Gemini API key editor / clearer */}
+          {geminiKeyOpen && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = geminiKeyInput.trim();
+                if (!trimmed) return;
+                try {
+                  localStorage.setItem(GEMINI_API_KEY_STORAGE, trimmed);
+                } catch {
+                  // ignore storage quota errors
+                }
+                setGeminiKeyOpen(false);
+                void runGeminiTransitSearch(trimmed);
+              }}
+              className="flex flex-wrap items-center gap-1 rounded-xl bg-[#f5f3fd] p-2 ring-1 ring-[#d8d3f6]"
+            >
+              <input
+                type="password"
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+                placeholder="AIza..."
+                autoComplete="off"
+                className="min-w-[120px] flex-1 rounded-lg bg-white px-2 py-1 text-[10.5px] ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!geminiKeyInput.trim()}
+                className="shrink-0 rounded-lg bg-[#6e7be2] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
+              >
+                保存して検索
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    localStorage.removeItem(GEMINI_API_KEY_STORAGE);
+                  } catch {
+                    // ignore storage errors
+                  }
+                  setGeminiKeyInput('');
+                  setAiCandidates([]);
+                  setAiError(null);
+                  setGeminiKeyOpen(false);
+                }}
+                className="shrink-0 rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50"
+              >
+                削除
+              </button>
+            </form>
+          )}
+
           {/* Footer: Google Maps public transit link & explanation */}
           <div className="space-y-1 border-t border-slate-100 pt-1.5">
             <a
@@ -1220,9 +1246,16 @@ export function TransitLegConnector({
               <ExternalLink className="h-3 w-3 text-[#6e7be2]" />
               Googleマップで公共交通・時刻表を見る ↗
             </a>
-            <p className="px-0.5 text-[9.5px] leading-snug text-slate-400">
-              ※国内の電車・バスはGoogle API非対応のためAI目安またはGoogleマップで確認できます
-            </p>
+            <div className="flex items-center justify-between gap-2 px-0.5 text-[9.5px] leading-snug text-slate-400">
+              <span>※国内の電車・バスはGoogle API非対応のためAI目安またはGoogleマップで確認できます</span>
+              <button
+                type="button"
+                onClick={() => setGeminiKeyOpen((v) => !v)}
+                className="shrink-0 font-semibold text-[#5a58b0] hover:underline"
+              >
+                {geminiKeyInput.trim() ? 'キー変更' : 'Geminiキー設定'}
+              </button>
+            </div>
           </div>
         </div>
       )}
