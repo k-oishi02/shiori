@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySmartExtractToCard, parseSmartCardInput } from '../smartExtract';
+import { applySmartExtractToCard, parseSmartCardInput, parseTransitPasteText } from '../smartExtract';
 
 describe('smartExtract', () => {
   it('extracts title, time, reservation info, and links from Japanese booking text', () => {
@@ -26,5 +26,47 @@ https://www.google.com/maps/search/?api=1&query=35.4526,139.6428
     const updated = applySmartExtractToCard({ cardId: 'card-01' }, res);
     expect(updated.title).toBe('洋食グリル 赤レンガ亭');
     expect(updated.reservation?.number).toBe('AB-123456');
+  });
+
+  it('parses flight and Shinkansen booking emails into CardTransit fields', () => {
+    const flightText = `JALご予約確認
+便名: JL587
+成田国際空港 → 函館空港
+11:30 - 12:50
+座席: 22A
+予約番号: JAL-9988`;
+    const flight = parseTransitPasteText(flightText);
+    expect(flight.mode).toBe('AIRPLANE');
+    expect(flight.carrier).toBe('JAL');
+    expect(flight.serviceName).toBe('JL587');
+    expect(flight.departure).toBe('成田国際空港');
+    expect(flight.arrival).toBe('函館空港');
+    expect(flight.departureTime).toBe('11:30');
+    expect(flight.arrivalTime).toBe('12:50');
+    expect(flight.gate).toBe('第2ターミナル');
+    expect(flight.arrivalGate).toContain('国内線旅客ターミナル');
+    expect(flight.seat).toBe('22A');
+    expect(flight.bookingRef).toBe('JAL-9988');
+    expect(flight.bookingStatus).toBe('booked');
+
+    const trainText = `スマートEX予約
+JR東海 のぞみ15号
+東京駅 → 新大阪駅
+08:00→10:27
+16番線ホーム
+7号車 12A
+予約番号：EX-551122`;
+    const train = parseTransitPasteText(trainText);
+    expect(train.mode).toBe('TRAIN');
+    expect(train.carrier).toBe('JR東海');
+    expect(train.serviceName).toBe('のぞみ15号');
+    expect(train.departure).toBe('東京駅');
+    expect(train.arrival).toBe('新大阪駅');
+    expect(train.departureTime).toBe('08:00');
+    expect(train.arrivalTime).toBe('10:27');
+    expect(train.gate).toBe('16番線ホーム');
+    expect(train.seat).toBe('7号車 12A');
+    expect(train.bookingRef).toBe('EX-551122');
+    expect(train.bookingStatus).toBe('booked');
   });
 });

@@ -1,21 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { suggestAirportTerminals } from '../airportTerminals';
+import { buildFlightLookupUrl, suggestAirportTerminals } from '../airportTerminals';
 
 describe('suggestAirportTerminals', () => {
-  it('resolves Narita terminals by airline and flight code', () => {
-    expect(
-      suggestAirportTerminals({ departure: '成田国際空港', arrival: '函館空港', carrier: 'JAL' })
-    ).toEqual({
+  it('resolves Narita terminals, carrier label, and check-in tips by airline and flight code', () => {
+    const jal = suggestAirportTerminals({
+      departure: '成田国際空港',
+      arrival: '函館空港',
+      serviceName: 'JL587',
+    });
+    expect(jal).toMatchObject({
       departureTerminal: '第2ターミナル',
+      departureLabel: '成田国際空港 (NRT)',
       arrivalTerminal: '国内線旅客ターミナル（1F受付・2F保安検査）',
+      arrivalLabel: '函館空港 (HKD)',
+      carrierLabel: 'JAL',
       matchedAirline: 'JAL',
     });
+    expect(jal?.note).toContain('20分前');
 
     expect(
       suggestAirportTerminals({ departure: 'NRT', arrival: 'CTS', serviceName: 'NH2153' })
     ).toMatchObject({
       departureTerminal: '第1ターミナル',
       arrivalTerminal: '国内線ターミナル（南側）',
+      carrierLabel: 'ANA',
       matchedAirline: 'ANA',
     });
 
@@ -26,8 +34,16 @@ describe('suggestAirportTerminals', () => {
     });
     expect(jetstar?.departureTerminal).toBe('第3ターミナル（LCC）');
     expect(jetstar?.arrivalTerminal).toBe('国内線ターミナル（北側）');
+    expect(jetstar?.carrierLabel).toBe('Jetstar');
     expect(jetstar?.note).toContain('第3ターミナル');
+    expect(jetstar?.note).toContain('30分前');
     expect(jetstar?.matchedAirline).toBe('JETSTAR');
+  });
+
+  it('builds a safe Google flight lookup URL', () => {
+    expect(buildFlightLookupUrl('JL587', 'JAL')).toContain('https://www.google.com/search?q=');
+    expect(buildFlightLookupUrl('JL587', 'JAL')).toContain('JL587');
+    expect(buildFlightLookupUrl('', '')).toBe('');
   });
 
   it('resolves Haneda, Kansai, and Itami terminals accurately', () => {

@@ -1,4 +1,5 @@
-import type { CardReservation, TripCard } from '../types/trip';
+import type { CardReservation, CardTransit, TransitMode, TripCard } from '../types/trip';
+import { suggestAirportTerminals } from './airportTerminals';
 
 export const GEMINI_API_KEY_STORAGE = 'shiori-gemini-api-key-v1';
 
@@ -223,4 +224,146 @@ export async function extractWithGemini(rawText: string, apiKey: string): Promis
       ...(parsed.note ? { note: String(parsed.note).slice(0, 240) } : {}),
     },
   };
+}
+
+export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
+  const text = String(rawText || '').replace(/\r\n?/g, '\n').trim();
+  if (!text) return {};
+
+  let mode: TransitMode = 'TRAIN';
+  const flightCodeMatch = text.match(/\b(JL|NH|GK|MM|HD|BC|7G|6J|IJ|ZG)\s*(\d{1,4})\b/i);
+  const shinkansenMatch = text.match(/((?:のぞみ|ひかり|こだま|はやぶさ|こまち|かがやき|はくたか|あさま|とき|やまびこ|つばさ|なすの|さくら|みずほ|つばめ|かもめ|北斗|おおぞら|とかち|ライラック|カムイ|すずらん|あずさ|かいじ|成田エクスプレス|NEX|はるか|サンダーバード|しらさぎ|ソニック|にちりん|しなの|ひだ)\s*\d{1,3}\s*号)/);
+  const hasFlightKeyword = Boolean(
+    flightCodeMatch || /フライト|便名|航空|搭乗|空港|保安検査|ゲート|ターミナル/.test(text)
+  );
+  const hasFerryKeyword = /フェリー|客船|クルーズ|桟橋|乗船|出航|さるびあ丸|さんふらわあ/.test(text);
+  const hasBusKeyword = /高速バス|路線バス|リムジンバス|シャトルバス|バスタ|バス停|のりば/.test(text);
+
+  if (hasFlightKeyword) mode = 'AIRPLANE';
+  else if (hasFerryKeyword) mode = 'FERRY';
+  else if (hasBusKeyword && !shinkansenMatch) mode = 'BUS';
+  else mode = 'TRAIN';
+
+  let serviceName = '';
+  if (mode === 'AIRPLANE') {
+    if (flightCodeMatch) {
+      serviceName = `${flightCodeMatch[1].toUpperCase()}${flightCodeMatch[2]}`;
+    } else {
+      const m = text.match(/便名[：:\s]*([^\n]{1,40})/);
+      if (m) serviceName = m[1].trim();
+    }
+  } else if (shinkansenMatch) {
+    serviceName = shinkansenMatch[1].replace(/\s+/g, ' ').trim();
+  } else {
+    const lineMatch = text.match(/([^\n\s]{2,20}(?:線|ライナー|バス|シャトル|エクスプレス|丸))/);
+    if (lineMatch) serviceName = lineMatch[1].trim();
+  }
+
+  let carrier = '';
+  const carrierChecks: Array<[RegExp, string]> = [
+    [/ジェットスター|Jetstar|\bGK\d+/i, 'Jetstar'],
+    [/ピーチ|Peach|\bMM\d+/i, 'Peach'],
+    [/エアドゥ|エア・ドゥ|AIR\s*DO|\bHD\d+/i, 'AIRDO'],
+    [/スカイマーク|Skymark|\bBC\d+/i, 'Skymark'],
+    [/スターフライヤー|Star\s*Flyer|\b7G\d+/i, 'StarFlyer'],
+    [/ソラシド|Solaseed|\b6J\d+/i, 'Solaseed Air'],
+    [/春秋|Spring|\bIJ\d+/i, 'Spring Japan'],
+    [/ZIPAIR|\bZG\d+/i, 'ZIPAIR'],
+    [/日本航空|\bJAL\b|\bJL\d+/i, 'JAL'],
+    [/全日空|\bANA\b|\bNH\d+/i, 'ANA'],
+    [/JR北海道/, 'JR北海道'],
+    [/JR東日本/, 'JR東日本'],
+    [/JR東海/, 'JR東海'],
+    [/JR西日本/, 'JR西日本'],
+    [/JR九州/, 'JR九州'],
+    [/東海汽船/, '東海汽船'],
+  ];
+  for (const [re, label] of carrierChecks) {
+    if (re.test(text)) {
+      carrier = label;
+      break;
+    }
+  }
+
+  // Extract departure & arrival places
+  let departure = '';
+  let arrival = '';
+  const arrowPair = text.match(/([^\n→➔⇒>、,（(]{2,24})\s*(?:→|➔|⇒|-->|ー>|から)\s*([^\n→➔⇒>、,）)]{2,24})/);
+  if (arrowPair) {
+    departure = arrowPair[1].replace(/(?:出発地?|発|区間)[：:\s]*/g, '').trim();
+    arrival = arrowPair[2].replace(/(?:到着地?|着)[：:\s]*/g, '').replace(/\s*\d{1,2}:\d{2}.*$/, '').trim();
+  } else {
+    const depM = text.match(/(?:出発地?|出発空港|乗車駅|乗車地)[：:\s]*([^\n]{2,30})/);
+    const arrM = text.match(/(?:到着地?|到着空港|降車駅|降車地)[：:\s]*([^\n]{2,30})/);
+    if (depM) departure = depM[1].trim();
+    if (arrM) arrival = arrM[1].trim();
+  }
+
+  // Extract departure & arrival times
+  let departureTime = '';
+  let arrivalTime = '';
+  const timeRange = text.match(/([01]?\d|2[0-3]):([0-5]\d)\s*(?:発)?\s*(?:→|➔|⇒|-|–|—|〜|~|–)\s*([01]?\d|2[0-3]):([0-5]\d)/);
+  if (timeRange) {
+    departureTime = padTime(timeRange[1], timeRange[2]);
+    arrivalTime = padTime(timeRange[3], timeRange[4]);
+  } else {
+    const allTimes = Array.from(text.matchAll(/([01]?\d|2[0-3]):([0-5]\d)/g)).map((m) =>
+      padTime(m[1], m[2])
+    );
+    if (allTimes[0]) departureTime = allTimes[0];
+    if (allTimes[1]) arrivalTime = allTimes[1];
+  }
+
+  // Gate / Terminal / Platform
+  let gate = '';
+  const termMatch = text.match(/(?:出発ターミナル|ターミナル)[：:\s]*(第?\d+(?:ターミナル|T)|北ターミナル|南ターミナル|国内線ターミナル)/);
+  const platMatch = text.match(/(\d+番線(?:ホーム)?|\d+番のりば|\d+番ゲート)/);
+  if (termMatch && platMatch) gate = `${termMatch[1]} ${platMatch[1]}`;
+  else if (termMatch) gate = termMatch[1];
+  else if (platMatch) gate = platMatch[1];
+
+  // Seat
+  let seat = '';
+  const seatMatch = text.match(/(\d+号車\s*\d{1,2}[A-Fa-f席番]?|\b\d{1,2}[A-F]\b(?:（窓側）|（通路側）)?)/);
+  if (seatMatch) {
+    seat = seatMatch[1].trim();
+  } else {
+    const labeledSeat = text.match(/(?:座席|シート)[：:\s]*([^\n]{1,24})/);
+    if (labeledSeat) seat = labeledSeat[1].trim();
+  }
+
+  // Booking Ref
+  let bookingRef = '';
+  const refMatch = text.match(/(?:予約番号|確認番号|照会番号|予約コード|PNR)[：:\s#]*([A-Za-z0-9-]{4,30})/i);
+  if (refMatch) bookingRef = refMatch[1].trim();
+
+  const out: Partial<CardTransit> = {
+    mode,
+    ...(serviceName ? { serviceName: serviceName.slice(0, 100) } : {}),
+    ...(carrier ? { carrier: carrier.slice(0, 60) } : {}),
+    ...(departure ? { departure: departure.slice(0, 80) } : {}),
+    ...(arrival ? { arrival: arrival.slice(0, 80) } : {}),
+    ...(departureTime ? { departureTime } : {}),
+    ...(arrivalTime ? { arrivalTime } : {}),
+    ...(gate ? { gate: gate.slice(0, 80) } : {}),
+    ...(seat ? { seat: seat.slice(0, 80) } : {}),
+    ...(bookingRef ? { bookingRef: bookingRef.slice(0, 80), bookingStatus: 'booked' } : {}),
+  };
+
+  if (mode === 'AIRPLANE') {
+    const hint = suggestAirportTerminals({
+      departure: out.departure,
+      arrival: out.arrival,
+      carrier: out.carrier,
+      serviceName: out.serviceName,
+    });
+    if (hint) {
+      if (!out.carrier && hint.carrierLabel) out.carrier = hint.carrierLabel;
+      if (!out.gate && hint.departureTerminal) out.gate = hint.departureTerminal;
+      if (!out.arrivalGate && hint.arrivalTerminal) out.arrivalGate = hint.arrivalTerminal;
+      if (hint.note) out.note = hint.note;
+    }
+  }
+
+  return out;
 }

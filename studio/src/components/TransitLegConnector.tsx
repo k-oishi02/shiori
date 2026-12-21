@@ -5,6 +5,7 @@ import {
   Car,
   Check,
   Clock,
+  ExternalLink,
   Footprints,
   Loader2,
   Pencil,
@@ -44,9 +45,11 @@ import {
   suggestContextualTransit,
 } from '../lib/tripSchema';
 import {
+  buildFlightLookupUrl,
   formatMatchedAirlineLabel,
   suggestAirportTerminals,
 } from '../lib/airportTerminals';
+import { parseTransitPasteText } from '../lib/smartExtract';
 
 const BOOKING_STATUS_OPTIONS: Array<{ value: ReservationStatus; label: string; activeClass: string }> = [
   { value: 'none', label: '予約不要', activeClass: 'bg-slate-600 text-white ring-slate-600' },
@@ -162,6 +165,19 @@ export function TransitTicketCard({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {transit.mode === 'AIRPLANE' && transit.serviceName && (
+            <a
+              href={buildFlightLookupUrl(transit.serviceName, transit.carrier)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="rounded-lg p-1 text-sky-600 transition hover:bg-white/70 hover:text-sky-800"
+              title="Googleで便名・運航状況を確認"
+              aria-label="Googleで便名・運航状況を確認"
+            >
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -280,11 +296,15 @@ export function TransitEditorForm({
   const [draft, setDraft] = useState<CardTransit>(resolveInit);
   const [syncDuration, setSyncDuration] = useState(!hasExistingTravelMinutes);
   const [syncArrival, setSyncArrival] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
 
   useEffect(() => {
     setDraft(resolveInit());
     setSyncDuration(!hasExistingTravelMinutes);
     setSyncArrival(false);
+    setPasteOpen(false);
+    setPasteText('');
   }, [initialTransit, seedTransit, hasExistingTravelMinutes]);
 
   const meta = TRANSIT_MODE_META[draft.mode];
@@ -323,11 +343,46 @@ export function TransitEditorForm({
     if (!terminalHint) return;
     setDraft((prev) => ({
       ...prev,
+      ...(!prev.carrier?.trim() && terminalHint.carrierLabel ? { carrier: terminalHint.carrierLabel } : {}),
+      ...(!prev.departure?.trim() && (terminalHint.departureLabel || previousCardTitle)
+        ? { departure: terminalHint.departureLabel || previousCardTitle }
+        : {}),
+      ...(!prev.arrival?.trim() && (terminalHint.arrivalLabel || currentCardTitle)
+        ? { arrival: terminalHint.arrivalLabel || currentCardTitle }
+        : {}),
       ...(terminalHint.departureTerminal ? { gate: terminalHint.departureTerminal } : {}),
       ...(terminalHint.arrivalTerminal ? { arrivalGate: terminalHint.arrivalTerminal } : {}),
       ...(!prev.note?.trim() && terminalHint.note ? { note: terminalHint.note } : {}),
     }));
   };
+
+  const handleApplyPaste = () => {
+    if (!pasteText.trim()) return;
+    const parsed = parseTransitPasteText(pasteText);
+    setDraft((prev) => ({
+      ...prev,
+      ...(parsed.mode ? { mode: parsed.mode } : {}),
+      ...(parsed.serviceName ? { serviceName: parsed.serviceName } : {}),
+      ...(parsed.carrier ? { carrier: parsed.carrier } : {}),
+      ...(parsed.departure ? { departure: parsed.departure } : {}),
+      ...(parsed.arrival ? { arrival: parsed.arrival } : {}),
+      ...(parsed.departureTime ? { departureTime: parsed.departureTime } : {}),
+      ...(parsed.arrivalTime ? { arrivalTime: parsed.arrivalTime } : {}),
+      ...(parsed.gate ? { gate: parsed.gate } : {}),
+      ...(parsed.arrivalGate ? { arrivalGate: parsed.arrivalGate } : {}),
+      ...(parsed.seat ? { seat: parsed.seat } : {}),
+      ...(parsed.bookingRef ? { bookingRef: parsed.bookingRef } : {}),
+      ...(parsed.bookingStatus ? { bookingStatus: parsed.bookingStatus } : {}),
+      ...(!prev.note?.trim() && parsed.note ? { note: parsed.note } : {}),
+    }));
+    setPasteText('');
+    setPasteOpen(false);
+  };
+
+  const flightLookupUrl =
+    draft.mode === 'AIRPLANE' && draft.serviceName?.trim()
+      ? buildFlightLookupUrl(draft.serviceName, draft.carrier)
+      : '';
 
   const handleSave = () => {
     const cleaned = cleanTransit(draft);
@@ -405,10 +460,58 @@ export function TransitEditorForm({
         </div>
       </div>
 
+      {/* Smart Paste Toggle */}
+      <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/45 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setPasteOpen((v) => !v)}
+          className="flex w-full items-center justify-between px-2.5 py-1.5 text-[10px] font-bold text-[#4a4894] hover:bg-indigo-50/80"
+        >
+          <span className="inline-flex items-center gap-1">
+            <Sparkles className="h-3 w-3 text-[#6e7be2]" />
+            予約メール・テキストから自動入力
+          </span>
+          <span className="text-[9.5px] text-slate-400">{pasteOpen ? '閉じる' : '開く'}</span>
+        </button>
+        {pasteOpen && (
+          <div className="space-y-1.5 border-t border-indigo-200/60 p-2">
+            <textarea
+              rows={3}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder="JAL/ANA/Jetstar/新幹線/バスの予約メールをそのまま貼付…"
+              className="w-full resize-none rounded-lg bg-white p-2 text-[10.5px] text-slate-800 ring-1 ring-indigo-200/80 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={!pasteText.trim()}
+              onClick={handleApplyPaste}
+              className="w-full rounded-lg bg-[#6e7be2] py-1.5 text-[10px] font-bold text-white transition hover:bg-[#5c6ad8] disabled:opacity-45"
+            >
+              テキストから自動入力
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Service & Carrier */}
       <div className="grid grid-cols-2 gap-1.5">
         <label className="space-y-0.5 text-[10px] font-bold text-slate-500">
-          <span>便名・列車名</span>
+          <span className="flex items-center justify-between gap-1">
+            <span>便名・列車名</span>
+            {flightLookupUrl && (
+              <a
+                href={flightLookupUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 font-semibold text-sky-600 hover:underline"
+                title="Googleで運航状況・時刻を検索"
+              >
+                Google確認
+                <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            )}
+          </span>
           <input
             type="text"
             value={draft.serviceName || ''}
@@ -532,7 +635,7 @@ export function TransitEditorForm({
               onClick={handleApplyTerminalHint}
               className="shrink-0 rounded-lg bg-sky-600 px-2 py-1 text-[10px] font-bold text-white shadow-sm transition hover:bg-sky-700"
             >
-              ターミナル情報を自動入力
+              便情報をまとめて自動補完
             </button>
           </div>
         </div>

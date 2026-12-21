@@ -13,9 +13,15 @@ export type AirlineCode =
 export interface AirportTerminalSuggestion {
   departureTerminal?: string;
   arrivalTerminal?: string;
+  departureLabel?: string;
+  arrivalLabel?: string;
+  carrierLabel?: string;
   note?: string;
   matchedAirline?: AirlineCode;
 }
+
+const LCC_AIRLINES = new Set<AirlineCode>(['JETSTAR', 'PEACH', 'SPRING', 'ZIPAIR']);
+const FSC_AIRLINES = new Set<AirlineCode>(['JAL', 'ANA', 'AIRDO', 'SKYMARK', 'STARFLYER', 'SOLASEED']);
 
 const AIRLINE_LABELS: Record<AirlineCode, string> = {
   JAL: 'JAL',
@@ -49,92 +55,104 @@ function detectAirline(carrier?: string, serviceName?: string): AirlineCode | nu
 function lookupAirportTerminal(
   placeName: string | undefined,
   airline: AirlineCode | null
-): { terminal: string; note?: string } | null {
+): { terminal: string; label?: string; note?: string } | null {
   const name = String(placeName || '').trim();
   if (!name) return null;
 
   // 成田国際空港 (NRT)
   if (/成田|\bNRT\b/i.test(name)) {
-    if (airline === 'JAL') return { terminal: '第2ターミナル' };
+    const label = /\bNRT\b/i.test(name) ? name : `${name} (NRT)`;
+    if (airline === 'JAL') return { terminal: '第2ターミナル', label };
     if (airline === 'ANA' || airline === 'PEACH' || airline === 'ZIPAIR') {
-      return { terminal: '第1ターミナル' };
+      return { terminal: '第1ターミナル', label };
     }
     if (airline === 'JETSTAR' || airline === 'SPRING') {
       return {
         terminal: '第3ターミナル（LCC）',
+        label,
         note: '第3ターミナルは第2Tから連絡バス約5分・徒歩約15分。余裕を持って移動してください',
       };
     }
     return {
       terminal: '第1〜3ターミナル（航空会社別に確認）',
+      label,
       note: '成田空港: ANA/Peach=第1T、JAL=第2T、Jetstar/Spring=第3T（第2Tから連絡バス約5分）',
     };
   }
 
   // 羽田空港 (HND)
   if (/羽田|東京国際空港|\bHND\b/i.test(name)) {
+    const label = /\bHND\b/i.test(name) ? name : `${name} (HND)`;
     if (airline === 'JAL' || airline === 'SKYMARK' || airline === 'STARFLYER') {
-      return { terminal: '第1ターミナル' };
+      return { terminal: '第1ターミナル', label };
     }
     if (airline === 'ANA' || airline === 'AIRDO' || airline === 'SOLASEED') {
-      return { terminal: '第2ターミナル' };
+      return { terminal: '第2ターミナル', label };
     }
-    return { terminal: '第1・第2ターミナル（JAL系T1 / ANA系T2）' };
+    return { terminal: '第1・第2ターミナル（JAL系T1 / ANA系T2）', label };
   }
 
   // 関西国際空港 (KIX)
   if (/関西|\bKIX\b/i.test(name)) {
+    const label = /\bKIX\b/i.test(name) ? name : `${name} (KIX)`;
     if (airline === 'PEACH') {
       return {
         terminal: '第2ターミナル（LCC）',
+        label,
         note: '第2ターミナルへはエアロプラザから無料連絡バス約7〜9分',
       };
     }
-    return { terminal: '第1ターミナル' };
+    return { terminal: '第1ターミナル', label };
   }
 
   // 中部国際空港 (NGO)
   if (/中部|セントレア|\bNGO\b/i.test(name)) {
+    const label = /\bNGO\b/i.test(name) ? name : `${name} (NGO)`;
     if (airline === 'JETSTAR') {
-      return { terminal: '第2ターミナル' };
+      return { terminal: '第2ターミナル', label };
     }
-    return { terminal: '第1ターミナル' };
+    return { terminal: '第1ターミナル', label };
   }
 
   // 大阪国際空港・伊丹 (ITM)
   if (/伊丹|大阪国際|\bITM\b/i.test(name)) {
-    if (airline === 'JAL') return { terminal: '北ターミナル' };
-    if (airline === 'ANA') return { terminal: '南ターミナル' };
-    return { terminal: '北（JAL）/ 南（ANA）ターミナル' };
+    const label = /\bITM\b/i.test(name) ? name : `${name} (ITM)`;
+    if (airline === 'JAL') return { terminal: '北ターミナル', label };
+    if (airline === 'ANA') return { terminal: '南ターミナル', label };
+    return { terminal: '北（JAL）/ 南（ANA）ターミナル', label };
   }
 
   // 新千歳空港 (CTS)
   if (/新千歳|\bCTS\b/i.test(name)) {
-    if (airline === 'JAL' || airline === 'JETSTAR') return { terminal: '国内線ターミナル（北側）' };
+    const label = /\bCTS\b/i.test(name) ? name : `${name} (CTS)`;
+    if (airline === 'JAL' || airline === 'JETSTAR') return { terminal: '国内線ターミナル（北側）', label };
     if (airline === 'ANA' || airline === 'AIRDO' || airline === 'PEACH' || airline === 'SKYMARK') {
-      return { terminal: '国内線ターミナル（南側）' };
+      return { terminal: '国内線ターミナル（南側）', label };
     }
-    return { terminal: '国内線ターミナル' };
+    return { terminal: '国内線ターミナル', label };
   }
 
   // 函館空港 (HKD)
   if (/函館|\bHKD\b/i.test(name)) {
-    return { terminal: '国内線旅客ターミナル（1F受付・2F保安検査）' };
+    const label = /\bHKD\b/i.test(name) ? name : `${name} (HKD)`;
+    return { terminal: '国内線旅客ターミナル（1F受付・2F保安検査）', label };
   }
 
   // 福岡空港 (FUK)
   if (/福岡|\bFUK\b/i.test(name)) {
-    return { terminal: '国内線旅客ターミナル（地下鉄直結）' };
+    const label = /\bFUK\b/i.test(name) ? name : `${name} (FUK)`;
+    return { terminal: '国内線旅客ターミナル（地下鉄直結）', label };
   }
 
   // 那覇空港 (OKA)
   if (/那覇|\bOKA\b/i.test(name)) {
-    return { terminal: '国内線旅客ターミナル' };
+    const label = /\bOKA\b/i.test(name) ? name : `${name} (OKA)`;
+    return { terminal: '国内線旅客ターミナル', label };
   }
 
   // その他の主要国内空港
   if (/旭川|女満別|釧路|帯広|鹿児島|宮崎|熊本|長崎|松山|高松|広島|仙台|小松/.test(name)) {
-    return { terminal: '旅客ターミナル（国内線）' };
+    return { terminal: '旅客ターミナル（国内線）', label: name };
   }
 
   return null;
@@ -151,15 +169,31 @@ export function suggestAirportTerminals(params: {
   const arr = lookupAirportTerminal(params.arrival, matchedAirline);
   if (!dep && !arr) return null;
 
-  const notes = [dep?.note, arr?.note].filter((n): n is string => Boolean(n));
+  const airlineNote = matchedAirline
+    ? LCC_AIRLINES.has(matchedAirline)
+      ? 'LCCは出発30分前までにチェックイン・手荷物締切（搭乗口は20〜25分前）'
+      : FSC_AIRLINES.has(matchedAirline)
+        ? '国内線は出発20分前までに保安検査場通過（手荷物預けは20〜30分前目安）'
+        : ''
+    : '';
+
+  const notes = [dep?.note, arr?.note, airlineNote].filter((n): n is string => Boolean(n));
   const uniqueNotes = Array.from(new Set(notes));
+  const carrierLabel = matchedAirline ? AIRLINE_LABELS[matchedAirline] : undefined;
 
   return {
-    ...(dep ? { departureTerminal: dep.terminal } : {}),
-    ...(arr ? { arrivalTerminal: arr.terminal } : {}),
-    ...(uniqueNotes.length > 0 ? { note: uniqueNotes.join(' / ') } : {}),
+    ...(dep ? { departureTerminal: dep.terminal, departureLabel: dep.label } : {}),
+    ...(arr ? { arrivalTerminal: arr.terminal, arrivalLabel: arr.label } : {}),
+    ...(carrierLabel ? { carrierLabel } : {}),
+    ...(uniqueNotes.length > 0 ? { note: uniqueNotes.join(' / ').slice(0, 200) } : {}),
     ...(matchedAirline ? { matchedAirline } : {}),
   };
+}
+
+export function buildFlightLookupUrl(serviceName?: string, carrier?: string): string {
+  const q = [carrier, serviceName].map((s) => String(s || '').trim()).filter(Boolean).join(' ');
+  if (!q) return '';
+  return `https://www.google.com/search?q=${encodeURIComponent(`${q} 運航状況 時刻`)}`;
 }
 
 export function formatMatchedAirlineLabel(code?: AirlineCode): string {
