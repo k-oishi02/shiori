@@ -198,6 +198,7 @@ export async function extractWithGemini(rawText: string, apiKey: string): Promis
   let stopAll = false;
   for (const provider of providers) {
     if (stopAll) break;
+    let saw429OnProvider = false;
     for (const model of GEMINI_ACTIVE_MODELS) {
       const endpoint = `${provider.baseUrl}/${model}:generateContent`;
       const res = await fetch(endpoint, {
@@ -211,10 +212,18 @@ export async function extractWithGemini(rawText: string, apiKey: string): Promis
           generationConfig: { responseMimeType: 'application/json' },
         }),
       });
-      lastRes = res;
       if (res.ok) {
+        lastRes = res;
         stopAll = true;
         break;
+      }
+      if (res.status === 429) {
+        lastRes = res;
+        saw429OnProvider = true;
+        continue;
+      }
+      if (!saw429OnProvider) {
+        lastRes = res;
       }
       if (res.status === 404) {
         continue;
@@ -223,6 +232,9 @@ export async function extractWithGemini(rawText: string, apiKey: string): Promis
         break;
       }
       stopAll = true;
+      break;
+    }
+    if (saw429OnProvider) {
       break;
     }
   }

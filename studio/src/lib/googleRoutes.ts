@@ -1071,10 +1071,11 @@ export async function searchTransitWithGemini(params: {
 
     for (const provider of providers) {
       if (stopAll) break;
+      let saw429OnProvider = false;
       for (const model of GEMINI_ACTIVE_MODELS) {
         const endpoint = `${provider.baseUrl}/${model}:generateContent`;
         let res = await invoke(endpoint, provider.isVertex, true);
-        if (res.status === 400 || res.status === 403) {
+        if (res.status === 400 || res.status === 403 || res.status === 429) {
           res = await invoke(endpoint, provider.isVertex, false);
         }
         if (res.ok) {
@@ -1090,8 +1091,16 @@ export async function searchTransitWithGemini(params: {
           }
           return result;
         }
-        lastStatus = res.status;
-        lastDetail = await readGeminiErrorDetail(res);
+        if (res.status === 429) {
+          lastStatus = 429;
+          lastDetail = await readGeminiErrorDetail(res);
+          saw429OnProvider = true;
+          continue;
+        }
+        if (!saw429OnProvider) {
+          lastStatus = res.status;
+          lastDetail = await readGeminiErrorDetail(res);
+        }
         if (res.status === 404) {
           continue;
         }
@@ -1099,6 +1108,9 @@ export async function searchTransitWithGemini(params: {
           break;
         }
         stopAll = true;
+        break;
+      }
+      if (saw429OnProvider) {
         break;
       }
     }
@@ -1114,7 +1126,11 @@ export async function searchTransitWithGemini(params: {
       };
     }
     if (lastStatus === 429) {
-      return { candidates: [], error: 'Gemini APIの利用上限に達しました。少し待って再度お試しください。' };
+      const detailSuffix = lastDetail ? `（${lastDetail}）` : '';
+      return {
+        candidates: [],
+        error: `Gemini APIの利用上限に達しました。少し待って再度お試しください。${detailSuffix}`,
+      };
     }
     return {
       candidates: [],

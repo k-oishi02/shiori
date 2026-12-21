@@ -640,4 +640,120 @@ describe('googleRoutes helpers', () => {
     expect(fail404Mock).toHaveBeenCalledTimes(GEMINI_ACTIVE_MODELS.length * 2);
     expect(failed404.error).toBe('Gemini API エラー (HTTP 404: Model is not available)');
   });
+
+  it('retries without google_search on 429, falls back across models on 429, and avoids Vertex AI when AI Studio hits quota', async () => {
+    // Case 1: Free Tier grounding returns 429 -> retry same model without tools -> 200
+    const grounding429Mock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ error: { message: 'Quota exceeded for grounding limit: 0' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      candidates: [
+                        { mode: 'BUS', label: '空港連絡バス', carrier: 'テストバス', durationMinutes: 22 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal('fetch', grounding429Mock);
+
+    const grounding429Result = await searchTransitWithGemini({
+      originName: '無料429解除出発テスト',
+      destinationName: '無料429解除到着テスト',
+      apiKey: 'AQ.FreeTier429Key',
+    });
+    expect(grounding429Result.error).toBeNull();
+    expect(grounding429Result.candidates).toHaveLength(1);
+    expect(grounding429Mock).toHaveBeenCalledTimes(2);
+    expect(grounding429Mock.mock.calls[0][0]).toBe(grounding429Mock.mock.calls[1][0]);
+    expect(JSON.parse(grounding429Mock.mock.calls[0][1].body).tools).toEqual([{ google_search: {} }]);
+    expect(JSON.parse(grounding429Mock.mock.calls[1][1].body).tools).toBeUndefined();
+
+    // Case 2: First model hits 429 even without tools -> tries next model on same provider -> 200
+    const model429Mock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ error: { message: 'Rate limit exceeded on flash-lite' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ error: { message: 'Rate limit exceeded on flash-lite' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      candidates: [
+                        { mode: 'TRAIN', label: 'JR山手線', carrier: 'JR東日本', durationMinutes: 15 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal('fetch', model429Mock);
+
+    const model429Result = await searchTransitWithGemini({
+      originName: 'モデル429切替出発テスト',
+      destinationName: 'モデル429切替到着テスト',
+      apiKey: 'AQ.Model429Key',
+    });
+    expect(model429Result.error).toBeNull();
+    expect(model429Result.candidates).toHaveLength(1);
+    expect(model429Mock).toHaveBeenCalledTimes(3);
+    expect(model429Mock.mock.calls[0][0]).toContain('/gemini-3.5-flash-lite:generateContent');
+    expect(model429Mock.mock.calls[1][0]).toContain('/gemini-3.5-flash-lite:generateContent');
+    expect(model429Mock.mock.calls[2][0]).toContain('/gemini-4-hydrogen:generateContent');
+    expect(model429Mock.mock.calls[2][0]).toContain('generativelanguage.googleapis.com');
+
+    // Case 3: All models on AI Studio hit 429 -> do not call Vertex AI, include error.message detail
+    const all429Mock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: { message: 'RESOURCE_EXHAUSTED: limit: 0' } }),
+    });
+    vi.stubGlobal('fetch', all429Mock);
+
+    const all429Result = await searchTransitWithGemini({
+      originName: '全滅429出発テスト',
+      destinationName: '全滅429到着テスト',
+      apiKey: 'AQ.All429Key',
+    });
+    expect(all429Mock).toHaveBeenCalledTimes(GEMINI_ACTIVE_MODELS.length * 2);
+    for (const call of all429Mock.mock.calls) {
+      expect(call[0]).toContain('generativelanguage.googleapis.com');
+    }
+    expect(all429Result.candidates).toHaveLength(0);
+    expect(all429Result.error).toBe(
+      'Gemini APIの利用上限に達しました。少し待って再度お試しください。（RESOURCE_EXHAUSTED: limit: 0）'
+    );
+  });
 });
