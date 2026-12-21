@@ -1204,7 +1204,7 @@ export function TransitLegConnector({
                 type="password"
                 value={geminiKeyInput}
                 onChange={(e) => setGeminiKeyInput(e.target.value)}
-                placeholder="AIza..."
+                placeholder="AIza... / AQ...."
                 autoComplete="off"
                 className="min-w-[120px] flex-1 rounded-lg bg-white px-2 py-1 text-[10.5px] ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
               />

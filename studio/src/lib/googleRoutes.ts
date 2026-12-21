@@ -959,6 +959,22 @@ export function parseGeminiTransitCandidates(
   return results;
 }
 
+export function resolveGeminiGenerateContentEndpoints(
+  apiKey: string
+): Array<{ endpoint: string; isVertex: boolean }> {
+  const vertex = {
+    endpoint: 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent',
+    isVertex: true,
+  };
+  const aiStudio = {
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+    isVertex: false,
+  };
+  return String(apiKey || '').trim().startsWith('AQ.')
+    ? [vertex, aiStudio]
+    : [aiStudio, vertex];
+}
+
 export async function searchTransitWithGemini(params: {
   originName: string;
   destinationName: string;
@@ -980,7 +996,7 @@ export async function searchTransitWithGemini(params: {
     return cached.result;
   }
 
-  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  const targets = resolveGeminiGenerateContentEndpoints(key);
   const coordHint = oCoord || dCoord
     ? `\n参考座標: 出発(${oCoord || '不明'}) → 到着(${dCoord || '不明'}) ※同名施設を取り違えないよう座標の地域を優先してください。`
     : '';
@@ -992,28 +1008,45 @@ export async function searchTransitWithGemini(params: {
 - 説明文やコードブロックは不要で、次のJSON形式のみ出力してください:
 {"candidates":[{"mode":"BUS|TRAIN|FERRY","label":"路線・手段名","carrier":"運行会社","durationMinutes":25,"departure":"乗車地/駅/バス停","arrival":"降車地/駅/バス停","gate":"のりば等(任意)","note":"乗換や運賃目安(任意)"}]}`;
 
-  const invoke = async (useSearchTool: boolean) =>
-    fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        ...(useSearchTool
-          ? { tools: [{ google_search: {} }], generationConfig: { temperature: 0.1 } }
-          : { generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } }),
-      }),
-    });
-
   try {
-    let res = await invoke(true);
-    if (res.status === 400) {
-      res = await invoke(false);
+    let res: Response | null = null;
+    for (let i = 0; i < targets.length; i += 1) {
+      const target = targets[i];
+      const invoke = async (useSearchTool: boolean) =>
+        fetch(target.endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key,
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            ...(useSearchTool
+              ? {
+                  tools: [target.isVertex ? { googleSearch: {} } : { google_search: {} }],
+                  generationConfig: { temperature: 0.1 },
+                }
+              : { generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } }),
+          }),
+        });
+
+      res = await invoke(true);
+      if (res.status === 400) {
+        res = await invoke(false);
+      }
+      if ((res.status === 401 || res.status === 403 || res.status === 404) && i < targets.length - 1) {
+        continue;
+      }
+      break;
+    }
+    if (!res) {
+      return { candidates: [], error: '通信エラーによりAI経路検索を実行できませんでした。' };
     }
     if (res.status === 401 || res.status === 403) {
-      return { candidates: [], error: 'Gemini APIキーが無効か権限がありません。' };
+      return {
+        candidates: [],
+        error: 'Gemini APIキーが無効か権限がありません。Google AI Studio（AIza...）または Vertex AI Express（AQ....）のキーか確認してください。',
+      };
     }
     if (res.status === 429) {
       return { candidates: [], error: 'Gemini APIの利用上限に達しました。少し待って再度お試しください。' };

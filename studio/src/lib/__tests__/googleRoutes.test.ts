@@ -8,6 +8,7 @@ import {
   formatRouteDistance,
   formatRouteDuration,
   parseGeminiTransitCandidates,
+  resolveGeminiGenerateContentEndpoints,
   searchLegRoutes,
   searchTransitWithGemini,
   toMapsJsTravelMode,
@@ -391,5 +392,114 @@ describe('googleRoutes helpers', () => {
     });
     expect(r2.candidates).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('routes AQ. keys to Vertex AI Express endpoint first and AIza keys to AI Studio first', () => {
+    const vertexTargets = resolveGeminiGenerateContentEndpoints('AQ.Ab8RNTestKey');
+    expect(vertexTargets[0].endpoint).toContain('aiplatform.googleapis.com');
+    expect(vertexTargets[0].isVertex).toBe(true);
+    expect(vertexTargets[1].endpoint).toContain('generativelanguage.googleapis.com');
+    expect(vertexTargets[1].isVertex).toBe(false);
+
+    const studioTargets = resolveGeminiGenerateContentEndpoints('AIzaSyTestKey');
+    expect(studioTargets[0].endpoint).toContain('generativelanguage.googleapis.com');
+    expect(studioTargets[0].isVertex).toBe(false);
+    expect(studioTargets[1].endpoint).toContain('aiplatform.googleapis.com');
+    expect(studioTargets[1].isVertex).toBe(true);
+  });
+
+  it('calls Vertex AI Express with googleSearch tool for AQ. API keys', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    candidates: [
+                      { mode: 'TRAIN', label: 'JR函館本線', carrier: 'JR北海道', durationMinutes: 20 },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await searchTransitWithGemini({
+      originName: '新函館北斗テスト',
+      destinationName: '函館駅テスト',
+      apiKey: 'AQ.Ab8RNTestKey',
+      origin: { lat: 41.904, lng: 140.648, source: 'google' },
+      destination: { lat: 41.773, lng: 140.726, source: 'google' },
+    });
+
+    expect(result.error).toBeNull();
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0].mode).toBe('TRAIN');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent'
+    );
+    expect(fetchMock.mock.calls[0][1].headers['x-goog-api-key']).toBe('AQ.Ab8RNTestKey');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).tools).toEqual([{ googleSearch: {} }]);
+  });
+
+  it('falls back to the secondary endpoint on 401/403/404 and reports both key types on final auth error', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({}) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      candidates: [
+                        { mode: 'BUS', label: 'リムジンバス', carrier: 'テスト交通', durationMinutes: 30 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const fallbackResult = await searchTransitWithGemini({
+      originName: '空港フォールバックテスト',
+      destinationName: '市内フォールバックテスト',
+      apiKey: 'AQ.FallbackSuccessKey',
+    });
+
+    expect(fallbackResult.error).toBeNull();
+    expect(fallbackResult.candidates).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toContain('aiplatform.googleapis.com');
+    expect(fetchMock.mock.calls[1][0]).toContain('generativelanguage.googleapis.com');
+
+    const failBothMock = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) });
+    vi.stubGlobal('fetch', failBothMock);
+    const failedResult = await searchTransitWithGemini({
+      originName: '認証エラー出発テスト',
+      destinationName: '認証エラー到着テスト',
+      apiKey: 'AQ.InvalidKey',
+    });
+    expect(failBothMock).toHaveBeenCalledTimes(2);
+    expect(failedResult.candidates).toHaveLength(0);
+    expect(failedResult.error).toContain('AIza...');
+    expect(failedResult.error).toContain('AQ....');
   });
 });
