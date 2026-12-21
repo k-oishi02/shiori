@@ -31,9 +31,11 @@ import {
   type TripCard,
 } from '../types/trip';
 import {
+  buildGoogleMapsTransitUrl,
   formatRouteDistance,
   formatRouteDuration,
   searchLegRoutes,
+  searchTransitWithGemini,
   type LegRouteCandidate,
   type RouteLegResult,
 } from '../lib/googleRoutes';
@@ -51,7 +53,7 @@ import {
   resolveCarrierAppLink,
   suggestAirportTerminals,
 } from '../lib/airportTerminals';
-import { parseTransitPasteText } from '../lib/smartExtract';
+import { GEMINI_API_KEY_STORAGE, parseTransitPasteText } from '../lib/smartExtract';
 
 const BOOKING_STATUS_OPTIONS: Array<{ value: ReservationStatus; label: string; activeClass: string }> = [
   { value: 'none', label: '予約不要', activeClass: 'bg-slate-600 text-white ring-slate-600' },
@@ -854,6 +856,17 @@ export function TransitLegConnector({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<LegRouteCandidate[]>([]);
+  const [aiCandidates, setAiCandidates] = useState<LegRouteCandidate[]>([]);
+  const [aiSearching, setAiSearching] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [geminiKeyOpen, setGeminiKeyOpen] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState(() => {
+    try {
+      return localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
+    } catch {
+      return '';
+    }
+  });
 
   if (index === 0 && !card.transit && !editing) {
     return null;
@@ -863,6 +876,36 @@ export function TransitLegConnector({
   const suggestedTransit = !card.transit ? suggestContextualTransit(previousCard, card) : undefined;
   const suggestedMeta = suggestedTransit ? TRANSIT_MODE_META[suggestedTransit.mode] : null;
   const canSearchRoutes = Boolean(index > 0 && googleReady && originPoint && destinationPoint);
+  const allCandidates = [...aiCandidates, ...candidates];
+  const hasAnyPublicTransit = allCandidates.some(
+    (c) => c.mode === 'TRAIN' || c.mode === 'BUS' || c.mode === 'FERRY'
+  );
+  const mapsTransitUrl = buildGoogleMapsTransitUrl({
+    origin: originPoint,
+    destination: destinationPoint,
+    originName: previousCard?.title,
+    destinationName: card.title,
+  });
+
+  const runGeminiTransitSearch = async (apiKey: string) => {
+    const cleanKey = apiKey.trim();
+    if (!cleanKey) return;
+    setAiSearching(true);
+    setAiError(null);
+    try {
+      const res = await searchTransitWithGemini({
+        originName: previousCard?.title || '',
+        destinationName: card.title || '',
+        apiKey: cleanKey,
+        origin: originPoint,
+        destination: destinationPoint,
+      });
+      setAiCandidates(res.candidates);
+      setAiError(res.error);
+    } finally {
+      setAiSearching(false);
+    }
+  };
 
   const handleToggleSearch = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -888,6 +931,21 @@ export function TransitLegConnector({
       });
       setCandidates(res.candidates);
       setSearchError(res.error);
+      const hasGoogleTransit = res.candidates.some(
+        (c) => c.mode === 'TRAIN' || c.mode === 'BUS' || c.mode === 'FERRY'
+      );
+      if (!hasGoogleTransit) {
+        let savedKey = '';
+        try {
+          savedKey = localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
+        } catch {
+          savedKey = '';
+        }
+        if (savedKey.trim()) {
+          setGeminiKeyInput(savedKey.trim());
+          void runGeminiTransitSearch(savedKey);
+        }
+      }
     } finally {
       setSearching(false);
     }
@@ -1017,13 +1075,20 @@ export function TransitLegConnector({
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6e7be2]" />
               Google Routes API で経路を検索中…
             </div>
-          ) : searchError && candidates.length === 0 ? (
+          ) : searchError && allCandidates.length === 0 && !aiSearching ? (
             <div className="rounded-xl bg-amber-50 px-2.5 py-2 text-[10px] font-medium text-amber-900 ring-1 ring-amber-200/80">
               {searchError}
             </div>
           ) : (
-            <div className="space-y-1">
-              {candidates.map((cand) => {
+            <div className="space-y-1.5">
+              {aiSearching && (
+                <div className="flex items-center gap-2 rounded-xl bg-indigo-50/70 px-2.5 py-2 text-[10.5px] font-medium text-[#4a4894] ring-1 ring-indigo-200/70">
+                  <Loader2 className="h-3 w-3 animate-spin text-[#6e7be2]" />
+                  ✨ 電車・バス候補をAI検索中…
+                </div>
+              )}
+
+              {allCandidates.map((cand) => {
                 const cMeta = TRANSIT_MODE_META[cand.mode];
                 return (
                   <button
@@ -1040,8 +1105,13 @@ export function TransitLegConnector({
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[11px] font-bold text-slate-800">
-                          {cand.label}
+                        <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-bold text-slate-800">
+                          <span className="truncate">{cand.label}</span>
+                          {cand.isAiEstimate && (
+                            <span className="shrink-0 rounded-full bg-indigo-100 px-1.5 py-0.5 text-[8.5px] font-bold text-[#4a4894]">
+                              AI目安
+                            </span>
+                          )}
                         </span>
                         <span className="tabular-time shrink-0 text-[10px] font-bold text-slate-600">
                           {cand.summary}
@@ -1061,8 +1131,99 @@ export function TransitLegConnector({
                   </button>
                 );
               })}
+
+              {!aiSearching && !hasAnyPublicTransit && (
+                <div className="space-y-1.5 rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200/80">
+                  {aiError && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[10px] text-amber-900 ring-1 ring-amber-200/70">
+                      <span>{aiError}</span>
+                      {geminiKeyInput.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => void runGeminiTransitSearch(geminiKeyInput)}
+                          className="shrink-0 rounded bg-white px-1.5 py-0.5 font-bold text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100"
+                        >
+                          再試行
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {!geminiKeyInput.trim() || geminiKeyOpen ? (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setGeminiKeyOpen((v) => !v)}
+                        className="flex w-full items-center justify-center gap-1 rounded-lg bg-[#f2f0fb] py-1.5 text-[10px] font-bold text-[#4a4894] ring-1 ring-[#d8d3f6] hover:bg-[#e7e3f9]"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        AIで電車・バス候補を表示（Gemini APIキー設定）
+                      </button>
+                      {geminiKeyOpen && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const trimmed = geminiKeyInput.trim();
+                            if (!trimmed) return;
+                            try {
+                              localStorage.setItem(GEMINI_API_KEY_STORAGE, trimmed);
+                            } catch {
+                              // ignore storage quota errors
+                            }
+                            setGeminiKeyOpen(false);
+                            void runGeminiTransitSearch(trimmed);
+                          }}
+                          className="flex gap-1"
+                        >
+                          <input
+                            type="password"
+                            value={geminiKeyInput}
+                            onChange={(e) => setGeminiKeyInput(e.target.value)}
+                            placeholder="AIza..."
+                            autoComplete="off"
+                            className="min-w-0 flex-1 rounded-lg bg-white px-2 py-1 text-[10.5px] ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!geminiKeyInput.trim()}
+                            className="shrink-0 rounded-lg bg-[#6e7be2] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
+                          >
+                            保存して検索
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  ) : (
+                    !aiError && (
+                      <button
+                        type="button"
+                        onClick={() => void runGeminiTransitSearch(geminiKeyInput)}
+                        className="flex w-full items-center justify-center gap-1 rounded-lg bg-[#f2f0fb] py-1.5 text-[10px] font-bold text-[#4a4894] ring-1 ring-[#d8d3f6] hover:bg-[#e7e3f9]"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        AIで電車・バス候補を調べる
+                      </button>
+                    )
+                  )}
+                </div>
+              )}
             </div>
           )}
+
+          {/* Footer: Google Maps public transit link & explanation */}
+          <div className="space-y-1 border-t border-slate-100 pt-1.5">
+            <a
+              href={mapsTransitUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-1 rounded-xl bg-slate-100 py-1.5 text-[10px] font-bold text-slate-700 transition hover:bg-slate-200"
+            >
+              <ExternalLink className="h-3 w-3 text-[#6e7be2]" />
+              Googleマップで公共交通・時刻表を見る ↗
+            </a>
+            <p className="px-0.5 text-[9.5px] leading-snug text-slate-400">
+              ※国内の電車・バスはGoogle API非対応のためAI目安またはGoogleマップで確認できます
+            </p>
+          </div>
         </div>
       )}
 

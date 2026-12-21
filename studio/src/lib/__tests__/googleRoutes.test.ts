@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildGoogleMapsTransitUrl,
   buildSafeTransitDepartureDate,
   computeDayRoutes,
   decodeEncodedPolyline,
   formatRouteDistance,
   formatRouteDuration,
+  parseGeminiTransitCandidates,
   searchLegRoutes,
+  searchTransitWithGemini,
   toMapsJsTravelMode,
 } from '../googleRoutes';
 
@@ -287,5 +290,106 @@ describe('googleRoutes helpers', () => {
     expect(res.candidates[1].durationMinutes).toBe(15);
     expect(res.candidates[2].mode).toBe('WALK');
     expect(res.candidates[2].durationMinutes).toBe(30);
+  });
+
+  it('builds Google Maps transit URLs preferring place names and falling back to coordinates', () => {
+    const withNames = new URL(
+      buildGoogleMapsTransitUrl({
+        origin: { lat: 41.77, lng: 140.82, source: 'google' },
+        destination: { lat: 41.766, lng: 140.717, source: 'google' },
+        originName: '函館空港',
+        destinationName: '金森赤レンガ倉庫',
+      })
+    );
+    expect(withNames.origin + withNames.pathname).toBe('https://www.google.com/maps/dir/');
+    expect(withNames.searchParams.get('api')).toBe('1');
+    expect(withNames.searchParams.get('travelmode')).toBe('transit');
+    expect(withNames.searchParams.get('origin')).toBe('函館空港');
+    expect(withNames.searchParams.get('destination')).toBe('金森赤レンガ倉庫');
+
+    const withCoords = new URL(
+      buildGoogleMapsTransitUrl({
+        origin: { lat: 41.77, lng: 140.82, source: 'google' },
+        destination: { lat: 41.766, lng: 140.717, source: 'google' },
+      })
+    );
+    expect(withCoords.searchParams.get('origin')).toBe('41.77,140.82');
+    expect(withCoords.searchParams.get('destination')).toBe('41.766,140.717');
+  });
+
+  it('parses fenced and plain Gemini JSON transit candidates and normalizes modes', () => {
+    const fenced = '```json\n' + JSON.stringify({
+      candidates: [
+        { mode: 'SHUTTLE', label: '空港シャトルバス', carrier: '函館帝産バス', durationMinutes: 25, departure: '函館空港', arrival: '函館駅', gate: '3番のりば', note: '500円目安' },
+        { mode: 'SUBWAY', label: '地下鉄南北線', durationMinutes: 9999 },
+        { mode: 'SHIP', label: '連絡船', durationMinutes: 40 },
+        { mode: 'BUS', label: '無効候補', durationMinutes: 0 },
+        { mode: 'TRAIN', label: '4件目は切り捨て', durationMinutes: 10 },
+      ],
+    }) + '\n```';
+
+    const parsed = parseGeminiTransitCandidates(fenced, '出発既定', '到着既定');
+    expect(parsed).toHaveLength(3);
+    expect(parsed[0].mode).toBe('BUS');
+    expect(parsed[0].isAiEstimate).toBe(true);
+    expect(parsed[0].summary).toBe('約25分 · AI目安');
+    expect(parsed[0].transit.gate).toBe('3番のりば');
+    expect(parsed[1].mode).toBe('TRAIN');
+    expect(parsed[1].durationMinutes).toBe(1440);
+    expect(parsed[1].departure).toBe('出発既定');
+    expect(parsed[2].mode).toBe('FERRY');
+  });
+
+  it('calls Gemini API with google_search tool, retries without tools on HTTP 400, and caches results', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 400 })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      candidates: [
+                        { mode: 'BUS', label: '空港シャトルバス', carrier: '函館帝産バス', durationMinutes: 25 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const r1 = await searchTransitWithGemini({
+      originName: '函館空港テスト',
+      destinationName: '赤レンガ倉庫テスト',
+      apiKey: 'AIzaTestKey',
+      origin: { lat: 41.77, lng: 140.82, source: 'google' },
+      destination: { lat: 41.766, lng: 140.717, source: 'google' },
+    });
+    expect(r1.error).toBeNull();
+    expect(r1.candidates).toHaveLength(1);
+    expect(r1.candidates[0].mode).toBe('BUS');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][1].headers['x-goog-api-key']).toBe('AIzaTestKey');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).tools).toEqual([{ google_search: {} }]);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).tools).toBeUndefined();
+
+    // Second call hits in-memory cache
+    const r2 = await searchTransitWithGemini({
+      originName: '函館空港テスト',
+      destinationName: '赤レンガ倉庫テスト',
+      apiKey: 'AIzaTestKey',
+      origin: { lat: 41.77, lng: 140.82, source: 'google' },
+      destination: { lat: 41.766, lng: 140.717, source: 'google' },
+    });
+    expect(r2.candidates).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

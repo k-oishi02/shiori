@@ -26,6 +26,7 @@ export interface LegRouteCandidate {
   distanceMeters: number;
   summary: string;
   note?: string;
+  isAiEstimate?: boolean;
   transit: CardTransit;
 }
 
@@ -134,6 +135,8 @@ const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const legSearchCache = new Map<string, { savedAt: number; result: { candidates: LegRouteCandidate[]; error: string | null } }>();
 const LEG_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
+const aiTransitCache = new Map<string, { savedAt: number; result: { candidates: LegRouteCandidate[]; error: string | null } }>();
+const AI_TRANSIT_CACHE_TTL_MS = 30 * 60 * 1000;
 
 export function toMapsJsTravelMode(mode: Exclude<TravelMode, 'STRAIGHT'>): MapsJsTravelMode {
   switch (mode) {
@@ -834,4 +837,205 @@ export async function computeDayRoutes(params: {
     return { legs: [], fullPath: straightPath, routeError };
   }
   return { legs, fullPath: fullPath.length >= 2 ? fullPath : straightPath, routeError: null };
+}
+
+export function buildGoogleMapsTransitUrl(params: {
+  origin?: GeoPoint;
+  destination?: GeoPoint;
+  originName?: string;
+  destinationName?: string;
+}): string {
+  const query = new URLSearchParams({ api: '1', travelmode: 'transit' });
+  const oName = String(params.originName || '').trim();
+  const dName = String(params.destinationName || '').trim();
+  if (oName) {
+    query.set('origin', oName);
+  } else if (params.origin) {
+    query.set('origin', `${params.origin.lat},${params.origin.lng}`);
+  }
+  if (dName) {
+    query.set('destination', dName);
+  } else if (params.destination) {
+    query.set('destination', `${params.destination.lat},${params.destination.lng}`);
+  }
+  return `https://www.google.com/maps/dir/?${query.toString()}`;
+}
+
+function normalizeAiTransitMode(raw: unknown): 'TRAIN' | 'BUS' | 'FERRY' {
+  const v = String(raw || '').trim().toUpperCase();
+  if (['BUS', 'SHUTTLE', 'HIGHWAY_BUS', 'INTERCITY_BUS', 'TROLLEYBUS', 'SHARE_TAXI'].includes(v)) {
+    return 'BUS';
+  }
+  if (['FERRY', 'SHIP', 'BOAT'].includes(v)) {
+    return 'FERRY';
+  }
+  if (['TRAIN', 'SUBWAY', 'TRAM', 'RAIL', 'SHINKANSEN', 'LIGHT_RAIL'].includes(v)) {
+    return 'TRAIN';
+  }
+  return 'TRAIN';
+}
+
+function extractJsonText(rawText: string): string {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) return '';
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced && fenced[1]) return fenced[1].trim();
+  const firstObj = trimmed.indexOf('{');
+  const lastObj = trimmed.lastIndexOf('}');
+  const firstArr = trimmed.indexOf('[');
+  const lastArr = trimmed.lastIndexOf(']');
+  if (firstArr >= 0 && lastArr > firstArr && (firstObj < 0 || firstArr < firstObj)) {
+    return trimmed.slice(firstArr, lastArr + 1);
+  }
+  if (firstObj >= 0 && lastObj > firstObj) {
+    return trimmed.slice(firstObj, lastObj + 1);
+  }
+  return trimmed;
+}
+
+export function parseGeminiTransitCandidates(
+  rawText: string,
+  originName?: string,
+  destinationName?: string
+): LegRouteCandidate[] {
+  const jsonText = extractJsonText(rawText);
+  if (!jsonText) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return [];
+  }
+  const items = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { candidates?: unknown }).candidates)
+      ? (parsed as { candidates: unknown[] }).candidates
+      : [];
+
+  const results: LegRouteCandidate[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawDuration = Number(obj.durationMinutes ?? obj.minutes ?? obj.duration);
+    if (!Number.isFinite(rawDuration) || rawDuration <= 0) continue;
+    const durationMinutes = Math.min(1440, Math.max(1, Math.round(rawDuration)));
+    const mode = normalizeAiTransitMode(obj.mode);
+    const defaultLabel = mode === 'BUS' ? 'バス' : mode === 'FERRY' ? '船・フェリー' : '電車';
+    const label = String(obj.label || obj.serviceName || obj.route || defaultLabel).trim().slice(0, 100) || defaultLabel;
+    const carrier = String(obj.carrier || '').trim().slice(0, 60) || undefined;
+    const departure = String(obj.departure || originName || '').trim().slice(0, 80) || undefined;
+    const arrival = String(obj.arrival || destinationName || '').trim().slice(0, 80) || undefined;
+    const gate = String(obj.gate || '').trim().slice(0, 80) || undefined;
+    const note = String(obj.note || '').trim().slice(0, 200) || undefined;
+
+    const transit: CardTransit = {
+      mode,
+      serviceName: label,
+      ...(carrier ? { carrier } : {}),
+      ...(departure ? { departure } : {}),
+      ...(arrival ? { arrival } : {}),
+      ...(gate ? { gate } : {}),
+      ...(note ? { note } : {}),
+      bookingStatus: 'none',
+    };
+
+    results.push({
+      id: `ai-transit-${results.length}`,
+      mode,
+      label,
+      carrier,
+      serviceName: label,
+      departure,
+      arrival,
+      durationMinutes,
+      distanceMeters: 0,
+      summary: `約${formatRouteDuration(durationMinutes)} · AI目安`,
+      note,
+      isAiEstimate: true,
+      transit,
+    });
+    if (results.length >= 3) break;
+  }
+  return results;
+}
+
+export async function searchTransitWithGemini(params: {
+  originName: string;
+  destinationName: string;
+  apiKey: string;
+  origin?: GeoPoint;
+  destination?: GeoPoint;
+}): Promise<{ candidates: LegRouteCandidate[]; error: string | null }> {
+  const key = String(params.apiKey || '').trim();
+  if (!key) {
+    return { candidates: [], error: 'Gemini APIキーを設定してください。' };
+  }
+  const oName = String(params.originName || '').trim() || '出発地';
+  const dName = String(params.destinationName || '').trim() || '到着地';
+  const oCoord = params.origin ? `${params.origin.lat.toFixed(4)},${params.origin.lng.toFixed(4)}` : '';
+  const dCoord = params.destination ? `${params.destination.lat.toFixed(4)},${params.destination.lng.toFixed(4)}` : '';
+  const cacheKey = `${oName}|${dName}|${oCoord}|${dCoord}`;
+  const cached = aiTransitCache.get(cacheKey);
+  if (cached && Date.now() - cached.savedAt < AI_TRANSIT_CACHE_TTL_MS) {
+    return cached.result;
+  }
+
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  const coordHint = oCoord || dCoord
+    ? `\n参考座標: 出発(${oCoord || '不明'}) → 到着(${dCoord || '不明'}) ※同名施設を取り違えないよう座標の地域を優先してください。`
+    : '';
+  const prompt = `日本国内の公共交通機関（電車・地下鉄・路面電車・路線バス・シャトルバス・フェリー）で次の区間を移動する代表的なルート候補を最大3件、JSONのみで返してください。
+出発地: ${oName}
+到着地: ${dName}${coordHint}
+制約:
+- ダイヤ改正や曜日差でズレるため、具体的な発着時刻（HH:MM）は書かず「おおよその所要時間（durationMinutes）」のみ返してください。
+- 説明文やコードブロックは不要で、次のJSON形式のみ出力してください:
+{"candidates":[{"mode":"BUS|TRAIN|FERRY","label":"路線・手段名","carrier":"運行会社","durationMinutes":25,"departure":"乗車地/駅/バス停","arrival":"降車地/駅/バス停","gate":"のりば等(任意)","note":"乗換や運賃目安(任意)"}]}`;
+
+  const invoke = async (useSearchTool: boolean) =>
+    fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': key,
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        ...(useSearchTool
+          ? { tools: [{ google_search: {} }], generationConfig: { temperature: 0.1 } }
+          : { generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } }),
+      }),
+    });
+
+  try {
+    let res = await invoke(true);
+    if (res.status === 400) {
+      res = await invoke(false);
+    }
+    if (res.status === 401 || res.status === 403) {
+      return { candidates: [], error: 'Gemini APIキーが無効か権限がありません。' };
+    }
+    if (res.status === 429) {
+      return { candidates: [], error: 'Gemini APIの利用上限に達しました。少し待って再度お試しください。' };
+    }
+    if (!res.ok) {
+      return { candidates: [], error: `Gemini API エラー (HTTP ${res.status})` };
+    }
+    const data = await res.json();
+    const parts = data?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(parts)
+      ? parts.map((p: { text?: string }) => (typeof p?.text === 'string' ? p.text : '')).join('\n')
+      : '';
+    const candidates = parseGeminiTransitCandidates(text, oName, dName);
+    const result = {
+      candidates,
+      error: candidates.length === 0 ? 'AIから公共交通ルート候補を取得できませんでした。' : null,
+    };
+    if (candidates.length > 0) {
+      aiTransitCache.set(cacheKey, { savedAt: Date.now(), result });
+    }
+    return result;
+  } catch {
+    return { candidates: [], error: '通信エラーによりAI経路検索を実行できませんでした。' };
+  }
 }
