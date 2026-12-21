@@ -40,6 +40,7 @@ import {
   formatDistanceLabel,
   type GooglePlaceDetail,
 } from '../lib/googlePlaces';
+import { computePinLayout } from '../lib/pinLayout';
 
 export interface SearchPinItem extends GooglePlaceDetail {
   letter: string;
@@ -80,6 +81,8 @@ type MapStyleMode = 'pale' | 'roadmap' | 'hybrid';
 
 interface PinOverlayHandle {
   setMap: (map: google.maps.Map | null) => void;
+  setOffset: (dx: number, dy: number) => void;
+  getScreenPoint: () => { x: number; y: number } | null;
 }
 
 function createNumberedPinOverlay(
@@ -92,6 +95,8 @@ function createNumberedPinOverlay(
     private div: HTMLElement;
     private latLng: google.maps.LatLng;
     private z: number;
+    private offsetX = 0;
+    private offsetY = 0;
 
     constructor(pos: { lat: number; lng: number }, el: HTMLElement, idx: number) {
       super();
@@ -113,9 +118,24 @@ function createNumberedPinOverlay(
       if (!projection) return;
       const point = projection.fromLatLngToDivPixel(this.latLng);
       if (!point) return;
-      this.div.style.left = `${point.x}px`;
-      this.div.style.top = `${point.y}px`;
+      this.div.style.left = `${point.x + this.offsetX}px`;
+      this.div.style.top = `${point.y + this.offsetY}px`;
       this.div.style.zIndex = String(this.z);
+    }
+
+    setOffset(dx: number, dy: number) {
+      if (this.offsetX === dx && this.offsetY === dy) return;
+      this.offsetX = dx;
+      this.offsetY = dy;
+      this.draw();
+    }
+
+    getScreenPoint(): { x: number; y: number } | null {
+      const projection = this.getProjection();
+      if (!projection) return null;
+      const point = projection.fromLatLngToDivPixel(this.latLng);
+      if (!point) return null;
+      return { x: point.x, y: point.y };
     }
 
     onRemove() {
@@ -162,6 +182,11 @@ export function GoogleMapCanvas({
   const mapRef = useRef<google.maps.Map | null>(null);
   const sdkRef = useRef<typeof google | null>(null);
   const overlaysRef = useRef<PinOverlayHandle[]>([]);
+  const spotPinsRef = useRef<
+    Array<{ id: string; title: string; overlay: PinOverlayHandle; el: HTMLElement }>
+  >([]);
+  const selectedCardIdRef = useRef<string | null>(selectedCardId);
+  selectedCardIdRef.current = selectedCardId;
   const searchOverlaysRef = useRef<PinOverlayHandle[]>([]);
   const suggestionOverlaysRef = useRef<PinOverlayHandle[]>([]);
   const routeCasingRef = useRef<google.maps.Polyline | null>(null);
@@ -209,6 +234,29 @@ export function GoogleMapCanvas({
   const onSelectCardRef = useRef(onSelectCard);
   const onViewportChangeRef = useRef(onViewportChange);
   const onHoverSearchPinRef = useRef(onHoverSearchPin);
+  const applyPinLayoutRef = useRef<() => void>(() => {
+    const entries = spotPinsRef.current;
+    if (entries.length === 0) return;
+    const inputs: Array<{ id: string; x: number; y: number; labelWidth: number }> = [];
+    for (const entry of entries) {
+      const pt = entry.overlay.getScreenPoint();
+      if (!pt) continue;
+      inputs.push({
+        id: entry.id,
+        x: pt.x,
+        y: pt.y,
+        labelWidth: Math.min(132, Math.max(48, entry.title.length * 10.5 + 18)),
+      });
+    }
+    if (inputs.length === 0) return;
+    const layout = computePinLayout(inputs, selectedCardIdRef.current);
+    for (const entry of entries) {
+      const res = layout[entry.id];
+      if (!res) continue;
+      entry.overlay.setOffset(res.offsetX, res.offsetY);
+      entry.el.classList.toggle('shiori-pin--label-hidden', !res.showLabel);
+    }
+  });
   addModeRef.current = addMode;
   onMapClickAddRef.current = onMapClickAdd;
   onAddPoiSpotRef.current = onAddPoiSpot;
@@ -260,6 +308,8 @@ export function GoogleMapCanvas({
     setLoading(true);
     setErrorText(null);
 
+    const listeners: google.maps.MapsEventListener[] = [];
+
     loadGoogleMapsApi(apiKey)
       .then((sdk) => {
         if (cancelled || !containerRef.current) return;
@@ -305,7 +355,8 @@ export function GoogleMapCanvas({
           zIndex: 2,
         });
 
-        map.addListener('idle', () => {
+        const idleListener = map.addListener('idle', () => {
+          applyPinLayoutRef.current();
           const c = map.getCenter();
           if (c && onViewportChangeRef.current) {
             const b = map.getBounds();
@@ -323,6 +374,10 @@ export function GoogleMapCanvas({
             });
           }
         });
+        const zoomListener = map.addListener('zoom_changed', () => {
+          requestAnimationFrame(() => applyPinLayoutRef.current());
+        });
+        listeners.push(idleListener, zoomListener);
 
         map.addListener('click', (e: google.maps.MapMouseEvent & { placeId?: string }) => {
           if (e.placeId) {
@@ -363,8 +418,10 @@ export function GoogleMapCanvas({
 
     return () => {
       cancelled = true;
+      listeners.forEach((l) => l.remove());
       overlaysRef.current.forEach((o) => o.setMap(null));
       overlaysRef.current = [];
+      spotPinsRef.current = [];
       searchOverlaysRef.current.forEach((o) => o.setMap(null));
       searchOverlaysRef.current = [];
       suggestionOverlaysRef.current.forEach((o) => o.setMap(null));
@@ -534,6 +591,7 @@ export function GoogleMapCanvas({
 
     overlaysRef.current.forEach((o) => o.setMap(null));
     overlaysRef.current = [];
+    spotPinsRef.current = [];
 
     const orderedPoints: GeoPoint[] = [];
 
@@ -579,7 +637,16 @@ export function GoogleMapCanvas({
       const overlay = createNumberedPinOverlay(sdk, { lat: pt.lat, lng: pt.lng }, el, isActive ? 50 : 10 + index);
       overlay.setMap(map);
       overlaysRef.current.push(overlay);
+      spotPinsRef.current.push({
+        id: card.cardId,
+        title: card.title || 'スポット',
+        overlay,
+        el,
+      });
     });
+
+    const rafId = requestAnimationFrame(() => applyPinLayoutRef.current());
+    return () => cancelAnimationFrame(rafId);
   }, [cards, geoByCardId, selectedCardId, atmosphere.pinColor, ready]);
 
   // Render participant suggestion pins (amber lightbulb)
