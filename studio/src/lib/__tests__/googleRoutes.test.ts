@@ -261,10 +261,33 @@ describe('googleRoutes helpers', () => {
         };
       }
       if (req.travelMode === 'DRIVING') {
-        return { routes: [{ durationMillis: 900000, distanceMeters: 4800 }] };
+        return {
+          routes: [
+            {
+              durationMillis: 900000,
+              distanceMeters: 4800,
+              path: [
+                { lat: 35.4658, lng: 139.6223 },
+                { lat: 35.458, lng: 139.633 },
+                { lat: 35.4526, lng: 139.6428 },
+              ],
+            },
+          ],
+        };
       }
       if (req.travelMode === 'WALKING') {
-        return { routes: [{ durationMillis: 1800000, distanceMeters: 2100 }] };
+        return {
+          routes: [
+            {
+              durationMillis: 1800000,
+              distanceMeters: 2100,
+              path: [
+                { lat: 35.4658, lng: 139.6223 },
+                { lat: 35.4526, lng: 139.6428 },
+              ],
+            },
+          ],
+        };
       }
       return { routes: [] };
     });
@@ -288,12 +311,20 @@ describe('googleRoutes helpers', () => {
     expect(transit.departureTime).toBe('11:12');
     expect(transit.arrivalTime).toBe('11:37');
     expect(transit.carrier).toBe('JR東日本');
+    expect(transit.transferCount).toBe(1);
+    expect(transit.viaStops?.[0]?.name).toBe('桜木町駅');
     expect(transit.note).toContain('乗換1回');
     expect(transit.note).toContain('あかいくつ');
     expect(res.candidates[1].mode).toBe('DRIVE');
     expect(res.candidates[1].durationMinutes).toBe(15);
+    expect(res.candidates[1].transferCount).toBe(0);
+    expect(res.candidates[1].path).toHaveLength(3);
     expect(res.candidates[2].mode).toBe('WALK');
     expect(res.candidates[2].durationMinutes).toBe(30);
+    expect(res.candidates[2].transferCount).toBe(0);
+    expect(res.candidates[2].fareYen).toBe(0);
+    expect(res.candidates[2].fareText).toBe('無料');
+    expect(res.candidates[2].path).toHaveLength(2);
   });
 
   it('builds Google Maps transit URLs preferring place names and falling back to coordinates', () => {
@@ -755,5 +786,50 @@ describe('googleRoutes helpers', () => {
     expect(all429Result.error).toBe(
       'Gemini APIの利用上限に達しました。少し待って再度お試しください。（RESOURCE_EXHAUSTED: limit: 0）'
     );
+  });
+
+  it('parses fare, transferCount, highlight, viaStops, and filters out-of-region hallucinated coordinates', () => {
+    const origin = { lat: 41.77, lng: 140.82, source: 'google' as const };
+    const destination = { lat: 41.766, lng: 140.717, source: 'google' as const };
+    const raw = JSON.stringify({
+      candidates: [
+        {
+          mode: 'BUS',
+          label: '空港シャトルバス',
+          carrier: '函館帝産バス',
+          durationMinutes: 25,
+          fareYen: 500,
+          transferCount: 0,
+          highlight: '乗換なし直通',
+          viaStops: [
+            { name: '五稜郭', lat: 41.796, lng: 140.757 },
+            { name: '誤座標ストップ', lat: 35.681, lng: 139.767 },
+          ],
+          note: 'スーツケース持込可',
+        },
+      ],
+    });
+
+    const parsed = parseGeminiTransitCandidates(raw, '函館空港', '赤レンガ倉庫', origin, destination);
+    expect(parsed).toHaveLength(1);
+    const c = parsed[0];
+    expect(c.fareYen).toBe(500);
+    expect(c.fareText).toBe('約500円');
+    expect(c.transferCount).toBe(0);
+    expect(c.highlight).toBe('乗換なし直通');
+    expect(c.viaStops).toHaveLength(2);
+    expect(c.viaStops?.[0]).toEqual({ name: '五稜郭', lat: 41.796, lng: 140.757 });
+    // Hallucinated Tokyo coordinate stripped while preserving stop name
+    expect(c.viaStops?.[1]).toEqual({ name: '誤座標ストップ' });
+    // Path connects origin -> valid viaStop -> destination
+    expect(c.path).toEqual([
+      { lat: 41.77, lng: 140.82 },
+      { lat: 41.796, lng: 140.757 },
+      { lat: 41.766, lng: 140.717 },
+    ]);
+    // Ticket note retains structured comparison info
+    expect(c.transit.note).toContain('約500円');
+    expect(c.transit.note).toContain('直通');
+    expect(c.transit.note).toContain('五稜郭');
   });
 });

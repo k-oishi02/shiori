@@ -50,6 +50,7 @@ import { getStoredGoogleMapsApiKey } from '../lib/googleMaps';
 import {
   computeDayRoutes,
   type RouteLegResult,
+  type RoutePreviewPayload,
   type TravelMode,
 } from '../lib/googleRoutes';
 import { GoogleMapCanvas, type SearchPinItem } from './GoogleMapCanvas';
@@ -127,6 +128,11 @@ export function StudioWorkspace({
   const [routeLegsByToCardId, setRouteLegsByToCardId] = useState<Record<string, RouteLegResult>>({});
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [previewRoute, setPreviewRoute] = useState<RoutePreviewPayload | null>(null);
+
+  useEffect(() => {
+    setPreviewRoute(null);
+  }, [activeDayKey]);
 
   // Participant suggestions state (synced from rooms/{roomId}/suggestions)
   const [suggestions, setSuggestions] = useState<RoomSuggestion[]>([]);
@@ -735,6 +741,7 @@ export function StudioWorkspace({
         routePath={routePath}
         routeLoading={routeLoading}
         routeError={routeError}
+        previewRoute={previewRoute}
         onChangeTravelMode={setTravelMode}
         onDismissRouteError={() => setRouteError(null)}
         onAdoptSuggestion={handleAdoptSuggestion}
@@ -777,6 +784,7 @@ export function StudioWorkspace({
         geoByCardId={geoByCardId}
         googleReady={googleReady}
         routeLegsByToCardId={routeLegsByToCardId}
+        onPreviewRoute={setPreviewRoute}
         suggestions={suggestions}
         published={published}
         canUndo={undoStack.length > 0}

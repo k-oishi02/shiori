@@ -34,7 +34,7 @@ import {
   SHIORI_PALE_MAP_STYLES,
 } from '../lib/googleMaps';
 import { saveAdminStudioPrefs } from '../lib/firestoreAdmin';
-import type { TravelMode } from '../lib/googleRoutes';
+import type { RoutePreviewPayload, TravelMode } from '../lib/googleRoutes';
 import {
   fetchGooglePlaceDetails,
   formatDistanceLabel,
@@ -60,6 +60,7 @@ interface GoogleMapCanvasProps {
   routePath: Array<{ lat: number; lng: number }>;
   routeLoading: boolean;
   routeError: string | null;
+  previewRoute?: RoutePreviewPayload | null;
   onChangeTravelMode: (mode: TravelMode) => void;
   onDismissRouteError: () => void;
   onAdoptSuggestion: (s: RoomSuggestion, target: 'day' | 'candidate') => void;
@@ -142,6 +143,7 @@ export function GoogleMapCanvas({
   routePath,
   routeLoading,
   routeError,
+  previewRoute,
   onChangeTravelMode,
   onDismissRouteError,
   onAdoptSuggestion,
@@ -164,6 +166,9 @@ export function GoogleMapCanvas({
   const suggestionOverlaysRef = useRef<PinOverlayHandle[]>([]);
   const routeCasingRef = useRef<google.maps.Polyline | null>(null);
   const routeLineRef = useRef<google.maps.Polyline | null>(null);
+  const previewCasingRef = useRef<google.maps.Polyline | null>(null);
+  const previewLineRef = useRef<google.maps.Polyline | null>(null);
+  const previewStopsRef = useRef<PinOverlayHandle[]>([]);
   const [selectedSuggestion, setSelectedSuggestion] = useState<RoomSuggestion | null>(null);
 
   const [apiKey, setApiKey] = useState<string>(() => getStoredGoogleMapsApiKey());
@@ -366,6 +371,12 @@ export function GoogleMapCanvas({
       suggestionOverlaysRef.current = [];
       routeCasingRef.current?.setMap(null);
       routeLineRef.current?.setMap(null);
+      previewCasingRef.current?.setMap(null);
+      previewCasingRef.current = null;
+      previewLineRef.current?.setMap(null);
+      previewLineRef.current = null;
+      previewStopsRef.current.forEach((o) => o.setMap(null));
+      previewStopsRef.current = [];
       mapRef.current = null;
     };
   }, [apiKey]);
@@ -429,6 +440,91 @@ export function GoogleMapCanvas({
     routeCasingRef.current?.setPath(activePath);
     routeLineRef.current?.setPath(activePath);
   }, [routePath, cards, geoByCardId, ready]);
+
+  // Render hovered/focused route candidate preview polyline & via-stop markers
+  useEffect(() => {
+    const map = mapRef.current;
+    const sdk = sdkRef.current;
+
+    previewCasingRef.current?.setMap(null);
+    previewCasingRef.current = null;
+    previewLineRef.current?.setMap(null);
+    previewLineRef.current = null;
+    previewStopsRef.current.forEach((o) => o.setMap(null));
+    previewStopsRef.current = [];
+
+    if (!map || !sdk || !ready || !previewRoute || previewRoute.path.length < 2) {
+      return;
+    }
+
+    const casing = new sdk.maps.Polyline({
+      map,
+      path: previewRoute.path,
+      strokeColor: '#ffffff',
+      strokeOpacity: 0.95,
+      strokeWeight: 9,
+      zIndex: 45,
+      clickable: false,
+    });
+    const line = new sdk.maps.Polyline({
+      map,
+      path: previewRoute.path,
+      strokeColor: previewRoute.color,
+      strokeOpacity: previewRoute.dashed ? 0 : 0.96,
+      strokeWeight: previewRoute.dashed ? 4 : 5,
+      zIndex: 46,
+      clickable: false,
+      ...(previewRoute.dashed
+        ? {
+            icons: [
+              {
+                icon: {
+                  path: 'M 0,-1 0,1',
+                  strokeOpacity: 0.98,
+                  scale: 3.5,
+                  strokeColor: previewRoute.color,
+                },
+                offset: '0',
+                repeat: '16px',
+              },
+            ],
+          }
+        : {}),
+    });
+    previewCasingRef.current = casing;
+    previewLineRef.current = line;
+
+    (previewRoute.stops || []).forEach((stop) => {
+      const el = document.createElement('div');
+      el.style.display = 'inline-flex';
+      el.style.alignItems = 'center';
+      el.style.gap = '4px';
+      el.style.padding = '2px 8px';
+      el.style.borderRadius = '9999px';
+      el.style.background = '#ffffff';
+      el.style.border = `2px solid ${previewRoute.color}`;
+      el.style.boxShadow = '0 4px 12px rgba(15, 23, 42, 0.18)';
+      el.style.color = '#1e293b';
+      el.style.fontSize = '10px';
+      el.style.fontWeight = '700';
+      el.style.whiteSpace = 'nowrap';
+      el.style.pointerEvents = 'none';
+      el.textContent = `経由: ${stop.name}`;
+
+      const overlay = createNumberedPinOverlay(sdk, { lat: stop.lat, lng: stop.lng }, el, 48);
+      overlay.setMap(map);
+      previewStopsRef.current.push(overlay);
+    });
+
+    return () => {
+      previewCasingRef.current?.setMap(null);
+      previewCasingRef.current = null;
+      previewLineRef.current?.setMap(null);
+      previewLineRef.current = null;
+      previewStopsRef.current.forEach((o) => o.setMap(null));
+      previewStopsRef.current = [];
+    };
+  }, [previewRoute, ready]);
 
   // Render numbered HTML pins & polyline
   useEffect(() => {
@@ -866,6 +962,24 @@ export function GoogleMapCanvas({
           <div className="glass-panel-strong flex items-center gap-2 rounded-full bg-[#6e7be2]/95 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/30">
             <MapPinPlus className="h-4 w-4 text-sky-300" />
             地図上の好きな場所やお店をクリックするとスポットを追加できます
+          </div>
+        </div>
+      )}
+
+      {/* Floating Route Preview Badge */}
+      {ready && previewRoute && (
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-[35] -translate-x-1/2 animate-popover-in">
+          <div className="glass-panel-strong flex max-w-[90vw] items-center gap-2 rounded-full border border-white/90 px-3.5 py-2 text-[11px] font-bold text-slate-800 shadow-lg">
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white"
+              style={{ backgroundColor: previewRoute.color }}
+            />
+            <span className="truncate">プレビュー中: {previewRoute.label}</span>
+            {previewRoute.meta && (
+              <span className="tabular-time shrink-0 text-[10px] font-semibold text-slate-500">
+                {previewRoute.meta}
+              </span>
+            )}
           </div>
         </div>
       )}

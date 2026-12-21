@@ -45,7 +45,7 @@ import {
   type Trip,
   type TripCard,
 } from '../types/trip';
-import type { RouteLegResult } from '../lib/googleRoutes';
+import type { RouteLegResult, RoutePreviewPayload } from '../lib/googleRoutes';
 import { resolveReservationStatus } from '../lib/tripSchema';
 import { BookingStatusBadge, TransitLegConnector } from './TransitLegConnector';
 
@@ -57,6 +57,7 @@ interface ItinerarySheetProps {
   geoByCardId: Record<string, GeoPoint>;
   googleReady: boolean;
   routeLegsByToCardId: Record<string, RouteLegResult>;
+  onPreviewRoute?: (preview: RoutePreviewPayload | null) => void;
   suggestions: RoomSuggestion[];
   published: boolean;
   canUndo: boolean;
@@ -109,6 +110,7 @@ function SortableSpotCard({
   softBorder,
   tintBg,
   computedLeg,
+  onPreviewRoute,
   onSelect,
   onChangeTravel,
   onChangeTransit,
@@ -126,6 +128,7 @@ function SortableSpotCard({
   softBorder: string;
   tintBg: string;
   computedLeg?: RouteLegResult;
+  onPreviewRoute?: (preview: RoutePreviewPayload | null) => void;
   onSelect: () => void;
   onChangeTravel: (minutes: number | undefined) => void;
   onChangeTransit: (
@@ -156,6 +159,7 @@ function SortableSpotCard({
         activeDayDate={activeDayDate}
         googleReady={googleReady}
         computedLeg={computedLeg}
+        onPreviewRoute={onPreviewRoute}
         onChangeTravel={onChangeTravel}
         onChangeTransit={onChangeTransit}
       />
@@ -242,6 +246,7 @@ export function ItinerarySheet({
   geoByCardId,
   googleReady,
   routeLegsByToCardId,
+  onPreviewRoute,
   suggestions,
   published,
   canUndo,
@@ -526,6 +531,7 @@ export function ItinerarySheet({
                         softBorder={atmosphere.softBorder}
                         tintBg={atmosphere.tintBg}
                         computedLeg={routeLegsByToCardId[card.cardId]}
+                        onPreviewRoute={onPreviewRoute}
                         onSelect={() => onSelectCard(card.cardId)}
                         onChangeTravel={(mins) => onUpdateTravelMinutes(activeDayKey, card.cardId, mins)}
                         onChangeTransit={(transit, syncedMins, syncedArrivalTime) =>

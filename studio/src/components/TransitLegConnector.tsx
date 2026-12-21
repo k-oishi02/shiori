@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Footprints,
   Loader2,
+  MapPin,
   Pencil,
   Plane,
   Plus,
@@ -38,6 +39,7 @@ import {
   searchTransitWithGemini,
   type LegRouteCandidate,
   type RouteLegResult,
+  type RoutePreviewPayload,
 } from '../lib/googleRoutes';
 import {
   cleanTransit,
@@ -832,6 +834,7 @@ export function TransitLegConnector({
   activeDayDate,
   googleReady,
   computedLeg,
+  onPreviewRoute,
   onChangeTravel,
   onChangeTransit,
 }: {
@@ -843,6 +846,7 @@ export function TransitLegConnector({
   activeDayDate?: string;
   googleReady?: boolean;
   computedLeg?: RouteLegResult;
+  onPreviewRoute?: (preview: RoutePreviewPayload | null) => void;
   onChangeTravel: (minutes: number | undefined) => void;
   onChangeTransit: (
     transit: CardTransit | undefined,
@@ -859,6 +863,7 @@ export function TransitLegConnector({
   const [aiCandidates, setAiCandidates] = useState<LegRouteCandidate[]>([]);
   const [aiSearching, setAiSearching] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [previewedCandId, setPreviewedCandId] = useState<string | null>(null);
   const [geminiKeyOpen, setGeminiKeyOpen] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState(() => {
     try {
@@ -867,6 +872,19 @@ export function TransitLegConnector({
       return '';
     }
   });
+
+  useEffect(() => {
+    if (!pickerOpen) {
+      setPreviewedCandId(null);
+      onPreviewRoute?.(null);
+    }
+  }, [pickerOpen, onPreviewRoute]);
+
+  useEffect(() => {
+    return () => {
+      onPreviewRoute?.(null);
+    };
+  }, [onPreviewRoute]);
 
   if (index === 0 && !card.transit && !editing) {
     return null;
@@ -877,6 +895,78 @@ export function TransitLegConnector({
   const suggestedMeta = suggestedTransit ? TRANSIT_MODE_META[suggestedTransit.mode] : null;
   const canSearchRoutes = Boolean(index > 0 && googleReady && originPoint && destinationPoint);
   const allCandidates = [...aiCandidates, ...candidates];
+  const fastestMinutes =
+    allCandidates.length >= 2
+      ? Math.min(...allCandidates.map((c) => c.durationMinutes))
+      : null;
+  const paidFares = allCandidates
+    .map((c) => c.fareYen)
+    .filter((f): f is number => typeof f === 'number' && f > 0);
+  const cheapestTransitFare = paidFares.length >= 2 ? Math.min(...paidFares) : null;
+
+  const getFareLabel = (cand: LegRouteCandidate): string => {
+    if (cand.fareText) return cand.fareText;
+    if (typeof cand.fareYen === 'number') {
+      return cand.fareYen === 0 ? '無料' : `約${cand.fareYen.toLocaleString('ja-JP')}円`;
+    }
+    return '運賃目安なし';
+  };
+
+  const getTransferLabel = (cand: LegRouteCandidate): string | null => {
+    if (cand.transferCount === 0) return '直通';
+    if (typeof cand.transferCount === 'number' && cand.transferCount > 0) {
+      return `乗換${cand.transferCount}回`;
+    }
+    return null;
+  };
+
+  const buildCandidatePreview = (cand: LegRouteCandidate): RoutePreviewPayload | null => {
+    const modeColorMap: Record<TransitMode, string> = {
+      TRAIN: '#6e7be2',
+      AIRPLANE: '#6e7be2',
+      BUS: '#f59e0b',
+      FERRY: '#0ea5e9',
+      DRIVE: '#10b981',
+      WALK: '#64748b',
+    };
+    const fallbackPath =
+      originPoint && destinationPoint
+        ? [
+            { lat: originPoint.lat, lng: originPoint.lng },
+            { lat: destinationPoint.lat, lng: destinationPoint.lng },
+          ]
+        : [];
+    const path = cand.path && cand.path.length >= 2 ? cand.path : fallbackPath;
+    if (path.length < 2) return null;
+    const stops = (cand.viaStops || []).filter(
+      (s): s is { name: string; lat: number; lng: number } => s.lat != null && s.lng != null
+    );
+    const metaParts: string[] = [`約${formatRouteDuration(cand.durationMinutes)}`];
+    if (cand.distanceMeters > 0) metaParts.push(formatRouteDistance(cand.distanceMeters));
+    if (cand.fareText || cand.fareYen !== undefined) metaParts.push(getFareLabel(cand));
+    const trLabel = getTransferLabel(cand);
+    if (trLabel) metaParts.push(trLabel);
+
+    return {
+      path,
+      color: modeColorMap[cand.mode],
+      dashed: Boolean(cand.isAiEstimate || cand.mode === 'WALK'),
+      label: cand.label,
+      meta: metaParts.join(' · '),
+      ...(stops.length > 0 ? { stops } : {}),
+    };
+  };
+
+  const triggerPreview = (cand: LegRouteCandidate) => {
+    const preview = buildCandidatePreview(cand);
+    setPreviewedCandId(preview ? cand.id : null);
+    onPreviewRoute?.(preview);
+  };
+
+  const clearPreview = () => {
+    setPreviewedCandId(null);
+    onPreviewRoute?.(null);
+  };
   const hasAnyPublicTransit = allCandidates.some(
     (c) => c.mode === 'TRAIN' || c.mode === 'BUS' || c.mode === 'FERRY'
   );
@@ -1059,7 +1149,7 @@ export function TransitLegConnector({
           <div className="flex items-center justify-between px-0.5">
             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#4a4894]">
               <Search className="h-3 w-3" />
-              経路候補（クリックでチケットへ反映）
+              経路候補（ホバーで地図表示・クリックで反映）
             </span>
             <button
               type="button"
@@ -1088,42 +1178,115 @@ export function TransitLegConnector({
                 </div>
               )}
 
+              <div className="space-y-1.5" onMouseLeave={clearPreview}>
               {allCandidates.map((cand) => {
                 const cMeta = TRANSIT_MODE_META[cand.mode];
+                const isFastest =
+                  fastestMinutes !== null && cand.durationMinutes === fastestMinutes;
+                const isCheapest =
+                  cheapestTransitFare !== null &&
+                  typeof cand.fareYen === 'number' &&
+                  cand.fareYen > 0 &&
+                  cand.fareYen === cheapestTransitFare;
+                const fareLabel = getFareLabel(cand);
+                const transferLabel = getTransferLabel(cand);
+                const isPreviewed = previewedCandId === cand.id;
+                const hasFare = Boolean(cand.fareText || cand.fareYen !== undefined);
+
                 return (
                   <button
                     key={cand.id}
                     type="button"
+                    onMouseEnter={() => triggerPreview(cand)}
+                    onFocus={() => triggerPreview(cand)}
                     onClick={() => {
                       onChangeTransit(cand.transit, cand.durationMinutes);
+                      clearPreview();
                       setPickerOpen(false);
                     }}
-                    className={`flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition hover:brightness-97 ${cMeta.cardClass}`}
+                    className={`flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition hover:brightness-97 ${cMeta.cardClass} ${
+                      isPreviewed ? 'ring-2 ring-[#6e7be2]/60 shadow-sm' : ''
+                    }`}
                   >
                     <span className={`mt-0.5 inline-flex shrink-0 rounded-full p-1 ${cMeta.badgeClass}`}>
                       <TransitModeIcon mode={cand.mode} className="h-3 w-3" />
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-bold text-slate-800">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="inline-flex min-w-0 flex-wrap items-center gap-1 text-[11px] font-bold text-slate-800">
                           <span className="truncate">{cand.label}</span>
+                          {isFastest && (
+                            <span className="shrink-0 rounded-full bg-sky-100 px-1.5 py-0.5 text-[8.5px] font-bold text-sky-700 ring-1 ring-sky-200/80">
+                              最速
+                            </span>
+                          )}
+                          {isCheapest && (
+                            <span className="shrink-0 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[8.5px] font-bold text-emerald-700 ring-1 ring-emerald-200/80">
+                              最安
+                            </span>
+                          )}
+                          {cand.highlight && (
+                            <span className="shrink-0 rounded-full bg-violet-100 px-1.5 py-0.5 text-[8.5px] font-bold text-violet-700 ring-1 ring-violet-200/80">
+                              {cand.highlight}
+                            </span>
+                          )}
                           {cand.isAiEstimate && (
                             <span className="shrink-0 rounded-full bg-indigo-100 px-1.5 py-0.5 text-[8.5px] font-bold text-[#4a4894]">
                               AI目安
                             </span>
                           )}
                         </span>
-                        <span className="tabular-time shrink-0 text-[10px] font-bold text-slate-600">
-                          {cand.summary}
-                        </span>
+                        {isPreviewed && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#eef0fc] px-1.5 py-0.5 text-[8.5px] font-bold text-[#4a4894]">
+                            <MapPin className="h-2.5 w-2.5" />
+                            地図表示中
+                          </span>
+                        )}
                       </div>
+
+                      {/* Structured 3-chip comparison row */}
+                      <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+                        <span className="tabular-time inline-flex items-center gap-0.5 rounded-md bg-white/80 px-1.5 py-0.5 font-bold text-slate-700 ring-1 ring-slate-200/70">
+                          約{formatRouteDuration(cand.durationMinutes)}
+                          {cand.distanceMeters > 0 && (
+                            <span className="font-medium text-slate-500">
+                              ・{formatRouteDistance(cand.distanceMeters)}
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`tabular-time inline-flex items-center rounded-md px-1.5 py-0.5 font-bold ring-1 ${
+                            hasFare
+                              ? 'bg-emerald-50/90 text-emerald-800 ring-emerald-200/70'
+                              : 'bg-white/70 font-medium text-slate-400 ring-slate-200/70'
+                          }`}
+                        >
+                          {fareLabel}
+                        </span>
+                        {transferLabel && (
+                          <span className="inline-flex items-center rounded-md bg-white/80 px-1.5 py-0.5 font-bold text-slate-700 ring-1 ring-slate-200/70">
+                            {transferLabel}
+                          </span>
+                        )}
+                        {cand.departureTime && cand.arrivalTime && (
+                          <span className="tabular-time inline-flex items-center rounded-md bg-white/80 px-1.5 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200/70">
+                            {cand.departureTime}→{cand.arrivalTime}
+                          </span>
+                        )}
+                      </div>
+
+                      {cand.viaStops && cand.viaStops.length > 0 && (
+                        <div className="truncate text-[9.5px] font-medium text-slate-600">
+                          経由: {cand.viaStops.map((s) => s.name).join(' → ')}
+                        </div>
+                      )}
                       {(cand.departure || cand.arrival) && (
-                        <div className="truncate text-[10px] text-slate-600">
+                        <div className="truncate text-[9.5px] text-slate-500">
                           {cand.departure || '出発'} → {cand.arrival || '到着'}
                         </div>
                       )}
                       {cand.note && (
-                        <div className="mt-0.5 line-clamp-1 text-[9.5px] text-slate-500">
+                        <div className="line-clamp-1 text-[9.5px] text-slate-500">
                           {cand.note}
                         </div>
                       )}
@@ -1131,6 +1294,7 @@ export function TransitLegConnector({
                   </button>
                 );
               })}
+              </div>
 
               {!aiSearching && !hasAnyPublicTransit && (
                 <div className="space-y-1.5 rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200/80">

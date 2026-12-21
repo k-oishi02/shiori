@@ -12,6 +12,21 @@ export interface RouteLegResult {
   path: Array<{ lat: number; lng: number }>;
 }
 
+export interface RouteViaStop {
+  name: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface RoutePreviewPayload {
+  path: Array<{ lat: number; lng: number }>;
+  color: string;
+  dashed: boolean;
+  label: string;
+  meta?: string;
+  stops?: Array<{ name: string; lat: number; lng: number }>;
+}
+
 export interface LegRouteCandidate {
   id: string;
   mode: TransitMode;
@@ -24,6 +39,12 @@ export interface LegRouteCandidate {
   arrivalTime?: string;
   durationMinutes: number;
   distanceMeters: number;
+  fareYen?: number;
+  fareText?: string;
+  transferCount?: number;
+  viaStops?: RouteViaStop[];
+  highlight?: string;
+  path?: Array<{ lat: number; lng: number }>;
   summary: string;
   note?: string;
   isAiEstimate?: boolean;
@@ -495,6 +516,16 @@ function buildTransitCandidate(
     first.departureTime && last.arrivalTime ? ` ${first.departureTime}→${last.arrivalTime}` : '';
   const transferPart = transferCount > 0 ? ` · 乗換${transferCount}回` : '';
   const summary = `約${formatRouteDuration(durationMinutes)}${timePart}${transferPart}`;
+  const path = normalizeLatLngList(route.path || route.legs?.[0]?.path || route.overview_path);
+  const viaStops: RouteViaStop[] =
+    transferCount > 0
+      ? transitSteps
+          .slice(0, -1)
+          .map((s) => s.arrival?.trim() || '')
+          .filter((name) => Boolean(name))
+          .slice(0, 3)
+          .map((name) => ({ name }))
+      : [];
 
   return {
     id: `transit-${idx}-${primaryMode}`,
@@ -508,6 +539,9 @@ function buildTransitCandidate(
     arrivalTime: transit.arrivalTime,
     durationMinutes,
     distanceMeters,
+    transferCount,
+    ...(viaStops.length > 0 ? { viaStops } : {}),
+    ...(path.length >= 2 ? { path } : {}),
     summary,
     note: transit.note,
     transit,
@@ -590,8 +624,8 @@ export async function searchLegRoutes(params: {
           travelMode: mode,
           fields:
             mode === 'TRANSIT'
-              ? ['durationMillis', 'distanceMeters', 'legs']
-              : ['durationMillis', 'distanceMeters'],
+              ? ['path', 'durationMillis', 'distanceMeters', 'legs']
+              : ['path', 'durationMillis', 'distanceMeters'],
         };
         if (mode === 'TRANSIT' && departureDate) {
           req.departureTime = departureDate;
@@ -641,6 +675,9 @@ export async function searchLegRoutes(params: {
 
   if (driveRoutes[0]) {
     const { durationMinutes, distanceMeters } = extractRouteMetrics(driveRoutes[0]);
+    const path = normalizeLatLngList(
+      driveRoutes[0].path || driveRoutes[0].legs?.[0]?.path || driveRoutes[0].overview_path
+    );
     const transit: CardTransit = {
       mode: 'DRIVE',
       ...(originName ? { departure: originName.slice(0, 80) } : {}),
@@ -655,6 +692,8 @@ export async function searchLegRoutes(params: {
       arrival: transit.arrival,
       durationMinutes,
       distanceMeters,
+      transferCount: 0,
+      ...(path.length >= 2 ? { path } : {}),
       summary: `約${formatRouteDuration(durationMinutes)}${distanceMeters > 0 ? ` · ${formatRouteDistance(distanceMeters)}` : ''}`,
       transit,
     });
@@ -662,6 +701,9 @@ export async function searchLegRoutes(params: {
 
   if (walkRoutes[0]) {
     const { durationMinutes, distanceMeters } = extractRouteMetrics(walkRoutes[0]);
+    const path = normalizeLatLngList(
+      walkRoutes[0].path || walkRoutes[0].legs?.[0]?.path || walkRoutes[0].overview_path
+    );
     const transit: CardTransit = {
       mode: 'WALK',
       ...(originName ? { departure: originName.slice(0, 80) } : {}),
@@ -676,6 +718,10 @@ export async function searchLegRoutes(params: {
       arrival: transit.arrival,
       durationMinutes,
       distanceMeters,
+      fareYen: 0,
+      fareText: '無料',
+      transferCount: 0,
+      ...(path.length >= 2 ? { path } : {}),
       summary: `約${formatRouteDuration(durationMinutes)}${distanceMeters > 0 ? ` · ${formatRouteDistance(distanceMeters)}` : ''}`,
       transit,
     });
@@ -896,7 +942,9 @@ function extractJsonText(rawText: string): string {
 export function parseGeminiTransitCandidates(
   rawText: string,
   originName?: string,
-  destinationName?: string
+  destinationName?: string,
+  origin?: GeoPoint,
+  destination?: GeoPoint
 ): LegRouteCandidate[] {
   const jsonText = extractJsonText(rawText);
   if (!jsonText) return [];
@@ -912,6 +960,14 @@ export function parseGeminiTransitCandidates(
       ? (parsed as { candidates: unknown[] }).candidates
       : [];
 
+  const hasBbox = Boolean(origin && destination);
+  const minLat = hasBbox ? Math.min(origin!.lat, destination!.lat) : 0;
+  const maxLat = hasBbox ? Math.max(origin!.lat, destination!.lat) : 0;
+  const minLng = hasBbox ? Math.min(origin!.lng, destination!.lng) : 0;
+  const maxLng = hasBbox ? Math.max(origin!.lng, destination!.lng) : 0;
+  const latPad = hasBbox ? Math.max(0.15, Math.abs(origin!.lat - destination!.lat) * 1.5) : 0;
+  const lngPad = hasBbox ? Math.max(0.15, Math.abs(origin!.lng - destination!.lng) * 1.5) : 0;
+
   const results: LegRouteCandidate[] = [];
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
@@ -926,7 +982,98 @@ export function parseGeminiTransitCandidates(
     const departure = String(obj.departure || originName || '').trim().slice(0, 80) || undefined;
     const arrival = String(obj.arrival || destinationName || '').trim().slice(0, 80) || undefined;
     const gate = String(obj.gate || '').trim().slice(0, 80) || undefined;
-    const note = String(obj.note || '').trim().slice(0, 200) || undefined;
+    const rawNote = String(obj.note || '').trim().slice(0, 200) || undefined;
+    const highlight = String(obj.highlight || '').trim().slice(0, 24) || undefined;
+
+    const rawFare = obj.fareYen;
+    let fareYen: number | undefined;
+    if (rawFare !== undefined && rawFare !== null && String(rawFare).trim() !== '') {
+      const n = Number(rawFare);
+      if (Number.isFinite(n) && n >= 0 && n <= 500000) {
+        fareYen = Math.round(n);
+      }
+    }
+    const rawFareText = String(obj.fareText || '').trim().slice(0, 40);
+    const fareText =
+      rawFareText ||
+      (fareYen !== undefined
+        ? fareYen === 0
+          ? '無料'
+          : `約${fareYen.toLocaleString('ja-JP')}円`
+        : undefined);
+
+    const rawTransfers = obj.transferCount;
+    let transferCount: number | undefined;
+    if (rawTransfers !== undefined && rawTransfers !== null && String(rawTransfers).trim() !== '') {
+      const n = Number(rawTransfers);
+      if (Number.isFinite(n) && n >= 0 && n <= 10) {
+        transferCount = Math.round(n);
+      }
+    }
+
+    const viaStops: RouteViaStop[] = [];
+    if (Array.isArray(obj.viaStops)) {
+      for (const stop of obj.viaStops) {
+        if (viaStops.length >= 3) break;
+        if (typeof stop === 'string') {
+          const name = stop.trim().slice(0, 50);
+          if (name) viaStops.push({ name });
+          continue;
+        }
+        if (stop && typeof stop === 'object') {
+          const sObj = stop as Record<string, unknown>;
+          const name = String(sObj.name || '').trim().slice(0, 50);
+          if (!name) continue;
+          const lat = Number(sObj.lat);
+          const lng = Number(sObj.lng);
+          const coordsValid =
+            Number.isFinite(lat) &&
+            Number.isFinite(lng) &&
+            lat >= -90 &&
+            lat <= 90 &&
+            lng >= -180 &&
+            lng <= 180 &&
+            (!hasBbox ||
+              (lat >= minLat - latPad &&
+                lat <= maxLat + latPad &&
+                lng >= minLng - lngPad &&
+                lng <= maxLng + lngPad));
+          if (coordsValid) {
+            viaStops.push({ name, lat, lng });
+          } else {
+            viaStops.push({ name });
+          }
+        }
+      }
+    }
+
+    const validViaCoords = viaStops
+      .filter((s): s is { name: string; lat: number; lng: number } => s.lat != null && s.lng != null)
+      .map((s) => ({ lat: s.lat, lng: s.lng }));
+    const path =
+      origin && destination
+        ? [
+            { lat: origin.lat, lng: origin.lng },
+            ...validViaCoords,
+            { lat: destination.lat, lng: destination.lng },
+          ]
+        : undefined;
+
+    const noteParts: string[] = [];
+    if (fareText) noteParts.push(fareText);
+    if (transferCount !== undefined) {
+      noteParts.push(transferCount === 0 ? '直通' : `乗換${transferCount}回`);
+    }
+    if (viaStops.length > 0) {
+      noteParts.push(`経由: ${viaStops.map((s) => s.name).join('・')}`);
+    }
+    if (rawNote) {
+      const lower = noteParts.join(' ');
+      if (!lower.includes(rawNote)) {
+        noteParts.push(rawNote);
+      }
+    }
+    const mergedNote = noteParts.length > 0 ? noteParts.join(' / ').slice(0, 200) : undefined;
 
     const transit: CardTransit = {
       mode,
@@ -935,7 +1082,7 @@ export function parseGeminiTransitCandidates(
       ...(departure ? { departure } : {}),
       ...(arrival ? { arrival } : {}),
       ...(gate ? { gate } : {}),
-      ...(note ? { note } : {}),
+      ...(mergedNote ? { note: mergedNote } : {}),
       bookingStatus: 'none',
     };
 
@@ -949,8 +1096,14 @@ export function parseGeminiTransitCandidates(
       arrival,
       durationMinutes,
       distanceMeters: 0,
+      ...(fareYen !== undefined ? { fareYen } : {}),
+      ...(fareText ? { fareText } : {}),
+      ...(transferCount !== undefined ? { transferCount } : {}),
+      ...(viaStops.length > 0 ? { viaStops } : {}),
+      ...(highlight ? { highlight } : {}),
+      ...(path && path.length >= 2 ? { path } : {}),
       summary: `約${formatRouteDuration(durationMinutes)} · AI目安`,
-      note,
+      note: rawNote,
       isAiEstimate: true,
       transit,
     });
@@ -1041,13 +1194,13 @@ export async function searchTransitWithGemini(params: {
   const coordHint = oCoord || dCoord
     ? `\n参考座標: 出発(${oCoord || '不明'}) → 到着(${dCoord || '不明'}) ※同名施設を取り違えないよう座標の地域を優先してください。`
     : '';
-  const prompt = `日本国内の公共交通機関（電車・地下鉄・路面電車・路線バス・シャトルバス・フェリー）で次の区間を移動する代表的なルート候補を最大3件、JSONのみで返してください。
+  const prompt = `日本国内の公共交通機関（電車・地下鉄・路面電車・路線バス・シャトルバス・フェリー）で次の区間を移動する、特徴の異なる代表的なルート候補を最大3件（手段・経由地・料金・速さの違いが分かるように）、JSONのみで返してください。
 出発地: ${oName}
 到着地: ${dName}${coordHint}
 制約:
-- ダイヤ改正や曜日差でズレるため、具体的な発着時刻（HH:MM）は書かず「おおよその所要時間（durationMinutes）」のみ返してください。
+- ダイヤ改正や曜日差でズレるため、具体的な発着時刻（HH:MM）は書かず「おおよその所要時間（durationMinutes）」「運賃目安（fareYen / fareText）」「乗換回数（transferCount）」「主な経由地（viaStops: 座標付き最大3件）」を返してください。
 - 説明文やコードブロックは不要で、次のJSON形式のみ出力してください:
-{"candidates":[{"mode":"BUS|TRAIN|FERRY","label":"路線・手段名","carrier":"運行会社","durationMinutes":25,"departure":"乗車地/駅/バス停","arrival":"降車地/駅/バス停","gate":"のりば等(任意)","note":"乗換や運賃目安(任意)"}]}`;
+{"candidates":[{"mode":"BUS|TRAIN|FERRY","label":"路線・手段名","carrier":"運行会社","durationMinutes":25,"fareYen":500,"fareText":"約500円","transferCount":0,"viaStops":[{"name":"経由駅・バス停名","lat":41.7737,"lng":140.7264}],"highlight":"乗換なし直通(12文字以内)","departure":"乗車地/駅/バス停","arrival":"降車地/駅/バス停","gate":"のりば等(任意)","note":"補足(任意)"}]}`;
 
   const invoke = async (endpoint: string, isVertex: boolean, useSearchTool: boolean) =>
     fetch(endpoint, {
@@ -1081,7 +1234,13 @@ export async function searchTransitWithGemini(params: {
         if (res.ok) {
           const data = await res.json();
           const text = extractGeminiTextFromParts(data?.candidates?.[0]?.content?.parts);
-          const candidates = parseGeminiTransitCandidates(text, oName, dName);
+          const candidates = parseGeminiTransitCandidates(
+            text,
+            oName,
+            dName,
+            params.origin,
+            params.destination
+          );
           const result = {
             candidates,
             error: candidates.length === 0 ? 'AIから公共交通ルート候補を取得できませんでした。' : null,
