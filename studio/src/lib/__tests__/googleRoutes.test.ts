@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  GEMINI_ACTIVE_MODELS,
   buildGoogleMapsTransitUrl,
   buildSafeTransitDepartureDate,
   computeDayRoutes,
   decodeEncodedPolyline,
+  extractGeminiTextFromParts,
   formatRouteDistance,
   formatRouteDuration,
   parseGeminiTransitCandidates,
   resolveGeminiGenerateContentEndpoints,
+  resolveGeminiProviders,
   searchLegRoutes,
   searchTransitWithGemini,
   toMapsJsTravelMode,
@@ -378,9 +381,16 @@ describe('googleRoutes helpers', () => {
     expect(r1.candidates).toHaveLength(1);
     expect(r1.candidates[0].mode).toBe('BUS');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
+    );
     expect(fetchMock.mock.calls[0][1].headers['x-goog-api-key']).toBe('AIzaTestKey');
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).tools).toEqual([{ google_search: {} }]);
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body).tools).toBeUndefined();
+    const firstBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const secondBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(firstBody.tools).toEqual([{ google_search: {} }]);
+    expect(firstBody.generationConfig?.temperature).toBeUndefined();
+    expect(secondBody.tools).toBeUndefined();
+    expect(secondBody.generationConfig).toEqual({ responseMimeType: 'application/json' });
 
     // Second call hits in-memory cache
     const r2 = await searchTransitWithGemini({
@@ -394,21 +404,33 @@ describe('googleRoutes helpers', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('routes AQ. keys to Vertex AI Express endpoint first and AIza keys to AI Studio first', () => {
-    const vertexTargets = resolveGeminiGenerateContentEndpoints('AQ.Ab8RNTestKey');
-    expect(vertexTargets[0].endpoint).toContain('aiplatform.googleapis.com');
-    expect(vertexTargets[0].isVertex).toBe(true);
-    expect(vertexTargets[1].endpoint).toContain('generativelanguage.googleapis.com');
-    expect(vertexTargets[1].isVertex).toBe(false);
+  it('routes both AQ. and AIza keys to AI Studio first with Vertex AI Express fallback using active models', () => {
+    expect(GEMINI_ACTIVE_MODELS[0]).toBe('gemini-3.5-flash-lite');
+    expect(GEMINI_ACTIVE_MODELS).toContain('gemini-4-hydrogen');
+    expect(GEMINI_ACTIVE_MODELS).toContain('gemini-2.5-flash-lite');
 
-    const studioTargets = resolveGeminiGenerateContentEndpoints('AIzaSyTestKey');
-    expect(studioTargets[0].endpoint).toContain('generativelanguage.googleapis.com');
-    expect(studioTargets[0].isVertex).toBe(false);
-    expect(studioTargets[1].endpoint).toContain('aiplatform.googleapis.com');
-    expect(studioTargets[1].isVertex).toBe(true);
+    const providers = resolveGeminiProviders();
+    expect(providers[0].baseUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+    expect(providers[0].isVertex).toBe(false);
+    expect(providers[1].baseUrl).toBe('https://aiplatform.googleapis.com/v1/publishers/google/models');
+    expect(providers[1].isVertex).toBe(true);
+
+    const authKeyTargets = resolveGeminiGenerateContentEndpoints('AQ.Ab8RNTestKey');
+    expect(authKeyTargets[0].endpoint).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
+    );
+    expect(authKeyTargets[0].isVertex).toBe(false);
+    expect(authKeyTargets[1].endpoint).toBe(
+      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent'
+    );
+    expect(authKeyTargets[1].isVertex).toBe(true);
+
+    const customModelTargets = resolveGeminiGenerateContentEndpoints('AIzaSyTestKey', 'gemini-4-hydrogen');
+    expect(customModelTargets[0].endpoint).toContain('/gemini-4-hydrogen:generateContent');
+    expect(customModelTargets[1].endpoint).toContain('/gemini-4-hydrogen:generateContent');
   });
 
-  it('calls Vertex AI Express with googleSearch tool for AQ. API keys', async () => {
+  it('calls AI Studio gemini-3.5-flash-lite with google_search and ignores thought parts for AQ. keys', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce({
       ok: true,
       status: 200,
@@ -417,6 +439,7 @@ describe('googleRoutes helpers', () => {
           {
             content: {
               parts: [
+                { thought: true, text: '思考ログ {"candidates":[{"mode":"FERRY","label":"誤候補","durationMinutes":99}]}' },
                 {
                   text: JSON.stringify({
                     candidates: [
@@ -443,18 +466,112 @@ describe('googleRoutes helpers', () => {
     expect(result.error).toBeNull();
     expect(result.candidates).toHaveLength(1);
     expect(result.candidates[0].mode).toBe('TRAIN');
+    expect(result.candidates[0].label).toBe('JR函館本線');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent'
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
     );
     expect(fetchMock.mock.calls[0][1].headers['x-goog-api-key']).toBe('AQ.Ab8RNTestKey');
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).tools).toEqual([{ googleSearch: {} }]);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.tools).toEqual([{ google_search: {} }]);
+    expect(body.generationConfig?.temperature).toBeUndefined();
+
+    expect(
+      extractGeminiTextFromParts([
+        { thought: true, text: 'internal' },
+        { text: '{"ok":true}' },
+      ])
+    ).toBe('{"ok":true}');
   });
 
-  it('falls back to the secondary endpoint on 401/403/404 and reports both key types on final auth error', async () => {
+  it('retries without google_search on 403 for Free Tier keys and falls back across models on 404', async () => {
+    const freeTierMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        json: async () => ({ error: { message: 'Grounding requires billing' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      candidates: [
+                        { mode: 'BUS', label: '路線バス', carrier: '函館バス', durationMinutes: 35 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal('fetch', freeTierMock);
+
+    const freeTierResult = await searchTransitWithGemini({
+      originName: '無料枠出発テスト',
+      destinationName: '無料枠到着テスト',
+      apiKey: 'AQ.FreeTierKey',
+    });
+    expect(freeTierResult.error).toBeNull();
+    expect(freeTierResult.candidates).toHaveLength(1);
+    expect(freeTierMock).toHaveBeenCalledTimes(2);
+    expect(freeTierMock.mock.calls[0][0]).toBe(freeTierMock.mock.calls[1][0]);
+    expect(JSON.parse(freeTierMock.mock.calls[1][1].body).tools).toBeUndefined();
+
+    const modelFallbackMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ error: { message: 'model not found' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      candidates: [
+                        { mode: 'TRAIN', label: 'JR京浜東北線', carrier: 'JR東日本', durationMinutes: 18 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      });
+    vi.stubGlobal('fetch', modelFallbackMock);
+
+    const modelFallbackResult = await searchTransitWithGemini({
+      originName: 'モデル切替出発テスト',
+      destinationName: 'モデル切替到着テスト',
+      apiKey: 'AQ.ModelFallbackKey',
+    });
+    expect(modelFallbackResult.error).toBeNull();
+    expect(modelFallbackResult.candidates).toHaveLength(1);
+    expect(modelFallbackMock).toHaveBeenCalledTimes(2);
+    expect(modelFallbackMock.mock.calls[0][0]).toContain('/gemini-3.5-flash-lite:generateContent');
+    expect(modelFallbackMock.mock.calls[1][0]).toContain('/gemini-4-hydrogen:generateContent');
+  });
+
+  it('falls back to Vertex AI Express on 401/403 and surfaces API error details on final failure', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: { message: 'unauthorized' } }) })
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -481,25 +598,46 @@ describe('googleRoutes helpers', () => {
     const fallbackResult = await searchTransitWithGemini({
       originName: '空港フォールバックテスト',
       destinationName: '市内フォールバックテスト',
-      apiKey: 'AQ.FallbackSuccessKey',
+      apiKey: 'AQ.VertexFallbackKey',
     });
 
     expect(fallbackResult.error).toBeNull();
     expect(fallbackResult.candidates).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0][0]).toContain('aiplatform.googleapis.com');
-    expect(fetchMock.mock.calls[1][0]).toContain('generativelanguage.googleapis.com');
+    expect(fetchMock.mock.calls[0][0]).toContain('generativelanguage.googleapis.com');
+    expect(fetchMock.mock.calls[1][0]).toContain('aiplatform.googleapis.com');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).tools).toEqual([{ googleSearch: {} }]);
 
-    const failBothMock = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) });
-    vi.stubGlobal('fetch', failBothMock);
-    const failedResult = await searchTransitWithGemini({
+    const fail403Mock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: async () => ({ error: { message: 'Permission denied by policy' } }),
+    });
+    vi.stubGlobal('fetch', fail403Mock);
+    const failed403 = await searchTransitWithGemini({
       originName: '認証エラー出発テスト',
       destinationName: '認証エラー到着テスト',
       apiKey: 'AQ.InvalidKey',
     });
-    expect(failBothMock).toHaveBeenCalledTimes(2);
-    expect(failedResult.candidates).toHaveLength(0);
-    expect(failedResult.error).toContain('AIza...');
-    expect(failedResult.error).toContain('AQ....');
+    // 2 calls per provider (with tools, then without tools) across 2 providers
+    expect(fail403Mock).toHaveBeenCalledTimes(4);
+    expect(failed403.candidates).toHaveLength(0);
+    expect(failed403.error).toContain('AQ....');
+    expect(failed403.error).toContain('AIza...');
+    expect(failed403.error).toContain('Permission denied by policy');
+
+    const fail404Mock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      json: async () => ({ error: { message: 'Model is not available' } }),
+    });
+    vi.stubGlobal('fetch', fail404Mock);
+    const failed404 = await searchTransitWithGemini({
+      originName: '404詳細出発テスト',
+      destinationName: '404詳細到着テスト',
+      apiKey: 'AQ.NotFoundKey',
+    });
+    expect(fail404Mock).toHaveBeenCalledTimes(GEMINI_ACTIVE_MODELS.length * 2);
+    expect(failed404.error).toBe('Gemini API エラー (HTTP 404: Model is not available)');
   });
 });

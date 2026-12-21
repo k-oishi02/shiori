@@ -1,6 +1,10 @@
 import type { CardReservation, CardTransit, TransitMode, TripCard } from '../types/trip';
 import { suggestAirportTerminals } from './airportTerminals';
-import { resolveGeminiGenerateContentEndpoints } from './googleRoutes';
+import {
+  GEMINI_ACTIVE_MODELS,
+  extractGeminiTextFromParts,
+  resolveGeminiProviders,
+} from './googleRoutes';
 
 export const GEMINI_API_KEY_STORAGE = 'shiori-gemini-api-key-v1';
 
@@ -186,32 +190,47 @@ export function applySmartExtractToCard(card: TripCard, extracted: SmartExtractR
 
 export async function extractWithGemini(rawText: string, apiKey: string): Promise<SmartExtractResult> {
   const key = apiKey.trim();
-  const targets = resolveGeminiGenerateContentEndpoints(key);
+  const providers = resolveGeminiProviders();
   const prompt = `次の旅行予約メールやメモからスポット情報をJSONのみで抽出してください。存在しない項目は空文字にしてください。
 キー: title, time (HH:MM - HH:MM), badge (SPOT|GOURMET|CAFE|HOTEL|TRAIN|DRIVE), desc (75文字以内), mapQuery, reservationNumber, phone, deadline, reservationName, note
 テキスト:\n${rawText.slice(0, 4000)}`;
-  let res: Response | null = null;
-  for (let i = 0; i < targets.length; i += 1) {
-    res = await fetch(targets[i].endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-      }),
-    });
-    if ((res.status === 401 || res.status === 403 || res.status === 404) && i < targets.length - 1) {
-      continue;
+  let lastRes: Response | null = null;
+  let stopAll = false;
+  for (const provider of providers) {
+    if (stopAll) break;
+    for (const model of GEMINI_ACTIVE_MODELS) {
+      const endpoint = `${provider.baseUrl}/${model}:generateContent`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      });
+      lastRes = res;
+      if (res.ok) {
+        stopAll = true;
+        break;
+      }
+      if (res.status === 404) {
+        continue;
+      }
+      if (res.status === 401 || res.status === 403) {
+        break;
+      }
+      stopAll = true;
+      break;
     }
-    break;
   }
-  if (!res || !res.ok) throw new Error(`Gemini API HTTP ${res?.status ?? 'error'}`);
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-  const parsed = JSON.parse(text) as Record<string, unknown>;
+  if (!lastRes || !lastRes.ok) throw new Error(`Gemini API HTTP ${lastRes?.status ?? 'error'}`);
+  const data = await lastRes.json();
+  const rawOutput = extractGeminiTextFromParts(data?.candidates?.[0]?.content?.parts) || '{}';
+  const cleaned = rawOutput.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim() || '{}';
+  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
   const fallback = parseSmartCardInput(rawText);
   return {
     title: String(parsed.title || fallback.title || '').slice(0, 120),

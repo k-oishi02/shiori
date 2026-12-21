@@ -959,20 +959,61 @@ export function parseGeminiTransitCandidates(
   return results;
 }
 
+export const GEMINI_ACTIVE_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash-lite',
+] as const;
+
+export function resolveGeminiProviders(): Array<{ baseUrl: string; isVertex: boolean }> {
+  return [
+    {
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models',
+      isVertex: false,
+    },
+    {
+      baseUrl: 'https://aiplatform.googleapis.com/v1/publishers/google/models',
+      isVertex: true,
+    },
+  ];
+}
+
 export function resolveGeminiGenerateContentEndpoints(
-  apiKey: string
+  _apiKey: string,
+  model: string = GEMINI_ACTIVE_MODELS[0]
 ): Array<{ endpoint: string; isVertex: boolean }> {
-  const vertex = {
-    endpoint: 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent',
-    isVertex: true,
-  };
-  const aiStudio = {
-    endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-    isVertex: false,
-  };
-  return String(apiKey || '').trim().startsWith('AQ.')
-    ? [vertex, aiStudio]
-    : [aiStudio, vertex];
+  return resolveGeminiProviders().map((provider) => ({
+    endpoint: `${provider.baseUrl}/${model}:generateContent`,
+    isVertex: provider.isVertex,
+  }));
+}
+
+export function extractGeminiTextFromParts(parts: unknown): string {
+  if (!Array.isArray(parts)) return '';
+  const allTexts: string[] = [];
+  const answerTexts: string[] = [];
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    const p = part as { text?: unknown; thought?: unknown };
+    if (typeof p.text !== 'string' || !p.text) continue;
+    allTexts.push(p.text);
+    if (p.thought !== true) {
+      answerTexts.push(p.text);
+    }
+  }
+  return (answerTexts.length > 0 ? answerTexts : allTexts).join('\n');
+}
+
+async function readGeminiErrorDetail(res: Response): Promise<string> {
+  try {
+    if (typeof res.json !== 'function') return '';
+    const data = await res.json();
+    const raw = typeof data?.error?.message === 'string' ? data.error.message : '';
+    const cleaned = raw.replace(/\s+/g, ' ').trim();
+    return cleaned.slice(0, 140);
+  } catch {
+    return '';
+  }
 }
 
 export async function searchTransitWithGemini(params: {
@@ -996,7 +1037,7 @@ export async function searchTransitWithGemini(params: {
     return cached.result;
   }
 
-  const targets = resolveGeminiGenerateContentEndpoints(key);
+  const providers = resolveGeminiProviders();
   const coordHint = oCoord || dCoord
     ? `\n参考座標: 出発(${oCoord || '不明'}) → 到着(${dCoord || '不明'}) ※同名施設を取り違えないよう座標の地域を優先してください。`
     : '';
@@ -1008,66 +1049,77 @@ export async function searchTransitWithGemini(params: {
 - 説明文やコードブロックは不要で、次のJSON形式のみ出力してください:
 {"candidates":[{"mode":"BUS|TRAIN|FERRY","label":"路線・手段名","carrier":"運行会社","durationMinutes":25,"departure":"乗車地/駅/バス停","arrival":"降車地/駅/バス停","gate":"のりば等(任意)","note":"乗換や運賃目安(任意)"}]}`;
 
-  try {
-    let res: Response | null = null;
-    for (let i = 0; i < targets.length; i += 1) {
-      const target = targets[i];
-      const invoke = async (useSearchTool: boolean) =>
-        fetch(target.endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': key,
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            ...(useSearchTool
-              ? {
-                  tools: [target.isVertex ? { googleSearch: {} } : { google_search: {} }],
-                  generationConfig: { temperature: 0.1 },
-                }
-              : { generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } }),
-          }),
-        });
+  const invoke = async (endpoint: string, isVertex: boolean, useSearchTool: boolean) =>
+    fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': key,
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        ...(useSearchTool
+          ? { tools: [isVertex ? { googleSearch: {} } : { google_search: {} }] }
+          : { generationConfig: { responseMimeType: 'application/json' } }),
+      }),
+    });
 
-      res = await invoke(true);
-      if (res.status === 400) {
-        res = await invoke(false);
+  try {
+    let lastStatus = 0;
+    let lastDetail = '';
+    let stopAll = false;
+
+    for (const provider of providers) {
+      if (stopAll) break;
+      for (const model of GEMINI_ACTIVE_MODELS) {
+        const endpoint = `${provider.baseUrl}/${model}:generateContent`;
+        let res = await invoke(endpoint, provider.isVertex, true);
+        if (res.status === 400 || res.status === 403) {
+          res = await invoke(endpoint, provider.isVertex, false);
+        }
+        if (res.ok) {
+          const data = await res.json();
+          const text = extractGeminiTextFromParts(data?.candidates?.[0]?.content?.parts);
+          const candidates = parseGeminiTransitCandidates(text, oName, dName);
+          const result = {
+            candidates,
+            error: candidates.length === 0 ? 'AIから公共交通ルート候補を取得できませんでした。' : null,
+          };
+          if (candidates.length > 0) {
+            aiTransitCache.set(cacheKey, { savedAt: Date.now(), result });
+          }
+          return result;
+        }
+        lastStatus = res.status;
+        lastDetail = await readGeminiErrorDetail(res);
+        if (res.status === 404) {
+          continue;
+        }
+        if (res.status === 401 || res.status === 403) {
+          break;
+        }
+        stopAll = true;
+        break;
       }
-      if ((res.status === 401 || res.status === 403 || res.status === 404) && i < targets.length - 1) {
-        continue;
-      }
-      break;
     }
-    if (!res) {
+
+    if (lastStatus === 0) {
       return { candidates: [], error: '通信エラーによりAI経路検索を実行できませんでした。' };
     }
-    if (res.status === 401 || res.status === 403) {
+    if (lastStatus === 401 || lastStatus === 403) {
+      const detailSuffix = lastDetail ? `（${lastDetail}）` : '';
       return {
         candidates: [],
-        error: 'Gemini APIキーが無効か権限がありません。Google AI Studio（AIza...）または Vertex AI Express（AQ....）のキーか確認してください。',
+        error: `Gemini APIキーが無効か権限がありません。Google AI Studio の API キー（AQ.... / AIza...）か確認してください。${detailSuffix}`,
       };
     }
-    if (res.status === 429) {
+    if (lastStatus === 429) {
       return { candidates: [], error: 'Gemini APIの利用上限に達しました。少し待って再度お試しください。' };
     }
-    if (!res.ok) {
-      return { candidates: [], error: `Gemini API エラー (HTTP ${res.status})` };
-    }
-    const data = await res.json();
-    const parts = data?.candidates?.[0]?.content?.parts;
-    const text = Array.isArray(parts)
-      ? parts.map((p: { text?: string }) => (typeof p?.text === 'string' ? p.text : '')).join('\n')
-      : '';
-    const candidates = parseGeminiTransitCandidates(text, oName, dName);
-    const result = {
-      candidates,
-      error: candidates.length === 0 ? 'AIから公共交通ルート候補を取得できませんでした。' : null,
+    return {
+      candidates: [],
+      error: `Gemini API エラー (HTTP ${lastStatus}${lastDetail ? `: ${lastDetail}` : ''})`,
     };
-    if (candidates.length > 0) {
-      aiTransitCache.set(cacheKey, { savedAt: Date.now(), result });
-    }
-    return result;
   } catch {
     return { candidates: [], error: '通信エラーによりAI経路検索を実行できませんでした。' };
   }
