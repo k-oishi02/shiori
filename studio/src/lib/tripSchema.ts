@@ -2,7 +2,9 @@ import {
   ATMOSPHERES,
   type AtmosphereId,
   type Candidate,
+  type CardTransit,
   type Planning,
+  type TransitMode,
   type Trip,
   type TripCard,
 } from '../types/trip';
@@ -18,6 +20,8 @@ const TIME_RANGE_PATTERN = /^(\d{2}):(\d{2}) - (\d{2}):(\d{2})$/;
 const VALID_CATEGORIES = new Set(['gourmet', 'sightseeing', 'hotel', 'transport', 'other']);
 const VALID_PRIORITIES = new Set(['high', 'normal', 'low']);
 const VALID_STATUSES = new Set(['draft', 'assigned']);
+const VALID_TRANSIT_MODES = new Set<TransitMode>(['TRAIN', 'AIRPLANE', 'BUS', 'FERRY', 'DRIVE', 'WALK']);
+const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DEFAULT_THEME = { mode: 'auto' as const, accent: '#f4d35e' };
 const DEFAULT_FEATURES = { nowMode: true, expenses: true, notifications: false };
 
@@ -104,6 +108,50 @@ export function shiftTimeRange(timeStr: string | undefined, deltaMinutes: number
     return `${formatMinute(nextStart)} - ${formatMinute(nextStart + 60)}`;
   }
   return deltaMinutes >= 0 ? '10:00 - 11:00' : '09:00 - 10:00';
+}
+
+export function computeTransitDurationMinutes(
+  departureTime?: string,
+  arrivalTime?: string
+): number | null {
+  const dep = str(departureTime, 5);
+  const arr = str(arrivalTime, 5);
+  if (!HHMM_PATTERN.test(dep) || !HHMM_PATTERN.test(arr)) return null;
+  const [dh, dm] = dep.split(':').map(Number);
+  const [ah, am] = arr.split(':').map(Number);
+  const depMin = dh * 60 + dm;
+  const arrMin = ah * 60 + am;
+  if (depMin === arrMin) return null;
+  const diff = arrMin > depMin ? arrMin - depMin : 1440 - depMin + arrMin;
+  return diff > 0 && diff <= 1440 ? diff : null;
+}
+
+export function cleanTransit(raw: unknown): CardTransit | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const t = raw as Record<string, unknown>;
+  const modeRaw = str(t.mode, 16).toUpperCase() as TransitMode;
+  if (!VALID_TRANSIT_MODES.has(modeRaw)) return undefined;
+
+  const cleaned: CardTransit = { mode: modeRaw };
+  const textFields: Array<[Exclude<keyof CardTransit, 'mode' | 'departureTime' | 'arrivalTime'>, number]> = [
+    ['serviceName', 100],
+    ['carrier', 60],
+    ['departure', 80],
+    ['arrival', 80],
+    ['gate', 80],
+    ['seat', 80],
+    ['bookingRef', 80],
+    ['note', 200],
+  ];
+  for (const [k, max] of textFields) {
+    const val = str(t[k], max);
+    if (val) cleaned[k] = val;
+  }
+  for (const tk of ['departureTime', 'arrivalTime'] as const) {
+    const val = str(t[tk], 5);
+    if (HHMM_PATTERN.test(val)) cleaned[tk] = val;
+  }
+  return cleaned;
 }
 
 function resolveMapFields(source: Record<string, unknown>): { mapQuery?: string; mapUrl?: string } {
@@ -221,6 +269,9 @@ export function cleanCard(card: Partial<TripCard> | Record<string, unknown>, day
     if (buffer != null) constraints.arrivalBufferMinutes = buffer;
     if (Object.keys(constraints).length) cleaned.constraints = constraints;
   }
+
+  const transit = cleanTransit(source.transit);
+  if (transit) cleaned.transit = transit;
 
   if (source.timeLocked === true) cleaned.timeLocked = true;
   return cleaned as unknown as TripCard;

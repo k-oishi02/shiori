@@ -1,0 +1,153 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanCard, cleanTransit, migrateTripToV2, renderTransitTicketHtml } from '../src/trip-v2-core.js';
+import { validateTripInput } from '../src/draft-validation.js';
+import { escapeHtml } from '../src/viewer-ui.js';
+
+describe('Between-spot Transit Ticket (TRAIN / AIRPLANE / BUS / FERRY)', () => {
+  it('preserves valid transit fields in cleanCard and migrateTripToV2 and strips invalid ones', () => {
+    const trip = migrateTripToV2({
+      tripId: 'hakodate-2026',
+      title: '函館の旅',
+      days: {
+        day1: [
+          {
+            title: '函館空港',
+            transit: {
+              mode: 'airplane',
+              carrier: 'JAL',
+              serviceName: 'JAL 587便',
+              departure: '羽田空港 (HND)',
+              arrival: '函館空港 (HKD)',
+              departureTime: '11:30',
+              arrivalTime: '12:50',
+              gate: '14番ゲート',
+              seat: '22A',
+              bookingRef: 'XYZ789',
+              note: '窓側席',
+            },
+          },
+          {
+            title: '函館駅',
+            transit: {
+              mode: 'BUS',
+              serviceName: '函館空港シャトル',
+              departureTime: '13:10',
+              arrivalTime: '13:30',
+            },
+          },
+          {
+            title: '大沼公園',
+            transit: {
+              mode: 'TRAIN',
+              carrier: 'JR北海道',
+              serviceName: '北斗 13号',
+              departureTime: '14:00',
+              arrivalTime: '14:28',
+              seat: '4号車 5D',
+            },
+          },
+          {
+            title: '竹芝桟橋',
+            transit: {
+              mode: 'FERRY',
+              serviceName: 'さるびあ丸',
+              departureTime: '18:10',
+              arrivalTime: '19:45',
+            },
+          },
+        ],
+      },
+    });
+
+    assert.equal(trip.days.day1[0].transit?.mode, 'AIRPLANE');
+    assert.equal(trip.days.day1[0].transit?.serviceName, 'JAL 587便');
+    assert.equal(trip.days.day1[1].transit?.mode, 'BUS');
+    assert.equal(trip.days.day1[2].transit?.mode, 'TRAIN');
+    assert.equal(trip.days.day1[3].transit?.mode, 'FERRY');
+
+    const invalidMode = cleanCard({ title: 'NG', transit: { mode: 'SUBMARINE', serviceName: 'X' } }, 'day1', 0);
+    assert.equal(invalidMode.transit, undefined);
+
+    const invalidTime = cleanTransit({ mode: 'TRAIN', departureTime: '99:00', arrivalTime: '10:30' });
+    assert.deepEqual(invalidTime, { mode: 'TRAIN', arrivalTime: '10:30' });
+  });
+
+  it('validates card.transit in draft-validation.js', () => {
+    const baseTrip = {
+      schemaVersion: 2,
+      tripId: 'transit-check',
+      title: '便検証テスト',
+      days: {
+        day1: [
+          {
+            cardId: 'day1-01-valid',
+            title: '東京駅',
+            transit: {
+              mode: 'TRAIN',
+              carrier: 'JR東海',
+              serviceName: 'のぞみ 15号',
+              departureTime: '08:00',
+              arrivalTime: '10:15',
+            },
+          },
+        ],
+      },
+    };
+    const okErrors = validateTripInput(baseTrip);
+    assert.equal(okErrors.length, 0);
+
+    const badTrip = structuredClone(baseTrip);
+    badTrip.days.day1[0].transit.mode = 'HELICOPTER';
+    badTrip.days.day1[0].transit.departureTime = '25:00';
+    const badErrors = validateTripInput(badTrip);
+    assert.ok(badErrors.some((e) => e.includes('transit.mode')));
+    assert.ok(badErrors.some((e) => e.includes('departureTime')));
+  });
+
+  it('renders legacy .v2-travel-hint when transit is absent and XSS-safe ticket markup when present', () => {
+    const legacy = renderTransitTicketHtml({ title: 'Spot' }, 1, 20, '09:40までに出発', '首都高経由', escapeHtml);
+    assert.match(legacy, /class="v2-travel-hint"/);
+    assert.doesNotMatch(legacy, /v2-transit-ticket/);
+    assert.match(legacy, /移動 約20分/);
+    assert.match(legacy, /経由: 首都高経由/);
+
+    const emptyFirst = renderTransitTicketHtml({ title: 'Start' }, 0, 10, '', '', escapeHtml);
+    assert.equal(emptyFirst, '');
+
+    const ticket = renderTransitTicketHtml(
+      {
+        title: '函館空港',
+        transit: {
+          mode: 'AIRPLANE',
+          carrier: 'JAL',
+          serviceName: '<script>alert(1)</script>587便',
+          departure: '羽田空港',
+          arrival: '函館空港',
+          departureTime: '11:30',
+          arrivalTime: '12:50',
+          gate: '14番',
+          seat: '22A',
+          bookingRef: 'ABC123',
+          note: '早め集合',
+        },
+      },
+      1,
+      80,
+      '11:00までに出発',
+      '',
+      escapeHtml
+    );
+
+    assert.match(ticket, /class="v2-travel-hint v2-transit-ticket"/);
+    assert.match(ticket, /data-transit-mode="AIRPLANE"/);
+    assert.match(ticket, /11:30/);
+    assert.match(ticket, /12:50/);
+    assert.match(ticket, /14番/);
+    assert.match(ticket, /22A/);
+    assert.match(ticket, /ABC123/);
+    assert.match(ticket, /早め集合/);
+    assert.doesNotMatch(ticket, /<script>/);
+    assert.match(ticket, /&lt;script&gt;alert\(1\)&lt;\/script&gt;587便/);
+  });
+});

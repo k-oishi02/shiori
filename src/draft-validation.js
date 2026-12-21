@@ -315,6 +315,32 @@ export function validateTripInput(t) {
             }
           }
 
+          if (card.transit !== undefined) {
+            const validModes = new Set(['TRAIN', 'AIRPLANE', 'BUS', 'FERRY', 'DRIVE', 'WALK']);
+            if (!isNonArrayObject(card.transit)) {
+              errors.push(`${label}の便情報（transit）はオブジェクトである必要があります。`);
+            } else {
+              const mode = typeof card.transit.mode === 'string' ? card.transit.mode.toUpperCase() : '';
+              if (!validModes.has(mode)) {
+                errors.push(`${label}の移動種別（transit.mode）は TRAIN / AIRPLANE / BUS / FERRY / DRIVE / WALK のいずれかで指定してください。`);
+              }
+              checkOptionalString(card.transit.serviceName, 100, `${label}の便名・列車名`, errors);
+              checkOptionalString(card.transit.carrier, 60, `${label}の運行会社`, errors);
+              checkOptionalString(card.transit.departure, 80, `${label}の出発地`, errors);
+              checkOptionalString(card.transit.arrival, 80, `${label}の到着地`, errors);
+              checkOptionalString(card.transit.gate, 80, `${label}のゲート・のりば`, errors);
+              checkOptionalString(card.transit.seat, 80, `${label}の座席・号車`, errors);
+              checkOptionalString(card.transit.bookingRef, 80, `${label}の便予約番号`, errors);
+              checkOptionalString(card.transit.note, 200, `${label}の便メモ`, errors);
+              for (const tk of ['departureTime', 'arrivalTime']) {
+                const tval = card.transit[tk];
+                if (tval !== undefined && tval !== '' && !isValidHHmm(tval)) {
+                  errors.push(`${label}の${tk}はHH:mm形式で指定してください。`);
+                }
+              }
+            }
+          }
+
           if (card.constraints !== undefined) {
             if (!isNonArrayObject(card.constraints)) {
               errors.push(`${label}の制約情報（constraints）はオブジェクトである必要があります。`);

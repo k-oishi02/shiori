@@ -79,6 +79,66 @@ function cleanReservation(value) {
   return Object.keys(reservation).length ? reservation : undefined;
 }
 
+const VALID_TRANSIT_MODES = new Set(['TRAIN', 'AIRPLANE', 'BUS', 'FERRY', 'DRIVE', 'WALK']);
+const TRANSIT_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TRANSIT_TICKET_META = Object.freeze({
+  TRAIN: Object.freeze({ icon: '🚆', label: 'TRAIN', gate: 'ホーム', seat: '号車・座席' }),
+  AIRPLANE: Object.freeze({ icon: '✈', label: 'AIRPLANE', gate: 'ゲート', seat: '座席' }),
+  BUS: Object.freeze({ icon: '🚌', label: 'BUS', gate: 'のりば', seat: '座席' }),
+  FERRY: Object.freeze({ icon: '⛴', label: 'FERRY', gate: 'ターミナル/桟橋', seat: '船室・席' }),
+  DRIVE: Object.freeze({ icon: '🚗', label: 'DRIVE', gate: '駐車場/IC', seat: '車両・同乗' }),
+  WALK: Object.freeze({ icon: '🚶', label: 'WALK', gate: '出口/目印', seat: '備考' })
+});
+
+function defaultEscapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+export function cleanTransit(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const mode = string(value.mode, 16).toUpperCase();
+  if (!VALID_TRANSIT_MODES.has(mode)) return undefined;
+  const transit = { mode };
+  const fields = { serviceName: 100, carrier: 60, departure: 80, arrival: 80, gate: 80, seat: 80, bookingRef: 80, note: 200 };
+  Object.entries(fields).forEach(([key, max]) => {
+    const item = string(value[key], max);
+    if (item) transit[key] = item;
+  });
+  ['departureTime', 'arrivalTime'].forEach(key => {
+    const item = string(value[key], 5);
+    if (TRANSIT_TIME_PATTERN.test(item)) transit[key] = item;
+  });
+  return transit;
+}
+
+export function renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, routeHint, escapeHtml = defaultEscapeHtml) {
+  const esc = typeof escapeHtml === 'function' ? escapeHtml : defaultEscapeHtml;
+  const transit = cleanTransit(card?.transit);
+  if (!transit) {
+    const routeHintChip = routeHint ? `<span class="v2-route-chip">経由: ${esc(routeHint)}</span>` : '';
+    return cardIndex > 0 && (travelMin || routeHint)
+      ? `<div class="v2-travel-hint"><span class="travel-car-icon" aria-hidden="true"></span>${travelMin ? `<strong>移動 約${travelMin}分</strong>` : ''}${depLabel ? `<span>${esc(depLabel)}</span>` : ''}${routeHintChip}</div>`
+      : '';
+  }
+  const meta = TRANSIT_TICKET_META[transit.mode];
+  const serviceLine = [transit.carrier, transit.serviceName].filter(Boolean).join(' ');
+  const durParts = [];
+  if (travelMin) durParts.push(`約${travelMin}分`);
+  if (depLabel) durParts.push(depLabel);
+  const durHtml = durParts.length ? `<span class="v2-transit-duration">${esc(durParts.join(' · '))}</span>` : '';
+  const hasRoute = Boolean(transit.departure || transit.arrival || transit.departureTime || transit.arrivalTime);
+  const routeHtml = hasRoute ? `<div class="v2-transit-route"><div class="v2-transit-leg is-dep">${transit.departureTime ? `<span class="v2-transit-time">${esc(transit.departureTime)}</span>` : ''}<span class="v2-transit-place">${esc(transit.departure || '出発')}</span></div><div class="v2-transit-arrow" aria-hidden="true"><span class="v2-transit-line"></span><span>${meta.icon}</span><span class="v2-transit-line"></span><span>→</span></div><div class="v2-transit-leg is-arr">${transit.arrivalTime ? `<span class="v2-transit-time">${esc(transit.arrivalTime)}</span>` : ''}<span class="v2-transit-place">${esc(transit.arrival || '到着')}</span></div></div>` : '';
+  const metaChips = [
+    transit.gate ? `<span class="v2-transit-meta-item"><b>${esc(meta.gate)}</b>${esc(transit.gate)}</span>` : '',
+    transit.seat ? `<span class="v2-transit-meta-item"><b>${esc(meta.seat)}</b>${esc(transit.seat)}</span>` : '',
+    transit.bookingRef ? `<span class="v2-transit-meta-item"><b>予約番号</b>${esc(transit.bookingRef)}</span>` : '',
+    routeHint ? `<span class="v2-transit-meta-item"><b>経由</b>${esc(routeHint)}</span>` : ''
+  ].filter(Boolean).join('');
+  const noteHtml = transit.note ? `<div class="v2-transit-note">${esc(transit.note)}</div>` : '';
+  const stubHtml = (metaChips || noteHtml) ? `<div class="v2-transit-stub">${metaChips ? `<div class="v2-transit-meta">${metaChips}</div>` : ''}${noteHtml}</div>` : '';
+  return `<div class="v2-travel-hint v2-transit-ticket" data-transit-mode="${transit.mode}"><div class="v2-transit-head"><span class="v2-transit-badge">${meta.icon} ${meta.label}</span>${serviceLine ? `<strong class="v2-transit-service">${esc(serviceLine)}</strong>` : ''}${durHtml}</div>${routeHtml}${stubHtml}</div>`;
+}
+
 function cleanLink(link) {
   if (!link || typeof link !== 'object' || Array.isArray(link)) return null;
   const label = string(link.label, 40);
@@ -131,6 +191,8 @@ export function cleanCard(card, dayKey = 'day1', index = 0) {
     if (buffer != null) constraints.arrivalBufferMinutes = buffer;
     if (Object.keys(constraints).length) cleaned.constraints = constraints;
   }
+  const transit = cleanTransit(source.transit);
+  if (transit) cleaned.transit = transit;
   if (source.timeLocked === true) cleaned.timeLocked = true;
   return cleaned;
 }

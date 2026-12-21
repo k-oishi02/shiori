@@ -2365,6 +2365,134 @@
     margin-top: 2px;
   }
 
+  /* Boarding-pass / Ticket Style Transit Leg Connector */
+  .v2-transit-ticket {
+    --transit-accent: var(--sh-accent);
+    --transit-tint: var(--sh-surface-soft);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--transit-tint) 68%, var(--sh-surface-glass));
+    border: 1px solid color-mix(in srgb, var(--transit-accent) 28%, var(--sh-line));
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.03);
+    color: var(--sh-ink);
+  }
+  .v2-transit-ticket[data-transit-mode="AIRPLANE"] { --transit-accent: #0284c7; --transit-tint: #e0f2fe; }
+  .v2-transit-ticket[data-transit-mode="TRAIN"] { --transit-accent: #059669; --transit-tint: #d1fae5; }
+  .v2-transit-ticket[data-transit-mode="BUS"] { --transit-accent: #d97706; --transit-tint: #fef3c7; }
+  .v2-transit-ticket[data-transit-mode="FERRY"] { --transit-accent: #0891b2; --transit-tint: #cffafe; }
+  .v2-transit-ticket[data-transit-mode="DRIVE"] { --transit-accent: #4f46e5; --transit-tint: #e0e7ff; }
+  .v2-transit-ticket[data-transit-mode="WALK"] { --transit-accent: #475569; --transit-tint: #f1f5f9; }
+  .v2-transit-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+  }
+  .v2-transit-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--transit-accent) 16%, transparent);
+    color: color-mix(in srgb, var(--transit-accent) 88%, var(--sh-ink));
+    font-size: .64rem;
+    font-weight: 800;
+    letter-spacing: .06em;
+  }
+  .v2-transit-service {
+    color: var(--sh-ink);
+    font-size: .8rem;
+    font-weight: 700;
+  }
+  .v2-transit-duration {
+    margin-left: auto;
+    color: var(--sh-muted);
+    font-size: .68rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .v2-transit-route {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed color-mix(in srgb, var(--transit-accent) 26%, var(--sh-line));
+  }
+  .v2-transit-leg {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1 1 0;
+    gap: 1px;
+  }
+  .v2-transit-leg.is-arr {
+    text-align: right;
+  }
+  .v2-transit-time {
+    color: var(--sh-ink);
+    font-size: .92rem;
+    font-weight: 800;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+  }
+  .v2-transit-place {
+    color: var(--sh-muted);
+    font-size: .7rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .v2-transit-arrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    color: color-mix(in srgb, var(--transit-accent) 85%, var(--sh-ink));
+    font-size: .74rem;
+  }
+  .v2-transit-line {
+    width: 14px;
+    height: 0;
+    border-top: 1px dashed color-mix(in srgb, var(--transit-accent) 55%, var(--sh-line));
+  }
+  .v2-transit-stub {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 7px;
+    border-top: 1px dashed color-mix(in srgb, var(--transit-accent) 22%, var(--sh-line));
+  }
+  .v2-transit-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 6px;
+  }
+  .v2-transit-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--sh-surface-glass-soft);
+    border: 1px solid var(--sh-line);
+    color: var(--sh-ink);
+    font-size: .66rem;
+    font-weight: 600;
+  }
+  .v2-transit-meta-item b {
+    color: var(--sh-muted);
+    font-weight: 700;
+  }
+  .v2-transit-note {
+    color: var(--sh-muted);
+    font-size: .68rem;
+    line-height: 1.45;
+  }
+
   /* 8. Modern Architectural Buttons (Zero Pill Sausages, Crisp Clean Edges) */
   .j-btn-row {
     display: flex;

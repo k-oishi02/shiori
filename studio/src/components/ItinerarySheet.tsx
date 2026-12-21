@@ -29,7 +29,6 @@ import {
   Trash2,
   Check,
   MapPin,
-  Clock,
   Route,
   Lightbulb,
   Heart,
@@ -39,17 +38,15 @@ import {
   resolveAtmosphere,
   type AtmosphereId,
   type Candidate,
+  type CardTransit,
   type GeoPoint,
   type Planning,
   type RoomSuggestion,
   type Trip,
   type TripCard,
 } from '../types/trip';
-import {
-  formatRouteDistance,
-  formatRouteDuration,
-  type RouteLegResult,
-} from '../lib/googleRoutes';
+import type { RouteLegResult } from '../lib/googleRoutes';
+import { TransitLegConnector } from './TransitLegConnector';
 
 interface ItinerarySheetProps {
   trip: Trip;
@@ -72,6 +69,12 @@ interface ItinerarySheetProps {
   onSelectCard: (cardId: string) => void;
   onReorderCards: (dayKey: string, nextCards: TripCard[]) => void;
   onUpdateTravelMinutes: (dayKey: string, cardId: string, minutes: number | undefined) => void;
+  onUpdateCardTransit: (
+    dayKey: string,
+    cardId: string,
+    transit: CardTransit | undefined,
+    syncedTravelMinutes?: number
+  ) => void;
   onApplyComputedTravelTimes: () => void;
   onAdoptSuggestion: (s: RoomSuggestion, target: 'day' | 'candidate') => void;
   onDeclineSuggestion: (s: RoomSuggestion) => void;
@@ -91,6 +94,7 @@ type SheetTab = 'timeline' | 'candidates' | 'checklist';
 
 function SortableSpotCard({
   card,
+  previousCardTitle,
   index,
   selected,
   geocoded,
@@ -100,8 +104,10 @@ function SortableSpotCard({
   computedLeg,
   onSelect,
   onChangeTravel,
+  onChangeTransit,
 }: {
   card: TripCard;
+  previousCardTitle?: string;
   index: number;
   selected: boolean;
   geocoded: boolean;
@@ -111,6 +117,7 @@ function SortableSpotCard({
   computedLeg?: RouteLegResult;
   onSelect: () => void;
   onChangeTravel: (minutes: number | undefined) => void;
+  onChangeTransit: (transit: CardTransit | undefined, syncedTravelMinutes?: number) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: card.cardId,
@@ -124,43 +131,14 @@ function SortableSpotCard({
 
   return (
     <div ref={setNodeRef} style={style}>
-      {index > 0 && (
-        <div className="my-1 ml-[26px] flex items-center gap-2 border-l-2 border-dashed border-slate-200 pl-3 py-0.5">
-          <Clock className="h-3 w-3 text-slate-300" />
-          <label className="inline-flex items-center gap-1 rounded-full bg-slate-100/90 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200/70">
-            <span>移動</span>
-            <input
-              type="number"
-              min={0}
-              max={1440}
-              value={card.travelMinutesFromPrevious ?? ''}
-              placeholder="—"
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => {
-                const raw = e.target.value;
-                onChangeTravel(raw === '' ? undefined : Math.max(0, Math.min(1440, Number(raw))));
-              }}
-              className="w-9 bg-transparent text-center font-semibold text-slate-700 focus:outline-none"
-            />
-            <span>分</span>
-          </label>
-          {computedLeg && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onChangeTravel(computedLeg.durationMinutes);
-              }}
-              className="tabular-time inline-flex items-center gap-1 rounded-full bg-[#edeafd] px-2 py-0.5 text-[10px] font-bold text-[#5452a3] transition hover:bg-[#e1dcfa]"
-              title="クリックして実測時間を反映"
-            >
-              <Route className="h-2.5 w-2.5" />
-              {formatRouteDuration(computedLeg.durationMinutes)}
-              {computedLeg.distanceMeters > 0 ? ` · ${formatRouteDistance(computedLeg.distanceMeters)}` : ''}
-            </button>
-          )}
-        </div>
-      )}
+      <TransitLegConnector
+        index={index}
+        card={card}
+        previousCardTitle={previousCardTitle}
+        computedLeg={computedLeg}
+        onChangeTravel={onChangeTravel}
+        onChangeTransit={onChangeTransit}
+      />
 
       <div
         role="button"
@@ -256,6 +234,7 @@ export function ItinerarySheet({
   onSelectCard,
   onReorderCards,
   onUpdateTravelMinutes,
+  onUpdateCardTransit,
   onApplyComputedTravelTimes,
   onAdoptSuggestion,
   onDeclineSuggestion,
@@ -505,6 +484,7 @@ export function ItinerarySheet({
                       <SortableSpotCard
                         key={card.cardId}
                         card={card}
+                        previousCardTitle={index > 0 ? activeCards[index - 1]?.title : undefined}
                         index={index}
                         selected={card.cardId === selectedCardId}
                         geocoded={Boolean(geoByCardId[card.cardId])}
@@ -514,6 +494,9 @@ export function ItinerarySheet({
                         computedLeg={routeLegsByToCardId[card.cardId]}
                         onSelect={() => onSelectCard(card.cardId)}
                         onChangeTravel={(mins) => onUpdateTravelMinutes(activeDayKey, card.cardId, mins)}
+                        onChangeTransit={(transit, syncedMins) =>
+                          onUpdateCardTransit(activeDayKey, card.cardId, transit, syncedMins)
+                        }
                       />
                     ))}
                   </div>

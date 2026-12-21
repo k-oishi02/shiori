@@ -1,7 +1,7 @@
 /**
  * Viewer UI: DOM Builders, Device App Intents, Tab Navigation & Swipe Gestures
  */
-
+import { renderTransitTicketHtml } from './trip-v2-core.js';
 export const APP_ICONS = Object.freeze({ ana: 'images/ana-app.jpg', helloCycling: 'images/hello-cycling-app.png', tabelog: 'images/tabelog.png', jalan: 'images/jalan-app.jpg', toyota: 'images/toyota-rent-app.png' });
 export const TOYOTA_RENTAL_APP = Object.freeze({
   webUrl: 'https://rent.toyota.co.jp/cp/18_ser_app01/',
@@ -225,8 +225,7 @@ export function buildShioriUI(data) {
       const depMin = sMin == null ? null : sMin - travelMin;
       const depLabel = depMin == null ? '' : `${String(Math.floor((depMin + 1440) % 1440 / 60)).padStart(2, '0')}:${String((depMin + 1440) % 60).padStart(2, '0')}までに出発`;
       const routeHint = String(card?.routeHint || '').trim(), waypoints = String(card?.waypoints || '').trim();
-      const routeHintChip = routeHint ? `<span class="v2-route-chip">経由: ${escapeHtml(routeHint)}</span>` : '';
-      const travelHintHtml = cardIndex > 0 && (travelMin || routeHint) ? `<div class="v2-travel-hint"><span class="travel-car-icon" aria-hidden="true"></span>${travelMin ? `<strong>移動 約${travelMin}分</strong>` : ''}${depLabel ? `<span>${depLabel}</span>` : ''}${routeHintChip}</div>` : '';
+      const travelHintHtml = renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, routeHint, escapeHtml);
 
       let resHtml = '';
       if (card.reservation && typeof card.reservation === 'object') {

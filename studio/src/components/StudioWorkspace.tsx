@@ -4,6 +4,7 @@ import {
   type AdminSession,
   type AtmosphereId,
   type Candidate,
+  type CardTransit,
   type DistributionRecord,
   type GeoPoint,
   type KnownMember,
@@ -776,6 +777,22 @@ export function StudioWorkspace({
             },
           })
         }
+        onUpdateCardTransit={(dk, cardId, transit: CardTransit | undefined, syncedTravelMinutes?: number) =>
+          commitChange({
+            ...trip,
+            days: {
+              ...trip.days,
+              [dk]: (trip.days[dk] || []).map((c) => {
+                if (c.cardId !== cardId) return c;
+                const nextCard = { ...c };
+                if (transit) nextCard.transit = transit;
+                else delete nextCard.transit;
+                if (syncedTravelMinutes != null) nextCard.travelMinutesFromPrevious = syncedTravelMinutes;
+                return nextCard;
+              }),
+            },
+          })
+        }
         onApplyComputedTravelTimes={handleApplyComputedTravelTimes}
         onAdoptSuggestion={handleAdoptSuggestion}
         onDeclineSuggestion={handleDeclineSuggestion}
@@ -881,6 +898,8 @@ export function StudioWorkspace({
           key={selectedCard.cardId}
           card={selectedCard}
           index={selectedIndex}
+          isFirstCard={selectedIndex === 0}
+          previousCardTitle={selectedIndex > 0 ? activeCards[selectedIndex - 1]?.title : undefined}
           geoPoint={geoByCardId[selectedCard.cardId]}
           geocoding={geocodingCardId === selectedCard.cardId}
           onUpdate={(nextCard) => {

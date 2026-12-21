@@ -5,6 +5,8 @@ import {
   buildTripExport,
   cleanCard,
   cleanPlanning,
+  cleanTransit,
+  computeTransitDurationMinutes,
   createBlankTrip,
   migrateTripToV2,
   parseTripImport,
@@ -95,5 +97,63 @@ describe('tripSchema', () => {
     ];
     const errors = validateTripDraft(trip, blankPlanning());
     expect(errors.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('cleans valid transit tickets across TRAIN, AIRPLANE, BUS, FERRY and drops invalid entries', () => {
+    const flight = cleanCard(
+      {
+        title: '函館空港',
+        transit: {
+          mode: 'airplane',
+          carrier: 'JAL',
+          serviceName: 'JAL 587便',
+          departure: '羽田空港 (HND)',
+          arrival: '函館空港 (HKD)',
+          departureTime: '11:30',
+          arrivalTime: '12:50',
+          gate: '第1ターミナル 14番',
+          seat: '22A',
+          bookingRef: 'ABC123',
+          note: '保安検査は20分前まで',
+        },
+      },
+      'day1',
+      1
+    );
+    expect(flight.transit).toEqual({
+      mode: 'AIRPLANE',
+      carrier: 'JAL',
+      serviceName: 'JAL 587便',
+      departure: '羽田空港 (HND)',
+      arrival: '函館空港 (HKD)',
+      departureTime: '11:30',
+      arrivalTime: '12:50',
+      gate: '第1ターミナル 14番',
+      seat: '22A',
+      bookingRef: 'ABC123',
+      note: '保安検査は20分前まで',
+    });
+
+    const ferry = cleanTransit({
+      mode: 'FERRY',
+      serviceName: 'さるびあ丸',
+      departureTime: '18:10',
+      arrivalTime: '19:45',
+    });
+    expect(ferry?.mode).toBe('FERRY');
+    expect(cleanTransit({ mode: 'TRAIN', serviceName: 'a'.repeat(150) })?.serviceName?.length).toBe(100);
+    expect(cleanTransit({ mode: 'ROCKET', serviceName: 'Space' })).toBeUndefined();
+    expect(cleanTransit({ mode: 'BUS', departureTime: '25:99', arrivalTime: '10:00' })).toEqual({
+      mode: 'BUS',
+      arrivalTime: '10:00',
+    });
+  });
+
+  it('computes transit durations including cross-midnight legs accurately', () => {
+    expect(computeTransitDurationMinutes('11:30', '12:50')).toBe(80);
+    expect(computeTransitDurationMinutes('23:30', '01:15')).toBe(105);
+    expect(computeTransitDurationMinutes('10:00', '10:00')).toBeNull();
+    expect(computeTransitDurationMinutes('invalid', '12:00')).toBeNull();
+    expect(computeTransitDurationMinutes(undefined, '12:00')).toBeNull();
   });
 });

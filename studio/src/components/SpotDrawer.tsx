@@ -11,9 +11,11 @@ import {
   ChevronRight,
   ExternalLink,
   RefreshCw,
+  Ticket,
 } from 'lucide-react';
-import type { CardConstraints, CardReservation, GeoPoint, TripCard } from '../types/trip';
+import type { CardConstraints, CardReservation, CardTransit, GeoPoint, TripCard } from '../types/trip';
 import { shiftTimeRange } from '../lib/tripSchema';
+import { TransitEditorForm, TransitTicketCard } from './TransitLegConnector';
 import {
   applySmartExtractToCard,
   extractWithGemini,
@@ -24,6 +26,8 @@ import {
 interface SpotDrawerProps {
   card: TripCard;
   index: number;
+  isFirstCard?: boolean;
+  previousCardTitle?: string;
   geoPoint?: GeoPoint;
   geocoding: boolean;
   onUpdate: (nextCard: TripCard) => void;
@@ -35,11 +39,13 @@ interface SpotDrawerProps {
   onNotify: (msg: string, kind?: 'success' | 'error' | 'info') => void;
 }
 
-const QUICK_BADGES = ['SPOT', 'GOURMET', 'CAFE', 'TRAIN', 'DRIVE', 'HOTEL', 'EVENT'];
+const QUICK_BADGES = ['SPOT', 'GOURMET', 'CAFE', 'TRAIN', 'AIRPLANE', 'BUS', 'FERRY', 'DRIVE', 'HOTEL', 'EVENT'];
 
 export function SpotDrawer({
   card,
   index,
+  isFirstCard,
+  previousCardTitle,
   geoPoint,
   geocoding,
   onUpdate,
@@ -52,6 +58,8 @@ export function SpotDrawer({
 }: SpotDrawerProps) {
   const [openRes, setOpenRes] = useState(Boolean(card.reservation && Object.keys(card.reservation).length));
   const [openConst, setOpenConst] = useState(Boolean(card.constraints && Object.keys(card.constraints).length));
+  const [openTransit, setOpenTransit] = useState(Boolean(card.transit));
+  const [editingTransit, setEditingTransit] = useState(false);
   const [openSmart, setOpenSmart] = useState(false);
   const [smartText, setSmartText] = useState('');
   const [smartBusy, setSmartBusy] = useState(false);
@@ -321,6 +329,67 @@ export function SpotDrawer({
             ))}
           </div>
         </section>
+
+        {/* Incoming Transit / Service Accordion */}
+        {(!isFirstCard || Boolean(card.transit)) && (
+          <section className="rounded-2xl border border-indigo-200/80 bg-indigo-50/45 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setOpenTransit((v) => !v)}
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-bold text-indigo-950"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Ticket className="h-3.5 w-3.5 text-[#6e7be2]" />
+                前のスポットからの便・移動情報
+              </span>
+              {openTransit ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            </button>
+            {openTransit && (
+              <div className="space-y-2 border-t border-indigo-200/60 p-3">
+                {card.transit && !editingTransit && (
+                  <TransitTicketCard
+                    compact
+                    transit={card.transit}
+                    onEdit={() => setEditingTransit(true)}
+                    onDelete={() => {
+                      patch({ transit: undefined });
+                      setEditingTransit(false);
+                    }}
+                  />
+                )}
+                {!card.transit && !editingTransit && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingTransit(true)}
+                    className="w-full rounded-xl border border-dashed border-indigo-300/90 bg-white/80 py-2 text-xs font-bold text-[#5452a3] transition hover:bg-white"
+                  >
+                    + 電車・飛行機・バス・船の便を登録
+                  </button>
+                )}
+                {editingTransit && (
+                  <TransitEditorForm
+                    initialTransit={card.transit}
+                    hasExistingTravelMinutes={Boolean(card.travelMinutesFromPrevious)}
+                    previousCardTitle={previousCardTitle}
+                    currentCardTitle={card.title}
+                    onSave={(transit: CardTransit, syncedMinutes?: number) => {
+                      patch({
+                        transit,
+                        ...(syncedMinutes != null ? { travelMinutesFromPrevious: syncedMinutes } : {}),
+                      });
+                      setEditingTransit(false);
+                    }}
+                    onCancel={() => setEditingTransit(false)}
+                    onDelete={() => {
+                      patch({ transit: undefined });
+                      setEditingTransit(false);
+                    }}
+                  />
+                )}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Smart Paste Accordion */}
         <section className="rounded-2xl border border-sky-200/80 bg-sky-50/60 overflow-hidden">

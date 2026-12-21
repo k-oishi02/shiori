@@ -143,6 +143,161 @@ export interface CardLink {
   icon?: string;
 }
 
+export type TransitMode = 'TRAIN' | 'AIRPLANE' | 'BUS' | 'FERRY' | 'DRIVE' | 'WALK';
+
+export interface CardTransit {
+  mode: TransitMode;
+  serviceName?: string;
+  carrier?: string;
+  departure?: string;
+  arrival?: string;
+  departureTime?: string;
+  arrivalTime?: string;
+  gate?: string;
+  seat?: string;
+  bookingRef?: string;
+  note?: string;
+}
+
+export interface TransitModeMeta {
+  mode: TransitMode;
+  label: string;
+  enBadge: string;
+  servicePlaceholder: string;
+  carrierPlaceholder: string;
+  departurePlaceholder: string;
+  arrivalPlaceholder: string;
+  gateLabel: string;
+  gatePlaceholder: string;
+  seatLabel: string;
+  seatPlaceholder: string;
+  cardClass: string;
+  badgeClass: string;
+  iconClass: string;
+  accentHex: string;
+  chipClass: string;
+}
+
+export const TRANSIT_MODE_META: Record<TransitMode, TransitModeMeta> = {
+  TRAIN: {
+    mode: 'TRAIN',
+    label: '電車',
+    enBadge: 'TRAIN',
+    servicePlaceholder: '例: のぞみ 15号 / 東海道線',
+    carrierPlaceholder: '例: JR東海 / 東急電鉄',
+    departurePlaceholder: '例: 東京駅',
+    arrivalPlaceholder: '例: 横浜駅',
+    gateLabel: 'ホーム / 番線',
+    gatePlaceholder: '例: 16番線ホーム',
+    seatLabel: '号車・座席',
+    seatPlaceholder: '例: 7号車 12A',
+    cardClass: 'border-emerald-200/90 bg-emerald-50/85',
+    badgeClass: 'bg-emerald-100 text-emerald-800',
+    iconClass: 'text-emerald-600',
+    accentHex: '#10b981',
+    chipClass: 'bg-emerald-50 text-emerald-700 ring-emerald-200/90 hover:bg-emerald-100/80',
+  },
+  AIRPLANE: {
+    mode: 'AIRPLANE',
+    label: '飛行機',
+    enBadge: 'AIRPLANE',
+    servicePlaceholder: '例: JAL 503便 / NH 55便',
+    carrierPlaceholder: '例: JAL / ANA',
+    departurePlaceholder: '例: 羽田空港 (HND)',
+    arrivalPlaceholder: '例: 函館空港 (HKD)',
+    gateLabel: 'ターミナル / ゲート',
+    gatePlaceholder: '例: 第1ターミナル 14番',
+    seatLabel: '座席',
+    seatPlaceholder: '例: 22A（窓側）',
+    cardClass: 'border-sky-200/90 bg-sky-50/85',
+    badgeClass: 'bg-sky-100 text-sky-800',
+    iconClass: 'text-sky-600',
+    accentHex: '#0ea5e9',
+    chipClass: 'bg-sky-50 text-sky-700 ring-sky-200/90 hover:bg-sky-100/80',
+  },
+  BUS: {
+    mode: 'BUS',
+    label: 'バス',
+    enBadge: 'BUS',
+    servicePlaceholder: '例: 函館空港シャトル / 高速バス3便',
+    carrierPlaceholder: '例: 函館帝産バス',
+    departurePlaceholder: '例: 函館空港 3番のりば',
+    arrivalPlaceholder: '例: 函館駅前',
+    gateLabel: 'のりば / プラットフォーム',
+    gatePlaceholder: '例: 3番のりば',
+    seatLabel: '座席',
+    seatPlaceholder: '例: 4C / 自由席',
+    cardClass: 'border-amber-200/90 bg-amber-50/85',
+    badgeClass: 'bg-amber-100 text-amber-800',
+    iconClass: 'text-amber-600',
+    accentHex: '#f59e0b',
+    chipClass: 'bg-amber-50 text-amber-800 ring-amber-200/90 hover:bg-amber-100/80',
+  },
+  FERRY: {
+    mode: 'FERRY',
+    label: '船・フェリー',
+    enBadge: 'FERRY',
+    servicePlaceholder: '例: さるびあ丸 / 夜間クルーズ',
+    carrierPlaceholder: '例: 東海汽船',
+    departurePlaceholder: '例: 横浜大さん橋',
+    arrivalPlaceholder: '例: 竹芝客船ターミナル',
+    gateLabel: 'ターミナル / 桟橋',
+    gatePlaceholder: '例: A岸壁 / 1番桟橋',
+    seatLabel: '船室 / 席',
+    seatPlaceholder: '例: 特2等 / 甲板',
+    cardClass: 'border-cyan-200/90 bg-cyan-50/85',
+    badgeClass: 'bg-cyan-100 text-cyan-800',
+    iconClass: 'text-cyan-600',
+    accentHex: '#06b6d4',
+    chipClass: 'bg-cyan-50 text-cyan-700 ring-cyan-200/90 hover:bg-cyan-100/80',
+  },
+  DRIVE: {
+    mode: 'DRIVE',
+    label: '車',
+    enBadge: 'DRIVE',
+    servicePlaceholder: '例: 首都高湾岸線経由',
+    carrierPlaceholder: '例: トヨタレンタカー / 自家用車',
+    departurePlaceholder: '例: 横浜駅西口',
+    arrivalPlaceholder: '例: 赤レンガ倉庫駐車場',
+    gateLabel: '駐車場 / IC',
+    gatePlaceholder: '例: みなとみらい出口',
+    seatLabel: '車両 / 同乗',
+    seatPlaceholder: '例: 1号車（6名）',
+    cardClass: 'border-indigo-200/90 bg-indigo-50/85',
+    badgeClass: 'bg-indigo-100 text-indigo-800',
+    iconClass: 'text-indigo-600',
+    accentHex: '#6366f1',
+    chipClass: 'bg-indigo-50 text-indigo-700 ring-indigo-200/90 hover:bg-indigo-100/80',
+  },
+  WALK: {
+    mode: 'WALK',
+    label: '徒歩',
+    enBadge: 'WALK',
+    servicePlaceholder: '例: 象の鼻パーク沿い',
+    carrierPlaceholder: '例: 徒歩移動',
+    departurePlaceholder: '例: 横浜赤レンガ倉庫',
+    arrivalPlaceholder: '例: 横浜大さん橋',
+    gateLabel: '出口 / 目印',
+    gatePlaceholder: '例: 海沿い遊歩道',
+    seatLabel: '備考',
+    seatPlaceholder: '例: 景観ルート',
+    cardClass: 'border-slate-200/90 bg-slate-50/90',
+    badgeClass: 'bg-slate-200/80 text-slate-700',
+    iconClass: 'text-slate-600',
+    accentHex: '#64748b',
+    chipClass: 'bg-slate-100 text-slate-700 ring-slate-200 hover:bg-slate-200/70',
+  },
+};
+
+export const TRANSIT_MODE_LIST: TransitModeMeta[] = [
+  TRANSIT_MODE_META.TRAIN,
+  TRANSIT_MODE_META.AIRPLANE,
+  TRANSIT_MODE_META.BUS,
+  TRANSIT_MODE_META.FERRY,
+  TRANSIT_MODE_META.DRIVE,
+  TRANSIT_MODE_META.WALK,
+];
+
 export interface TripCard {
   cardId: string;
   time?: string;
@@ -165,6 +320,7 @@ export interface TripCard {
   notifyBeforeMinutes?: number[];
   reservation?: CardReservation;
   constraints?: CardConstraints;
+  transit?: CardTransit;
   timeLocked?: boolean;
 }
 
