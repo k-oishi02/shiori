@@ -124,7 +124,7 @@ describe('Passcode-protected invites & contact-sharing security', () => {
     const syncJs = fs.readFileSync(path.join(ROOT, 'src', 'firebase-sync.js'), 'utf8');
     assert.match(syncJs, /hasValidEmail\s*\?\s*\{\s*\.\.\.baseShelf,\s*email:\s*cleanEmail\s*\}\s*:\s*baseShelf/);
     assert.match(syncJs, /hasValidEmail\s*&&\s*String\(err\?\.code\s*\|\|\s*''\)\.includes\('permission-denied'\)/);
-    assert.match(syncJs, /await setDoc\(shelfRef,\s*baseShelf,\s*\{\s*merge:\s*true\s*\}\)/);
+    assert.match(syncJs, /await withTimeout\(setDoc\(shelfRef,\s*baseShelf,\s*\{\s*merge:\s*true\s*\}\),\s*7000\)/);
 
     const rules = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
     assert.match(rules, /function isValidUserShelf\(data\)[\s\S]*?hasOnlyAllowedFields\(\['items',\s*'nickname',\s*'email',\s*'updatedAt'\]\)/);

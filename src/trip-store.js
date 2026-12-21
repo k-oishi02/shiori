@@ -261,6 +261,10 @@ export function classifyGoogleAuthError(error) {
   return 'error';
 }
 
+export function isInAppBrowser(ua = '') {
+  return /\b(Line\/|FBAN|FBAV|Instagram|MicroMessenger|Twitter|GSA\/)\b|; wv\)/i.test(String(ua || ''));
+}
+
 export function mergeShelfAccessEntries(localMap = {}, remoteMap = {}) {
   const merged = {};
   const addedTripIds = [];

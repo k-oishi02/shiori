@@ -7,6 +7,7 @@ import {
   normalizeAccountState,
   resolveGoogleLinkAction,
   classifyGoogleAuthError,
+  isInAppBrowser,
   mergeShelfAccessEntries,
   selectLatestActiveDistributions,
 } from '../src/trip-store.js';
@@ -143,5 +144,24 @@ describe('Google Account Upgrade & Multi-Device Shelf Sync', () => {
     assert.ok(html.includes('id="portal-account-bar"'), 'index.html must include #portal-account-bar');
     assert.ok(html.includes('id="btn-portal-google-sync"'), 'index.html must include #btn-portal-google-sync');
     assert.ok(html.includes('id="btn-welcome-google-login"'), 'index.html must include #btn-welcome-google-login');
+    assert.ok(html.includes('id="welcome-status"'), 'index.html must include #welcome-status');
+
+    assert.match(syncJs, /function withTimeout\(/, 'must define withTimeout');
+    assert.match(syncJs, /auth\/in-app-browser/, 'must detect in-app browsers');
+    assert.match(syncJs, /auth\/popup-timeout/, 'must timeout stalled Google popups');
+    const linkFnSection = syncJs.match(/export async function linkOrSignInWithGoogle[\s\S]*?export async function signOutGoogleAccount/)?.[0] || '';
+    assert.doesNotMatch(linkFnSection, /await auth\.authStateReady\(\)/, 'linkOrSignInWithGoogle must NOT await authStateReady before popup');
+  });
+
+  it('isInAppBrowser detects embedded WebViews without flagging standard Safari/Chrome', () => {
+    assert.equal(isInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Line/14.0.0'), true);
+    assert.equal(isInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) GSA/320.0'), true);
+    assert.equal(isInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Instagram 310.0'), true);
+    assert.equal(isInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) [FBAN/FBIOS;FBAV/450.0]'), true);
+    assert.equal(isInAppBrowser('Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'), true);
+
+    assert.equal(isInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1'), false);
+    assert.equal(isInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 CriOS/120.0 Mobile/15E148 Safari/604.1'), false);
+    assert.equal(isInAppBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36'), false);
   });
 });
