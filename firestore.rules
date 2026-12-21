@@ -518,10 +518,11 @@ service cloud.firestore {
 
     function isValidUserShelf(data) {
       return hasRequiredFields(['items']) &&
-        hasOnlyAllowedFields(['items', 'nickname', 'updatedAt']) &&
+        hasOnlyAllowedFields(['items', 'nickname', 'email', 'updatedAt']) &&
         data.items is map &&
         data.items.size() <= 200 &&
         isOptionalString(data, 'nickname', 0, 40) &&
+        (!('email' in data) || (isValidEmail(data.email) && request.auth.token.email_verified == true && 'email' in request.auth.token && request.auth.token.email is string && data.email == request.auth.token.email.lower())) &&
         isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
 

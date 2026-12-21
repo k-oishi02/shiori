@@ -7,10 +7,12 @@ import {
   generateRandomPasscode,
   isValidEmail,
   isValidPasscode,
+  mergeGoogleContacts,
   normalizeEmail,
   normalizePasscode,
   participantJoinUrl,
   randomToken,
+  resolveParticipantBaseUrl,
   splitAccessSecret,
 } from '../firestoreAdmin';
 
@@ -77,5 +79,76 @@ describe('firestoreAdmin helpers', () => {
     const locked = participantJoinUrl('ABCD2345EFGH:4829', true);
     expect(locked).toContain('#join=ABCD2345EFGH&lock=1');
     expect(locked).not.toContain('4829');
+  });
+
+  it('resolves participant base URL safely with or without trailing slash on /studio-app', () => {
+    expect(resolveParticipantBaseUrl('https://k-oishi02.github.io/shiori/studio-app/')).toBe(
+      'https://k-oishi02.github.io/shiori/'
+    );
+    expect(resolveParticipantBaseUrl('https://k-oishi02.github.io/shiori/studio-app')).toBe(
+      'https://k-oishi02.github.io/shiori/'
+    );
+    expect(resolveParticipantBaseUrl('https://k-oishi02.github.io/shiori/studio-app/index.html')).toBe(
+      'https://k-oishi02.github.io/shiori/'
+    );
+    expect(resolveParticipantBaseUrl('http://localhost:4173/studio-app/')).toBe(
+      'http://localhost:4173/'
+    );
+  });
+
+  it('merges and deduplicates Google contacts by priority, upgrades prefix nicknames, and filters self', () => {
+    const merged = mergeGoogleContacts(
+      {
+        saved: [
+          { email: 'Taro@Gmail.com', nickname: 'taro' },
+          { email: 'Owner@Gmail.com', nickname: '自分' },
+        ],
+        admins: [
+          { email: 'admin@gmail.com', nickname: '共同編集者A' },
+          { email: 'owner@gmail.com', nickname: 'オーナー' },
+        ],
+        members: [
+          { email: 'taro@gmail.com', nickname: 'たろう' },
+          { email: 'hana@gmail.com', nickname: 'はなこ' },
+        ],
+        history: [
+          { email: 'Hana@Gmail.com', nickname: 'hana' },
+          { email: 'guest@gmail.com', nickname: 'ゲスト1' },
+          { email: 'owner@gmail.com', nickname: 'owner' },
+        ],
+        groups: [
+          { email: 'circle@gmail.com', nickname: 'サークル友人' },
+          { email: 'bad-email', nickname: '無効' },
+        ],
+      },
+      'owner@gmail.com'
+    );
+
+    expect(merged.find((c) => c.email === 'owner@gmail.com')).toEqual({
+      email: 'owner@gmail.com',
+      nickname: '自分',
+      source: 'saved',
+    });
+    expect(merged.find((c) => c.email === 'taro@gmail.com')).toEqual({
+      email: 'taro@gmail.com',
+      nickname: 'たろう',
+      source: 'saved',
+    });
+    expect(merged.find((c) => c.email === 'hana@gmail.com')).toEqual({
+      email: 'hana@gmail.com',
+      nickname: 'はなこ',
+      source: 'member',
+    });
+    expect(merged.find((c) => c.email === 'admin@gmail.com')?.source).toBe('admin');
+    expect(merged.find((c) => c.email === 'guest@gmail.com')?.source).toBe('history');
+    expect(merged.find((c) => c.email === 'circle@gmail.com')?.source).toBe('group');
+    expect(merged.some((c) => c.email === 'bad-email')).toBe(false);
+
+    // Exclude owner when NOT in saved
+    const withoutSavedOwner = mergeGoogleContacts(
+      { admins: [{ email: 'owner@gmail.com', nickname: 'オーナー' }] },
+      'owner@gmail.com'
+    );
+    expect(withoutSavedOwner).toEqual([]);
   });
 });

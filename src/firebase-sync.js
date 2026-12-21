@@ -1046,10 +1046,15 @@ function buildShelfItemsPayload(accessMap) {
 async function pushLocalShelfToCloud(db, user, isAdmin = false) {
     if (!db || !user || user.isAnonymous) return { pushed: false };
     const items = buildShelfItemsPayload(readAllStoredTripAccess());
-    if (Object.keys(items).length === 0) return { pushed: false };
+    const hasItems = Object.keys(items).length > 0;
+    const cleanEmail = String(user.email || '').trim().toLowerCase();
+    const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
+        && cleanEmail.length <= 254
+        && user.emailVerified !== false;
+    if (!hasItems && !hasValidEmail) return { pushed: false };
     let pushed = false;
 
-    if (isAdmin) {
+    if (isAdmin && hasItems) {
         try {
             const inboxId = await inboxGrantIdForUid(user.uid);
             if (inboxId) {
@@ -1066,17 +1071,23 @@ async function pushLocalShelfToCloud(db, user, isAdmin = false) {
         }
     }
 
+    const nickname = String(localStorage.getItem('user_nickname') || user.displayName || '').trim().slice(0, 40);
+    const baseShelf = {
+        items,
+        nickname,
+        updatedAt: serverTimestamp()
+    };
+    const shelfRef = doc(db, 'userShelves', user.uid);
     try {
-        const nickname = String(localStorage.getItem('user_nickname') || user.displayName || '').trim().slice(0, 40);
-        await setDoc(doc(db, 'userShelves', user.uid), {
-            items,
-            nickname,
-            updatedAt: serverTimestamp()
-        }, { merge: true });
+        await setDoc(shelfRef, hasValidEmail ? { ...baseShelf, email: cleanEmail } : baseShelf, { merge: true });
         pushed = true;
     } catch (err) {
-        if (!String(err?.code || '').includes('permission-denied')) {
-            // Optional collection until deployed in Firestore rules
+        if (hasValidEmail && String(err?.code || '').includes('permission-denied')) {
+            // Retry without email field until updated firestore.rules is deployed
+            try {
+                await setDoc(shelfRef, baseShelf, { merge: true });
+                pushed = true;
+            } catch {}
         }
     }
     return { pushed };

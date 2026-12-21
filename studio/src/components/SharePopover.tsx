@@ -37,9 +37,11 @@ import {
   generateRandomPasscode,
   isValidEmail,
   isValidPasscode,
+  loadDiscoveredGoogleContacts,
   loadGoogleContacts,
   loadMemberGroups,
   loadPublishHistory,
+  mergeGoogleContacts,
   normalizeEmail,
   normalizePasscode,
   participantAppUrl,
@@ -68,6 +70,14 @@ interface SharePopoverProps {
 }
 
 type ShareTab = 'contacts' | 'guest';
+
+const CONTACT_SOURCE_LABELS: Record<NonNullable<GoogleContact['source']>, string> = {
+  saved: '連絡先帳',
+  member: 'Google参加者',
+  history: '過去の共有',
+  group: 'グループ',
+  admin: '共同編集者',
+};
 
 function parseEmailList(raw: string): string[] {
   return Array.from(
@@ -114,6 +124,7 @@ export function SharePopover({
 
   // Tab 1: Google Contacts & Member Groups
   const [contacts, setContacts] = useState<GoogleContact[]>([]);
+  const [discoveredContacts, setDiscoveredContacts] = useState<GoogleContact[]>([]);
   const [selectedEmails, setSelectedEmails] = useState<Set<string>>(new Set());
   const [contactFormOpen, setContactFormOpen] = useState(false);
   const [newContactName, setNewContactName] = useState('');
@@ -160,22 +171,44 @@ export function SharePopover({
 
   const savedEmailSet = useMemo(() => new Set(contacts.map((c) => c.email)), [contacts]);
 
-  // Deduplicated contact book merged with previously shared Gmail addresses
+  // Deduplicated contact book merged across all trips, groups, admins, and Google participants
   const mergedContacts = useMemo<GoogleContact[]>(() => {
-    const byEmail = new Map<string, GoogleContact>();
-    for (const c of contacts) {
-      const email = normalizeEmail(c.email);
-      if (isValidEmail(email)) {
-        byEmail.set(email, { email, nickname: c.nickname.trim() || email.split('@')[0] });
+    const liveHistory: GoogleContact[] = [];
+    for (const dist of distributions) {
+      const entries = dist.sharedEmails || {};
+      for (const [rawEmail, meta] of Object.entries(entries)) {
+        const email = normalizeEmail(rawEmail);
+        if (!isValidEmail(email)) continue;
+        liveHistory.push({
+          email,
+          nickname: String(meta?.nickname || email.split('@')[0]).trim() || email.split('@')[0],
+          source: 'history',
+        });
       }
     }
-    sharedEmailsMap.forEach((nickname, email) => {
-      if (!byEmail.has(email)) {
-        byEmail.set(email, { email, nickname });
+    const liveGroups: GoogleContact[] = [];
+    for (const grp of groups) {
+      for (const m of grp.members || []) {
+        const email = normalizeEmail(m?.email || '');
+        if (!isValidEmail(email)) continue;
+        liveGroups.push({
+          email,
+          nickname: String(m?.nickname || email.split('@')[0]).trim() || email.split('@')[0],
+          source: 'group',
+        });
       }
-    });
-    return Array.from(byEmail.values()).sort((a, b) => a.nickname.localeCompare(b.nickname, 'ja'));
-  }, [contacts, sharedEmailsMap]);
+    }
+    return mergeGoogleContacts(
+      {
+        saved: contacts,
+        admins: discoveredContacts.filter((c) => c.source === 'admin'),
+        members: discoveredContacts.filter((c) => c.source === 'member'),
+        history: [...liveHistory, ...discoveredContacts.filter((c) => c.source === 'history')],
+        groups: [...liveGroups, ...discoveredContacts.filter((c) => c.source === 'group')],
+      },
+      session.email
+    );
+  }, [contacts, discoveredContacts, distributions, groups, session.email]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -190,15 +223,27 @@ export function SharePopover({
       document.addEventListener('mousedown', onOutside);
       document.addEventListener('keydown', onKey);
       if (session.mode === 'cloud') {
-        void loadMemberGroups().then(setGroups);
-        void loadGoogleContacts().then(setContacts);
+        void (async () => {
+          const [loadedGroups, loadedContacts] = await Promise.all([
+            loadMemberGroups(),
+            loadGoogleContacts(),
+          ]);
+          setGroups(loadedGroups);
+          setContacts(loadedContacts);
+          const discovered = await loadDiscoveredGoogleContacts(
+            distributions,
+            loadedGroups,
+            session.email
+          );
+          setDiscoveredContacts(discovered);
+        })();
       }
     }
     return () => {
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open, session.mode]);
+  }, [open, session.mode, session.email, distributions]);
 
   const ensureActiveRoom = async (): Promise<DistributionRecord> => {
     if (tripDists.length > 0) return tripDists[0];
@@ -657,7 +702,7 @@ export function SharePopover({
                                     ? 'bg-[#6e7be2] text-white shadow-sm'
                                     : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-[#f2f0fb]'
                                 }`}
-                                title={c.email}
+                                title={c.source ? `${c.email}（${CONTACT_SOURCE_LABELS[c.source]}）` : c.email}
                               >
                                 <button
                                   type="button"

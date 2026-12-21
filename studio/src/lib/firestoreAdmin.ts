@@ -159,16 +159,22 @@ export async function computeAdminInviteDocId(email: string): Promise<string> {
   return sha256Hex(`shiori-admin-invite-v1:${clean}`);
 }
 
-export function participantAppUrl(): string {
-  const url = new URL('../', window.location.href);
+export function resolveParticipantBaseUrl(href: string = window.location.href): string {
+  const url = new URL(href);
+  url.pathname = url.pathname.replace(/\/studio-app(?:\/.*)?$/, '/');
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
   url.search = '';
   url.hash = '';
   return url.toString();
 }
 
+export function participantAppUrl(): string {
+  return resolveParticipantBaseUrl();
+}
+
 export function participantJoinUrl(accessId: string, hasPasscode = false): string {
   const { accessId: normalized } = splitAccessSecret(accessId);
-  const url = new URL('../', window.location.href);
+  const url = new URL(resolveParticipantBaseUrl());
   url.search = '';
   url.hash = hasPasscode
     ? `join=${encodeURIComponent(normalized)}&lock=1`
@@ -880,6 +886,144 @@ export async function saveGoogleContacts(contacts: GoogleContact[], adminUid: st
   );
 }
 
+export function mergeGoogleContacts(
+  sources: {
+    saved?: GoogleContact[];
+    admins?: GoogleContact[];
+    members?: GoogleContact[];
+    history?: GoogleContact[];
+    groups?: GoogleContact[];
+  },
+  excludeEmail?: string
+): GoogleContact[] {
+  const excluded = normalizeEmail(excludeEmail || '');
+  const savedSet = new Set<string>();
+  for (const c of sources.saved || []) {
+    const email = normalizeEmail(c?.email || '');
+    if (isValidEmail(email)) savedSet.add(email);
+  }
+
+  const byEmail = new Map<string, GoogleContact>();
+  const add = (list: GoogleContact[] | undefined, source: NonNullable<GoogleContact['source']>) => {
+    for (const item of list || []) {
+      const email = normalizeEmail(item?.email || '');
+      if (!isValidEmail(email)) continue;
+      if (excluded && email === excluded && !savedSet.has(email)) continue;
+      const prefix = email.split('@')[0];
+      const rawNick = String(item?.nickname || '').trim().slice(0, 40);
+      const nickname = rawNick || prefix;
+      const prev = byEmail.get(email);
+      if (!prev) {
+        byEmail.set(email, { email, nickname, source });
+      } else if (prev.nickname === prefix && rawNick && rawNick !== prefix) {
+        byEmail.set(email, { email, nickname: rawNick, source: prev.source });
+      }
+    }
+  };
+
+  add(sources.saved, 'saved');
+  add(sources.admins, 'admin');
+  add(sources.members, 'member');
+  add(sources.history, 'history');
+  add(sources.groups, 'group');
+
+  return Array.from(byEmail.values()).sort((a, b) => a.nickname.localeCompare(b.nickname, 'ja'));
+}
+
+export async function loadDiscoveredGoogleContacts(
+  distributions: DistributionRecord[],
+  groups: MemberGroup[],
+  excludeEmail?: string
+): Promise<GoogleContact[]> {
+  const savedPromise = loadGoogleContacts().catch(() => [] as GoogleContact[]);
+  const adminsPromise = Promise.all([
+    loadAdminRoles().catch(() => [] as AdminRoleRecord[]),
+    loadPendingAdminInvites().catch(() => [] as PendingAdminInvite[]),
+  ]).then(([roles, invites]) => {
+    const list: GoogleContact[] = [];
+    for (const r of roles) {
+      if (r.email) list.push({ email: r.email, nickname: r.name || r.email.split('@')[0], source: 'admin' });
+    }
+    for (const inv of invites) {
+      if (inv.email) list.push({ email: inv.email, nickname: inv.name || inv.email.split('@')[0], source: 'admin' });
+    }
+    return list;
+  });
+
+  const history: GoogleContact[] = [];
+  for (const dist of distributions) {
+    const entries = dist.sharedEmails || {};
+    for (const [rawEmail, meta] of Object.entries(entries)) {
+      const email = normalizeEmail(rawEmail);
+      if (!isValidEmail(email)) continue;
+      history.push({
+        email,
+        nickname: String(meta?.nickname || email.split('@')[0]).trim() || email.split('@')[0],
+        source: 'history',
+      });
+    }
+  }
+
+  const emailInboxesPromise = getDocs(collection(db, 'userEmailInboxes'))
+    .then((snap) => {
+      const extra: GoogleContact[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const email = normalizeEmail(typeof data.email === 'string' ? data.email : d.id);
+        if (isValidEmail(email)) {
+          extra.push({ email, nickname: email.split('@')[0], source: 'history' });
+        }
+      });
+      return extra;
+    })
+    .catch(() => [] as GoogleContact[]);
+
+  const membersPromise = getDocs(collection(db, 'userShelves'))
+    .then((snap) => {
+      const list: GoogleContact[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const email = normalizeEmail(typeof data.email === 'string' ? data.email : '');
+        if (!isValidEmail(email)) return;
+        const nickname = String(data.nickname || email.split('@')[0]).trim().slice(0, 40) || email.split('@')[0];
+        list.push({ email, nickname, source: 'member' });
+      });
+      return list;
+    })
+    .catch(() => [] as GoogleContact[]);
+
+  const groupContacts: GoogleContact[] = [];
+  for (const grp of groups) {
+    for (const m of grp.members || []) {
+      const email = normalizeEmail(m?.email || '');
+      if (!isValidEmail(email)) continue;
+      groupContacts.push({
+        email,
+        nickname: String(m?.nickname || email.split('@')[0]).trim() || email.split('@')[0],
+        source: 'group',
+      });
+    }
+  }
+
+  const [saved, admins, extraHistory, members] = await Promise.all([
+    savedPromise,
+    adminsPromise,
+    emailInboxesPromise,
+    membersPromise,
+  ]);
+
+  return mergeGoogleContacts(
+    {
+      saved,
+      admins,
+      members,
+      history: [...history, ...extraHistory],
+      groups: groupContacts,
+    },
+    excludeEmail
+  );
+}
+
 // Option 3: Sync Studio preferences (Google Maps API Key & Map Style) per admin account
 export async function loadAdminStudioPrefs(uid: string): Promise<AdminStudioPrefs | null> {
   try {
@@ -1066,6 +1210,7 @@ export async function loadAdminRoles(): Promise<AdminRoleRecord[]> {
       active: data.active === true,
       role: data.role === 'owner' ? 'owner' : 'editor',
       name: String(data.name || ''),
+      email: typeof data.email === 'string' && data.email.trim() ? normalizeEmail(data.email) : undefined,
       updatedAt: toDate(data.updatedAt),
     };
   });

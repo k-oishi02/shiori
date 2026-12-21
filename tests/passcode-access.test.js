@@ -119,4 +119,15 @@ describe('Passcode-protected invites & contact-sharing security', () => {
     assert.match(routerJs, /window\._renderLockedInvites\?\.\(\)/);
     assert.ok(routerJs.split(/\r?\n/).length < 350, `viewer-router.js must be < 350 lines (got ${routerJs.split(/\r?\n/).length})`);
   });
+
+  it('persists verified Google email into userShelves with permission-denied fallback and matching firestore rule', () => {
+    const syncJs = fs.readFileSync(path.join(ROOT, 'src', 'firebase-sync.js'), 'utf8');
+    assert.match(syncJs, /hasValidEmail\s*\?\s*\{\s*\.\.\.baseShelf,\s*email:\s*cleanEmail\s*\}\s*:\s*baseShelf/);
+    assert.match(syncJs, /hasValidEmail\s*&&\s*String\(err\?\.code\s*\|\|\s*''\)\.includes\('permission-denied'\)/);
+    assert.match(syncJs, /await setDoc\(shelfRef,\s*baseShelf,\s*\{\s*merge:\s*true\s*\}\)/);
+
+    const rules = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
+    assert.match(rules, /function isValidUserShelf\(data\)[\s\S]*?hasOnlyAllowedFields\(\['items',\s*'nickname',\s*'email',\s*'updatedAt'\]\)/);
+    assert.match(rules, /function isValidUserShelf\(data\)[\s\S]*?data\.email == request\.auth\.token\.email\.lower\(\)/);
+  });
 });

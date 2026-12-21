@@ -468,6 +468,7 @@ export interface AdminRoleRecord {
   active: boolean;
   role: 'owner' | 'editor';
   name: string;
+  email?: string;
   updatedAt?: Date | null;
 }
 
@@ -510,6 +511,7 @@ export interface AdminStudioPrefs {
 export interface GoogleContact {
   email: string;
   nickname: string;
+  source?: 'saved' | 'history' | 'group' | 'admin' | 'member';
 }
 
 export interface MemberGroupMember {
