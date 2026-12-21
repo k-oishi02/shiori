@@ -182,6 +182,14 @@ function normalizeShelfAccessId(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+function parseShelfAccessSecret(value) {
+  const raw = String(value || '').trim();
+  const sep = raw.indexOf(':');
+  if (sep < 0) return { accessId: normalizeShelfAccessId(raw), passcode: '' };
+  const passcode = raw.slice(sep + 1).trim().replace(/\s+/g, '').replace(/:/g, '').slice(0, 16);
+  return { accessId: normalizeShelfAccessId(raw.slice(0, sep)), passcode };
+}
+
 function toTimestampMs(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (value && typeof value.seconds === 'number') return value.seconds * 1000;
@@ -194,12 +202,14 @@ function toTimestampMs(value) {
 
 function normalizeShelfEntry(tripId, raw) {
   if (!SHELF_TRIP_ID_RE.test(tripId) || !raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const accessId = normalizeShelfAccessId(raw.accessId || raw.invite);
+  const parsed = parseShelfAccessSecret(raw.accessId || raw.invite);
+  const accessId = parsed.accessId;
+  const passcode = String(raw.passcode || parsed.passcode || '').trim().replace(/\s+/g, '').replace(/:/g, '').slice(0, 16);
   const ledger = String(raw.ledger || raw.ledgerToken || '').trim();
   if (!SHELF_ACCESS_ID_RE.test(accessId) || !SHELF_LEDGER_RE.test(ledger)) return null;
   const grantId = String(raw.grantId || '').trim();
   const updatedAtMs = Math.max(toTimestampMs(raw.updatedAtMs), toTimestampMs(raw.updatedAt), toTimestampMs(raw.sharedAt));
-  return { ledger, accessId, grantId, updatedAtMs };
+  return { ledger, accessId, ...(passcode ? { passcode } : {}), grantId, updatedAtMs };
 }
 
 export function normalizeAccountState(user, { isAdmin = false } = {}) {
@@ -303,7 +313,9 @@ export function selectLatestActiveDistributions(distributions = []) {
   for (const d of list) {
     if (!d || typeof d !== 'object' || d.status !== 'active') continue;
     const tripId = String(d.tripId || '').trim();
-    const accessId = normalizeShelfAccessId(d.accessId);
+    const parsed = parseShelfAccessSecret(d.accessId);
+    const accessId = parsed.accessId;
+    const passcode = String(d.passcode || parsed.passcode || '').trim().replace(/\s+/g, '').replace(/:/g, '').slice(0, 16);
     const ledgerToken = String(d.ledgerToken || '').trim();
     const grantId = String(d.grantId || '').trim();
     if (!SHELF_TRIP_ID_RE.test(tripId) || !SHELF_ACCESS_ID_RE.test(accessId) || !SHELF_LEDGER_RE.test(ledgerToken) || !grantId) {
@@ -312,7 +324,7 @@ export function selectLatestActiveDistributions(distributions = []) {
     const updatedAtMs = Math.max(toTimestampMs(d.updatedAt), toTimestampMs(d.createdAt));
     const prev = byTrip.get(tripId);
     if (!prev || updatedAtMs >= prev.updatedAtMs) {
-      byTrip.set(tripId, { tripId, accessId, ledgerToken, grantId, updatedAtMs });
+      byTrip.set(tripId, { tripId, accessId, ...(passcode ? { passcode } : {}), ledgerToken, grantId, updatedAtMs });
     }
   }
   return [...byTrip.values()];

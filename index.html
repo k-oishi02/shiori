@@ -92,17 +92,22 @@
             </div>
 
             <div id="portal-status" class="portal-status" role="alert" hidden></div>
+            <div id="portal-locked-invites" class="portal-locked-invites" aria-live="polite" hidden></div>
             <div id="portal-cards" class="portal-cards"></div>
 
             <!-- ADD NEW TRIP INLINE FORM -->
             <div class="portal-add-section">
-                <button type="button" id="btn-show-add-trip" class="j-btn primary" style="width: 100%;" onclick="showAddTripInput()" aria-label="配布IDでしおりを追加">＋ 配布IDでしおりを追加</button>
+                <button type="button" id="btn-show-add-trip" class="j-btn primary" style="width: 100%;" onclick="showAddTripInput()" aria-label="招待リンク・パスコードでしおりを追加">＋ 招待リンク・パスコードでしおりを追加</button>
 
                 <div id="add-trip-container" style="display: none; margin-top: 16px;" hidden>
                     <form onsubmit="handleAddTripSubmit(event)" class="portal-add-form">
                         <label class="welcome-label">
-                            <span>管理者から届いた配布IDを入力</span>
+                            <span>招待コード（12文字）</span>
                             <input id="new-trip-id" type="text" placeholder="例：ABCD-EFGH-JKLM" required maxlength="20" autocomplete="off" autocapitalize="characters">
+                        </label>
+                        <label class="welcome-label">
+                            <span>パスコード（保護されている場合）</span>
+                            <input id="new-trip-passcode" type="text" placeholder="例：4829" maxlength="16" autocomplete="off" inputmode="text">
                         </label>
                         <div id="add-trip-error" class="welcome-error" style="display: none;" hidden></div>
                         <div class="portal-add-actions">

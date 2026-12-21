@@ -27,6 +27,7 @@ import type {
   AdminRoleRecord,
   AdminStudioPrefs,
   DistributionRecord,
+  GoogleContact,
   KnownMember,
   MemberGroup,
   PendingAdminInvite,
@@ -39,6 +40,7 @@ import type {
 
 export const KNOWN_MEMBERS_DOC_ID = 'admin_known_members_v1';
 export const MEMBER_GROUPS_DOC_ID = 'admin_member_groups_v1';
+export const CONTACTS_GROUP_ID = '__shiori_contacts_v1__';
 export const PENDING_INVITES_DOC_ID = 'admin_pending_invites_v1';
 const LOCAL_STORAGE_TRIPS_KEY = 'shiori_studio_local_trips_v1';
 const VALID_MEMBER_UID = /^[A-Za-z0-9_-]{6,128}$/;
@@ -102,6 +104,43 @@ export function formatAccessId(raw: string): string {
   return clean.replace(/(.{4})(?=.)/g, '$1-');
 }
 
+export function normalizePasscode(raw: string): string {
+  return String(raw || '').trim().replace(/\s+/g, '').replace(/:/g, '').slice(0, 16);
+}
+
+export function isValidPasscode(raw: string): boolean {
+  const clean = normalizePasscode(raw);
+  return clean.length >= 4 && clean.length <= 16;
+}
+
+export function generateRandomPasscode(length = 4): string {
+  const len = Math.min(16, Math.max(4, Math.round(length || 4)));
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => String(b % 10)).join('');
+}
+
+export function splitAccessSecret(raw: string): { accessId: string; passcode: string } {
+  const str = String(raw || '');
+  const sep = str.indexOf(':');
+  if (sep < 0) {
+    return {
+      accessId: str.toUpperCase().replace(/[^A-Z0-9]/g, ''),
+      passcode: '',
+    };
+  }
+  return {
+    accessId: str.slice(0, sep).toUpperCase().replace(/[^A-Z0-9]/g, ''),
+    passcode: normalizePasscode(str.slice(sep + 1)),
+  };
+}
+
+export function buildAccessSecret(accessId: string, passcode?: string): string {
+  const code = String(accessId || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const pin = normalizePasscode(passcode || '');
+  return pin ? `${code}:${pin}` : code;
+}
+
 export async function sha256Hex(value: string): Promise<string> {
   const data = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', data);
@@ -127,11 +166,13 @@ export function participantAppUrl(): string {
   return url.toString();
 }
 
-export function participantJoinUrl(accessId: string): string {
-  const normalized = String(accessId || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export function participantJoinUrl(accessId: string, hasPasscode = false): string {
+  const { accessId: normalized } = splitAccessSecret(accessId);
   const url = new URL('../', window.location.href);
   url.search = '';
-  url.hash = `join=${encodeURIComponent(normalized)}`;
+  url.hash = hasPasscode
+    ? `join=${encodeURIComponent(normalized)}&lock=1`
+    : `join=${encodeURIComponent(normalized)}`;
   return url.toString();
 }
 
@@ -220,13 +261,15 @@ export function subscribeDistributions(
       const items: DistributionRecord[] = snap.docs
         .map((d) => {
           const data = d.data() as Record<string, unknown>;
+          const { accessId, passcode } = splitAccessSecret(String(data.accessId || ''));
           return {
             id: d.id,
             roomId: String(data.roomId || d.id),
             tripId: String(data.tripId || ''),
             label: String(data.label || 'メンバー共有'),
             ledgerToken: String(data.ledgerToken || ''),
-            accessId: String(data.accessId || ''),
+            accessId,
+            ...(passcode ? { passcode } : {}),
             grantId: String(data.grantId || ''),
             status: String(data.status || 'active'),
             capacity: Number(data.capacity || 10),
@@ -341,13 +384,15 @@ export async function saveOrPublishTrip(params: {
     snap.forEach((d) => {
       const data = d.data() as Record<string, unknown>;
       if (data.tripId === tripId && data.status === 'active' && data.grantId) {
+        const { accessId, passcode } = splitAccessSecret(String(data.accessId || ''));
         activeDists.push({
           id: d.id,
           roomId: String(data.roomId || d.id),
           tripId,
           label: String(data.label || ''),
           ledgerToken: String(data.ledgerToken || ''),
-          accessId: String(data.accessId || ''),
+          accessId,
+          ...(passcode ? { passcode } : {}),
           grantId: String(data.grantId),
           status: 'active',
           capacity: Number(data.capacity || 10),
@@ -423,6 +468,7 @@ export async function saveOrPublishTrip(params: {
           label: 'メンバー共有',
           capacity: 15,
           adminUid,
+          passcode: generateRandomPasscode(4),
         });
       }
       if (VALID_MEMBER_UID.test(adminUid)) {
@@ -445,6 +491,8 @@ export async function saveOrPublishTrip(params: {
           distribution: targetDist,
           recipients: [{ email: adminEmail, nickname: adminName || adminEmail.split('@')[0] }],
           adminUid,
+          includePasscode: true,
+          tripTitle: cleanTrip.title,
         });
       }
       autoSyncedCreator = true;
@@ -461,20 +509,27 @@ export async function createDistributionRoom(params: {
   label: string;
   capacity: number;
   adminUid: string;
+  passcode?: string;
   selectedMembers?: KnownMember[];
 }): Promise<DistributionRecord> {
   const { trip, adminUid } = params;
   const label = params.label.trim() || 'メンバー共有';
   const capacity = Math.min(50, Math.max(1, Math.round(params.capacity || 10)));
+  const cleanPasscode = params.passcode ? normalizePasscode(params.passcode) : '';
+  if (cleanPasscode && !isValidPasscode(cleanPasscode)) {
+    throw new Error('パスコードは4〜16文字（コロン・空白除く）で入力してください。');
+  }
   const ledgerToken = randomToken();
   const roomId = `${trip.tripId}_${ledgerToken}`;
   const payloadJson = JSON.stringify(stripPlanningForPublication(trip));
 
   let accessId = '';
+  let accessSecret = '';
   let grantId = '';
   for (let i = 0; i < 4; i++) {
     accessId = randomAccessId();
-    grantId = await sha256Hex(accessId);
+    accessSecret = buildAccessSecret(accessId, cleanPasscode);
+    grantId = await sha256Hex(accessSecret);
     const existing = await getDoc(doc(db, 'accessGrants', grantId));
     if (!existing.exists()) break;
     accessId = '';
@@ -499,7 +554,7 @@ export async function createDistributionRoom(params: {
     tripId: trip.tripId,
     label,
     ledgerToken,
-    accessId,
+    accessId: accessSecret,
     grantId,
     status: 'active',
     capacity,
@@ -526,6 +581,7 @@ export async function createDistributionRoom(params: {
     label,
     ledgerToken,
     accessId,
+    ...(cleanPasscode ? { passcode: cleanPasscode } : {}),
     grantId,
     status: 'active',
     capacity,
@@ -628,8 +684,10 @@ export async function pushDistributionToEmails(params: {
   distribution: DistributionRecord;
   recipients: Array<{ email: string; nickname?: string }>;
   adminUid: string;
+  includePasscode?: boolean;
+  tripTitle?: string;
 }): Promise<number> {
-  const { distribution, adminUid } = params;
+  const { distribution, adminUid, includePasscode = false, tripTitle = '' } = params;
   const seen = new Set<string>();
   const targets: Array<{ email: string; nickname: string; inboxId: string }> = [];
   for (const r of params.recipients) {
@@ -648,6 +706,15 @@ export async function pushDistributionToEmails(params: {
   const nowIso = new Date().toISOString();
   const distRef = doc(db, 'adminDistributions', distribution.id);
   const inboxRefs = targets.map((t) => doc(db, 'accessGrants', t.inboxId));
+  let mirrorPayload: Record<string, unknown> = {
+    tripId: distribution.tripId,
+    roomId: distribution.roomId,
+    ledgerToken: distribution.ledgerToken,
+    accessId: distribution.accessId,
+    grantId: distribution.grantId,
+    label: String(distribution.label || '').slice(0, 40),
+    sharedAt: nowIso,
+  };
 
   await runTransaction(db, async (tx) => {
     const [distSnap, ...inboxSnaps] = await Promise.all([
@@ -660,9 +727,25 @@ export async function pushDistributionToEmails(params: {
 
     const tripId = String(distData.tripId || distribution.tripId);
     const ledgerToken = String(distData.ledgerToken || distribution.ledgerToken);
-    const accessId = String(distData.accessId || distribution.accessId);
-    const grantId = String(distData.grantId || distribution.grantId);
+    const rawAccess = String(distData.accessId || buildAccessSecret(distribution.accessId, distribution.passcode));
+    const { accessId: bareAccessId, passcode } = splitAccessSecret(rawAccess);
+    const requiresPasscode = Boolean(passcode) && !includePasscode;
+    const inboxAccessId = requiresPasscode ? bareAccessId : buildAccessSecret(bareAccessId, passcode);
+    const grantId = requiresPasscode ? '' : String(distData.grantId || distribution.grantId);
     const label = String(distData.label || distribution.label || '').slice(0, 40);
+    const itemTitle = String(tripTitle || '').trim().slice(0, 120);
+
+    mirrorPayload = {
+      tripId,
+      roomId: distribution.roomId,
+      ledgerToken,
+      accessId: inboxAccessId,
+      grantId,
+      label,
+      sharedAt: nowIso,
+      ...(itemTitle ? { title: itemTitle } : {}),
+      ...(requiresPasscode ? { requiresPasscode: true } : {}),
+    };
 
     const sharedEmails = {
       ...(distData.sharedEmails || {}),
@@ -678,15 +761,7 @@ export async function pushDistributionToEmails(params: {
         status: 'active',
         items: {
           ...prevItems,
-          [distribution.roomId]: {
-            tripId,
-            roomId: distribution.roomId,
-            ledgerToken,
-            accessId,
-            grantId,
-            label,
-            sharedAt: nowIso,
-          },
+          [distribution.roomId]: mirrorPayload,
         },
         updatedAt: serverTimestamp(),
         updatedBy: adminUid,
@@ -713,15 +788,7 @@ export async function pushDistributionToEmails(params: {
           status: 'active',
           items: {
             ...prevItems,
-            [distribution.roomId]: {
-              tripId: distribution.tripId,
-              roomId: distribution.roomId,
-              ledgerToken: distribution.ledgerToken,
-              accessId: distribution.accessId,
-              grantId: distribution.grantId,
-              label: String(distribution.label || '').slice(0, 40),
-              sharedAt: nowIso,
-            },
+            [distribution.roomId]: mirrorPayload,
           },
           updatedAt: serverTimestamp(),
           updatedBy: adminUid,
@@ -736,8 +803,9 @@ export async function pushDistributionToEmails(params: {
   return targets.length;
 }
 
-// Reusable member groups stored in accessGrants/admin_member_groups_v1
-export async function loadMemberGroups(): Promise<MemberGroup[]> {
+// Reusable member groups & Google Contacts stored in accessGrants/admin_member_groups_v1
+// (Reserved CONTACTS_GROUP_ID avoids any firestore.rules changes.)
+async function loadRawGroupsDoc(): Promise<MemberGroup[]> {
   try {
     const snap = await getDoc(doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID));
     if (!snap.exists()) return [];
@@ -748,13 +816,63 @@ export async function loadMemberGroups(): Promise<MemberGroup[]> {
   }
 }
 
+export async function loadMemberGroups(): Promise<MemberGroup[]> {
+  const all = await loadRawGroupsDoc();
+  return all.filter((g) => g && g.id !== CONTACTS_GROUP_ID);
+}
+
 export async function saveMemberGroups(groups: MemberGroup[], adminUid: string): Promise<void> {
+  const existing = await loadRawGroupsDoc();
+  const contactsEntry = existing.find((g) => g && g.id === CONTACTS_GROUP_ID);
+  const filtered = groups.filter((g) => g && g.id !== CONTACTS_GROUP_ID);
   await setDoc(
     doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID),
     {
       kind: 'memberGroupsDirectory',
       status: 'directory',
-      groups,
+      groups: contactsEntry ? [contactsEntry, ...filtered] : filtered,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid,
+    },
+    { merge: true }
+  );
+}
+
+export async function loadGoogleContacts(): Promise<GoogleContact[]> {
+  const all = await loadRawGroupsDoc();
+  const entry = all.find((g) => g && g.id === CONTACTS_GROUP_ID);
+  if (!entry || !Array.isArray(entry.members)) return [];
+  const byEmail = new Map<string, GoogleContact>();
+  for (const m of entry.members) {
+    const email = normalizeEmail(m?.email || '');
+    if (!isValidEmail(email)) continue;
+    const nickname = String(m?.nickname || email.split('@')[0]).trim().slice(0, 40) || email.split('@')[0];
+    byEmail.set(email, { email, nickname });
+  }
+  return Array.from(byEmail.values()).sort((a, b) => a.nickname.localeCompare(b.nickname, 'ja'));
+}
+
+export async function saveGoogleContacts(contacts: GoogleContact[], adminUid: string): Promise<void> {
+  const existing = await loadRawGroupsDoc();
+  const otherGroups = existing.filter((g) => g && g.id !== CONTACTS_GROUP_ID);
+  const byEmail = new Map<string, GoogleContact>();
+  for (const c of contacts) {
+    const email = normalizeEmail(c?.email || '');
+    if (!isValidEmail(email)) continue;
+    const nickname = String(c?.nickname || email.split('@')[0]).trim().slice(0, 40) || email.split('@')[0];
+    byEmail.set(email, { email, nickname });
+  }
+  const contactsEntry: MemberGroup = {
+    id: CONTACTS_GROUP_ID,
+    name: 'Google連絡先',
+    members: Array.from(byEmail.values()),
+  };
+  await setDoc(
+    doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID),
+    {
+      kind: 'memberGroupsDirectory',
+      status: 'directory',
+      groups: [contactsEntry, ...otherGroups],
       updatedAt: serverTimestamp(),
       updatedBy: adminUid,
     },

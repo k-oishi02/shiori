@@ -88,6 +88,7 @@ let participantHeartbeat = null;
 let syncRunId = 0;
 const PARTICIPANT_ACTIVE_MS = 5 * 60 * 1000;
 const TRIP_ACCESS_KEY = 'participant-trip-access-v1';
+const PENDING_LOCKED_INVITES_KEY = 'participant-pending-locked-invites-v1';
 const ACCESS_ID_PATTERN = /^[A-Z2-9]{12}$/;
 
 function publishLedgerAccess(uid = '', live = false, reason = '') {
@@ -101,6 +102,94 @@ window.expensePayerAliases = {};
 
 function normalizeAccessId(value) {
     return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function normalizePasscode(value) {
+    return String(value || '').trim().replace(/\s+/g, '').replace(/:/g, '').slice(0, 16);
+}
+
+export function parseAccessSecret(raw) {
+    const str = String(raw || '').trim();
+    const sep = str.indexOf(':');
+    if (sep < 0) return { accessId: normalizeAccessId(str), passcode: '' };
+    return {
+        accessId: normalizeAccessId(str.slice(0, sep)),
+        passcode: normalizePasscode(str.slice(sep + 1))
+    };
+}
+
+export function buildAccessSecret(accessId, passcode = '') {
+    const code = normalizeAccessId(accessId);
+    const pin = normalizePasscode(passcode);
+    return pin ? `${code}:${pin}` : code;
+}
+
+function escapeLockedText(value) {
+    return String(value || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function readPendingLockedInvites() {
+    try {
+        if (typeof localStorage === 'undefined') return {};
+        const parsed = JSON.parse(localStorage.getItem(PENDING_LOCKED_INVITES_KEY) || '{}');
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function writePendingLockedInvites(map) {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.setItem(PENDING_LOCKED_INVITES_KEY, JSON.stringify(map || {}));
+    } catch {}
+}
+
+function clearPendingLockedInvite(tripId) {
+    if (!tripId) return;
+    const invites = readPendingLockedInvites();
+    if (invites[tripId]) {
+        delete invites[tripId];
+        writePendingLockedInvites(invites);
+    }
+}
+
+export function renderLockedInvites() {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById('portal-locked-invites');
+    if (!el) return;
+    const storedAccess = readAllStoredTripAccess();
+    const invites = Object.values(readPendingLockedInvites())
+        .filter(item => item && typeof item === 'object' && item.tripId && ACCESS_ID_PATTERN.test(normalizeAccessId(item.accessId)))
+        .filter(item => !storedAccess[item.tripId]);
+    if (!invites.length) {
+        el.innerHTML = '';
+        el.hidden = true;
+        return;
+    }
+    el.hidden = false;
+    el.innerHTML = invites.map(item => {
+        const title = escapeLockedText(item.title || item.label || `旅程 ID: ${item.tripId}`);
+        const label = escapeLockedText(item.label || 'パスコード保護の共有');
+        const code = escapeLockedText(normalizeAccessId(item.accessId));
+        return `<div class="portal-locked-card"><div class="portal-locked-meta"><span class="portal-locked-badge">🔒 招待が届いています</span><strong>${title}</strong><small>${label}・閲覧にはパスコードが必要です</small></div><button type="button" class="j-btn primary portal-locked-btn" data-locked-code="${code}">パスコードを入力</button></div>`;
+    }).join('');
+    el.querySelectorAll('[data-locked-code]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const code = btn.getAttribute('data-locked-code') || '';
+            window.showAddTripInput?.();
+            const idInput = document.getElementById('new-trip-id');
+            const pinInput = document.getElementById('new-trip-passcode');
+            const errEl = document.getElementById('add-trip-error');
+            if (idInput) idInput.value = code;
+            if (errEl) {
+                errEl.textContent = 'このしおりはパスコードで保護されています。パスコードを入力してください。';
+                errEl.style.display = 'block';
+                errEl.hidden = false;
+            }
+            if (pinInput) pinInput.focus();
+        });
+    });
 }
 
 function storedAccessForTrip(tripId) {
@@ -129,10 +218,13 @@ async function sha256(value) {
 function ensureRoomParameters(tripId) {
     const stored = storedAccessForTrip(tripId);
     const ledgerToken = String(stored?.ledger || "");
-    const accessId = normalizeAccessId(stored?.accessId);
+    const parsed = parseAccessSecret(stored?.accessId);
+    const accessId = parsed.accessId;
+    const passcode = normalizePasscode(stored?.passcode || parsed.passcode);
     const validLedger = /^[A-Za-z0-9_-]{43}$/.test(ledgerToken);
     if (!validLedger || !ACCESS_ID_PATTERN.test(accessId)) return null;
-    return { roomId: `${tripId}_${ledgerToken}`, accessId, ledgerToken };
+    const grantSecret = buildAccessSecret(accessId, passcode);
+    return { roomId: `${tripId}_${ledgerToken}`, accessId, passcode, grantSecret, ledgerToken };
 }
 
 function setSyncUi(mode, title, message) {
@@ -392,10 +484,13 @@ async function createOrJoinRoom(db, uid, roomId, accessId) {
     return { roomRef };
 }
 
-export async function redeemAccessId(value) {
-    const accessId = normalizeAccessId(value);
+export async function redeemAccessId(value, passcodeInput = '') {
+    const parsed = parseAccessSecret(value);
+    const accessId = parsed.accessId;
+    const effectivePasscode = normalizePasscode(passcodeInput || parsed.passcode);
     if (!ACCESS_ID_PATTERN.test(accessId)) throw accessError('access/invalid', 'Invalid access ID');
-    const grantId = await sha256(accessId);
+    const grantSecret = buildAccessSecret(accessId, effectivePasscode);
+    const grantId = await sha256(grantSecret);
     const db = await getDbInstance();
     if (!db) throw accessError('access/unavailable', 'Access service unavailable');
     const auth = getAuth();
@@ -408,7 +503,11 @@ export async function redeemAccessId(value) {
         if (String(error?.code || '').includes('permission-denied')) throw accessError('access/revoked', 'Access ID revoked');
         throw error;
     }
-    if (!grantSnapshot.exists()) throw accessError('access/invalid', 'Access ID not found');
+    if (!grantSnapshot.exists()) {
+        throw effectivePasscode
+            ? accessError('access/passcode-invalid', 'Invalid passcode')
+            : accessError('access/invalid', 'Access ID not found');
+    }
     const grant = grantSnapshot.data();
     if (grant.status !== 'active') throw accessError('access/revoked', 'Access ID revoked');
     if (!grant.tripId || !grant.roomId || !grant.ledgerToken || !grant.payloadJson) throw accessError('access/invalid', 'Access grant incomplete');
@@ -416,11 +515,13 @@ export async function redeemAccessId(value) {
     try { trip = JSON.parse(grant.payloadJson); } catch (error) { throw accessError('access/invalid', 'Trip payload invalid'); }
     if (trip?.tripId !== grant.tripId || !trip?.days || typeof trip.days !== 'object' || Array.isArray(trip.days)) throw accessError('access/invalid', 'Trip payload mismatch');
     try {
-        await createOrJoinRoom(db, uid, grant.roomId, accessId);
+        await createOrJoinRoom(db, uid, grant.roomId, grantSecret);
     } catch (error) {
         if (String(error?.code || '').includes('permission-denied')) throw accessError('access/full', 'Room is full or inactive');
         throw error;
     }
+    clearPendingLockedInvite(grant.tripId);
+    renderLockedInvites();
     await registerParticipantPresence(db, grant.roomId, uid);
     const currentUser = auth.currentUser;
     if (currentUser && !currentUser.isAnonymous && typeof window !== 'undefined') {
@@ -428,13 +529,22 @@ export async function redeemAccessId(value) {
             checkIsAdminUser(db, currentUser.uid).then(isAdmin => pushLocalShelfToCloud(db, currentUser, isAdmin)).catch(() => {});
         }, 0);
     }
-    return { tripId: grant.tripId, ledgerToken: grant.ledgerToken, grantId, trip };
+    return {
+        tripId: grant.tripId,
+        ledgerToken: grant.ledgerToken,
+        grantId,
+        ...(effectivePasscode ? { passcode: effectivePasscode } : {}),
+        trip
+    };
 }
 
 export async function fetchManagedTripConfig(tripId, access) {
-    const accessId = normalizeAccessId(access?.accessId);
+    const parsed = parseAccessSecret(access?.accessId);
+    const accessId = parsed.accessId;
+    const passcode = normalizePasscode(access?.passcode || parsed.passcode);
     if (!ACCESS_ID_PATTERN.test(accessId)) throw accessError("access/invalid", "Invalid saved access");
-    const grantId = await sha256(accessId);
+    const grantSecret = buildAccessSecret(accessId, passcode);
+    const grantId = await sha256(grantSecret);
     if (access?.grantId && access.grantId !== grantId) throw accessError('access/invalid', 'Access grant mismatch');
     const db = await getDbInstance();
     let grantSnapshot;
@@ -482,7 +592,7 @@ export async function initSyncEngine(tripId) {
             setSyncUi('local', 'しおり未登録', 'しおり一覧の「＋ 配布IDでしおりを追加」から、管理者から届いた配布IDを入力してください。');
             return;
         }
-        const { roomId, accessId, ledgerToken } = roomParameters;
+        const { roomId, grantSecret, ledgerToken } = roomParameters;
         setSyncUi('connecting', '共有ルームへ接続中…', '参加権限とルーム状態を確認しています。');
         setIdentityControlLocked(true);
         EXPENSE_KEY = `expenses-${tripId}-${ledgerToken}-v2`;
@@ -510,7 +620,7 @@ export async function initSyncEngine(tripId) {
         const uid = authedUser?.uid;
         if (!uid) throw new Error('Authentication failed');
 
-        const { roomRef } = await createOrJoinRoom(db, uid, roomId, accessId);
+        const { roomRef } = await createOrJoinRoom(db, uid, roomId, grantSecret);
         if (currentRunId !== syncRunId) return;
         const expensesCollection = collection(roomRef, 'expenses');
         syncContext = {
@@ -917,12 +1027,14 @@ function buildShelfItemsPayload(accessMap) {
     const items = {};
     Object.entries(accessMap || {}).forEach(([tripId, entry]) => {
         if (!entry || typeof entry !== 'object') return;
-        const accessId = normalizeAccessId(entry.accessId || entry.invite);
+        const parsed = parseAccessSecret(entry.accessId || entry.invite);
+        const accessId = parsed.accessId;
+        const passcode = normalizePasscode(entry.passcode || parsed.passcode);
         const ledgerToken = String(entry.ledger || entry.ledgerToken || '').trim();
         if (!/^[a-zA-Z0-9_-]{1,40}$/.test(tripId) || !ACCESS_ID_PATTERN.test(accessId) || !/^[A-Za-z0-9_-]{43}$/.test(ledgerToken)) return;
         items[tripId] = {
             tripId,
-            accessId,
+            accessId: buildAccessSecret(accessId, passcode),
             ledgerToken,
             grantId: String(entry.grantId || ''),
             sharedAt: nowIso
@@ -973,21 +1085,24 @@ async function pushLocalShelfToCloud(db, user, isAdmin = false) {
 async function redeemAndPersistCandidate(candidate, addedSet) {
     if (candidate.grantId && failedInboxGrantIds.has(candidate.grantId)) return;
     const saved = storedAccessForTrip(candidate.tripId);
-    if (saved && normalizeAccessId(saved.accessId) === candidate.accessId && saved.ledger === candidate.ledgerToken) return;
+    const savedParsed = parseAccessSecret(saved?.accessId);
+    if (saved && savedParsed.accessId === candidate.accessId && saved.ledger === candidate.ledgerToken) return;
     try {
-        const redeemed = await redeemAccessId(candidate.accessId);
+        const redeemed = await redeemAccessId(candidate.accessId, candidate.passcode || '');
         const allAccess = readAllStoredTripAccess();
         allAccess[redeemed.tripId] = {
             ledger: redeemed.ledgerToken,
             accessId: candidate.accessId,
+            ...(redeemed.passcode ? { passcode: redeemed.passcode } : {}),
             grantId: redeemed.grantId
         };
         localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(allAccess));
         localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${redeemed.tripId}:${redeemed.grantId}`, JSON.stringify(redeemed.trip));
+        clearPendingLockedInvite(redeemed.tripId);
         addedSet.add(redeemed.tripId);
     } catch (err) {
         const code = String(err?.code || '');
-        if ((code.includes('access/revoked') || code.includes('access/invalid')) && candidate.grantId) {
+        if ((code.includes('access/revoked') || code.includes('access/invalid') || code.includes('access/passcode-invalid')) && candidate.grantId) {
             failedInboxGrantIds.add(candidate.grantId);
         }
     }
@@ -1037,18 +1152,46 @@ async function redeemInboxDoc(db, grantDocId, addedSet, collectionName = 'access
     const rawItems = snap.data()?.items;
     if (!rawItems || typeof rawItems !== 'object') return;
     const latestByTrip = new Map();
+    const pendingLocked = readPendingLockedInvites();
+    let lockedChanged = false;
     Object.values(rawItems).forEach(entry => {
         if (!entry || typeof entry !== 'object') return;
         const tripId = String(entry.tripId || '').trim();
-        const accessId = normalizeAccessId(entry.accessId);
+        const parsed = parseAccessSecret(entry.accessId);
+        const accessId = parsed.accessId;
+        const passcode = normalizePasscode(entry.passcode || parsed.passcode);
         const ledgerToken = String(entry.ledgerToken || '').trim();
         if (!/^[a-zA-Z0-9_-]{1,40}$/.test(tripId) || !ACCESS_ID_PATTERN.test(accessId) || !/^[A-Za-z0-9_-]{43}$/.test(ledgerToken)) return;
         const ts = Date.parse(entry.sharedAt || '') || 0;
+        if (entry.requiresPasscode === true && !passcode) {
+            const saved = storedAccessForTrip(tripId);
+            const savedParsed = parseAccessSecret(saved?.accessId);
+            if (!(saved && savedParsed.accessId === accessId && saved.ledger === ledgerToken)) {
+                const prevLocked = pendingLocked[tripId];
+                const prevTs = Date.parse(prevLocked?.sharedAt || '') || 0;
+                if (!prevLocked || ts >= prevTs) {
+                    pendingLocked[tripId] = {
+                        tripId,
+                        accessId,
+                        ledgerToken,
+                        label: String(entry.label || '').slice(0, 40),
+                        title: String(entry.title || '').slice(0, 120),
+                        sharedAt: String(entry.sharedAt || '')
+                    };
+                    lockedChanged = true;
+                }
+            }
+            return;
+        }
         const prev = latestByTrip.get(tripId);
         if (!prev || ts >= prev.ts) {
-            latestByTrip.set(tripId, { tripId, accessId, ledgerToken, grantId: String(entry.grantId || ''), ts });
+            latestByTrip.set(tripId, { tripId, accessId, passcode, ledgerToken, grantId: String(entry.grantId || ''), ts });
         }
     });
+    if (lockedChanged) {
+        writePendingLockedInvites(pendingLocked);
+        renderLockedInvites();
+    }
     for (const candidate of latestByTrip.values()) {
         await redeemAndPersistCandidate(candidate, addedSet);
     }
@@ -1120,6 +1263,7 @@ export async function syncAccountShelfFromCloud(force = false) {
                             await redeemAndPersistCandidate({
                                 tripId,
                                 accessId: entry.accessId,
+                                passcode: entry.passcode || '',
                                 ledgerToken: entry.ledger,
                                 grantId: entry.grantId
                             }, addedSet);
@@ -1310,6 +1454,7 @@ function initAuthSyncLifecycle() {
 }
 
 window._stopSyncEngine = stopSyncEngine;
+window._renderLockedInvites = renderLockedInvites;
 window._syncAssignedTrips = syncAssignedTripsFromCloud;
 window._syncAccountShelf = syncAccountShelfFromCloud;
 window._linkOrSignInWithGoogle = linkOrSignInWithGoogle;

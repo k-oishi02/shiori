@@ -433,6 +433,7 @@ export interface DistributionRecord {
   label: string;
   ledgerToken: string;
   accessId: string;
+  passcode?: string;
   grantId: string;
   status: string;
   capacity: number;
@@ -504,6 +505,11 @@ export interface AdminStudioPrefs {
   googleMapsApiKey?: string;
   mapStyle?: 'pale' | 'roadmap' | 'hybrid';
   updatedAt?: string;
+}
+
+export interface GoogleContact {
+  email: string;
+  nickname: string;
 }
 
 export interface MemberGroupMember {

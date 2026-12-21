@@ -1,0 +1,122 @@
+import { describe, it, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  TRIP_ACCESS_KEY,
+  accessRegistrationErrorMessage,
+  saveTripAccess,
+  storedTripAccess,
+} from '../src/viewer-router.js';
+import {
+  mergeShelfAccessEntries,
+  selectLatestActiveDistributions,
+} from '../src/trip-store.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const VALID_LEDGER = 'C'.repeat(43);
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    get length() { return map.size; },
+    key: (i) => Array.from(map.keys())[i] ?? null,
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(String(k), String(v)),
+    removeItem: (k) => map.delete(String(k)),
+    clear: () => map.clear(),
+  };
+}
+
+describe('Passcode-protected invites & contact-sharing security', () => {
+  beforeEach(() => {
+    globalThis.localStorage = createMemoryStorage();
+  });
+
+  it('preserves passcode safely in saveTripAccess / storedTripAccess and strips colon/whitespace', () => {
+    saveTripAccess('trip_pin_1', {
+      ledger: VALID_LEDGER,
+      accessId: 'ABCD2345EFGH',
+      passcode: ' 48:29 ',
+      grantId: 'grant_pin_1',
+    });
+    const loaded = storedTripAccess('trip_pin_1');
+    assert.deepEqual(loaded, {
+      ledger: VALID_LEDGER,
+      accessId: 'ABCD2345EFGH',
+      passcode: '4829',
+      grantId: 'grant_pin_1',
+    });
+
+    saveTripAccess('trip_legacy', {
+      ledger: VALID_LEDGER,
+      accessId: 'WXYZ23456789',
+      grantId: 'grant_legacy',
+    });
+    const legacy = storedTripAccess('trip_legacy');
+    assert.deepEqual(legacy, {
+      ledger: VALID_LEDGER,
+      accessId: 'WXYZ23456789',
+      grantId: 'grant_legacy',
+    });
+    assert.equal(Object.prototype.hasOwnProperty.call(legacy, 'passcode'), false);
+
+    const raw = JSON.parse(globalThis.localStorage.getItem(TRIP_ACCESS_KEY));
+    assert.equal(raw.trip_pin_1.passcode, '4829');
+  });
+
+  it('formats passcode-invalid, full, and invalid registration errors in Japanese', () => {
+    assert.match(accessRegistrationErrorMessage({ code: 'access/passcode-invalid' }), /パスコードが正しくありません/);
+    assert.match(accessRegistrationErrorMessage({ code: 'access/full' }), /定員に達しています/);
+    assert.match(accessRegistrationErrorMessage({ code: 'access/invalid' }), /パスコード/);
+  });
+
+  it('parses CODE:PASSCODE secrets in trip-store shelf sync and admin distribution selection', () => {
+    const { merged, addedTripIds } = mergeShelfAccessEntries({}, {
+      trip_secret: {
+        accessId: 'ABCD2345EFGH:4829',
+        ledgerToken: VALID_LEDGER,
+        grantId: 'g-sec',
+        sharedAt: '2026-12-21T00:00:00Z',
+      },
+    });
+    assert.deepEqual(addedTripIds, ['trip_secret']);
+    assert.equal(merged.trip_secret.accessId, 'ABCD2345EFGH');
+    assert.equal(merged.trip_secret.passcode, '4829');
+
+    const dists = selectLatestActiveDistributions([
+      {
+        status: 'active',
+        tripId: 'trip_secret',
+        accessId: 'ABCD2345EFGH:9102',
+        ledgerToken: VALID_LEDGER,
+        grantId: 'g-dist',
+        updatedAt: { seconds: 500 },
+      },
+    ]);
+    assert.equal(dists.length, 1);
+    assert.equal(dists[0].accessId, 'ABCD2345EFGH');
+    assert.equal(dists[0].passcode, '9102');
+  });
+
+  it('wires parseAccessSecret, buildAccessSecret, locked invites, and passcode input in PWA sources', () => {
+    const syncJs = fs.readFileSync(path.join(ROOT, 'src', 'firebase-sync.js'), 'utf8');
+    assert.match(syncJs, /export function parseAccessSecret\(/);
+    assert.match(syncJs, /export function buildAccessSecret\(/);
+    assert.match(syncJs, /access\/passcode-invalid/);
+    assert.match(syncJs, /participant-pending-locked-invites-v1/);
+    assert.match(syncJs, /window\._renderLockedInvites = renderLockedInvites/);
+    assert.match(syncJs, /createOrJoinRoom\(db, uid, roomId, grantSecret\)/);
+
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    assert.ok(html.includes('id="portal-locked-invites"'));
+    assert.ok(html.includes('id="new-trip-passcode"'));
+
+    const routerJs = fs.readFileSync(path.join(ROOT, 'src', 'viewer-router.js'), 'utf8');
+    assert.match(routerJs, /hashParams\.get\('lock'\) === '1'/);
+    assert.match(routerJs, /:LOCK/);
+    assert.match(routerJs, /window\._renderLockedInvites\?\.\(\)/);
+    assert.ok(routerJs.split(/\r?\n/).length < 350, `viewer-router.js must be < 350 lines (got ${routerJs.split(/\r?\n/).length})`);
+  });
+});

@@ -29,16 +29,13 @@ export function readStoredObject(key) {
 
 export function capturePendingAccessId() {
   if (typeof window === 'undefined') return '';
-  const saved = normalizeAccessId(sessionStorage.getItem(PENDING_ACCESS_ID_KEY));
+  const rawSaved = String(sessionStorage.getItem(PENDING_ACCESS_ID_KEY) || ''), savedLocked = rawSaved.endsWith(':LOCK');
+  const saved = normalizeAccessId(savedLocked ? rawSaved.slice(0, -5) : rawSaved);
   const hashParams = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
-  const linked = normalizeAccessId(hashParams.get('join'));
-  if (ACCESS_ID_PATTERN.test(linked)) sessionStorage.setItem(PENDING_ACCESS_ID_KEY, linked);
-  if (hashParams.has('join')) {
-    const cleanUrl = new URL(window.location.href);
-    cleanUrl.hash = '';
-    history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}`);
-  }
-  return ACCESS_ID_PATTERN.test(linked) ? linked : (ACCESS_ID_PATTERN.test(saved) ? saved : '');
+  const linked = normalizeAccessId(hashParams.get('join')), linkedVal = ACCESS_ID_PATTERN.test(linked) ? (hashParams.get('lock') === '1' ? `${linked}:LOCK` : linked) : '';
+  if (linkedVal) sessionStorage.setItem(PENDING_ACCESS_ID_KEY, linkedVal);
+  if (hashParams.has('join')) { const cleanUrl = new URL(window.location.href); cleanUrl.hash = ''; history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}`); }
+  return linkedVal || (ACCESS_ID_PATTERN.test(saved) ? (savedLocked ? `${saved}:LOCK` : saved) : '');
 }
 
 export function storedTripAccess(tripId) {
@@ -46,7 +43,8 @@ export function storedTripAccess(tripId) {
   const saved = allAccess[tripId];
   const migratedAccessId = normalizeAccessId(saved?.accessId || saved?.invite);
   if (!LEDGER_TOKEN_PATTERN.test(String(saved?.ledger || '')) || !ACCESS_ID_PATTERN.test(migratedAccessId)) return null;
-  const normalized = { ledger: saved.ledger, accessId: migratedAccessId, grantId: saved.grantId || '' };
+  const passcode = String(saved?.passcode || '').trim().replace(/\s+/g, '').replace(/:/g, '').slice(0, 16);
+  const normalized = { ledger: saved.ledger, accessId: migratedAccessId, ...(passcode ? { passcode } : {}), grantId: saved.grantId || '' };
   if (saved.accessId !== migratedAccessId || Object.prototype.hasOwnProperty.call(saved, 'invite')) {
     allAccess[tripId] = normalized;
     if (typeof localStorage !== 'undefined') localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(allAccess));
@@ -61,15 +59,13 @@ export function managedTripCacheKey(tripId, access = storedTripAccess(tripId)) {
 export function readCachedTripConfig(tripId) {
   const key = managedTripCacheKey(tripId);
   if (!key || typeof localStorage === 'undefined') return null;
-  try {
-    const cached = JSON.parse(localStorage.getItem(key) || 'null');
-    return validTripConfig(cached, tripId) ? cached : null;
-  } catch { return null; }
+  try { const cached = JSON.parse(localStorage.getItem(key) || 'null'); return validTripConfig(cached, tripId) ? cached : null; } catch { return null; }
 }
 
 export function saveTripAccess(tripId, details) {
   const access = readStoredObject(TRIP_ACCESS_KEY);
-  access[tripId] = { ledger: details.ledger, accessId: details.accessId, grantId: details.grantId || '' };
+  const passcode = String(details?.passcode || '').trim().replace(/\s+/g, '').replace(/:/g, '').slice(0, 16);
+  access[tripId] = { ledger: details.ledger, accessId: details.accessId, ...(passcode ? { passcode } : {}), grantId: details.grantId || '' };
   if (typeof localStorage !== 'undefined') localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(access));
 }
 
@@ -112,24 +108,36 @@ export async function fetchTripConfig(tripId) {
 }
 
 export function accessRegistrationErrorMessage(error) {
-  return String(error?.code || '').includes('access/full') ? 'この配布先は定員に達しています。管理者へ連絡してください。' : '配布IDが無効か、管理者によって停止されています。';
+  const code = String(error?.code || '');
+  if (code.includes('access/full')) return 'この共有ルームは定員に達しています。管理者へ連絡してください。';
+  if (code.includes('access/passcode-invalid')) return 'パスコードが正しくありません。管理者から届いたパスコードを確認してください。';
+  return '招待コードまたはパスコードが無効か、管理者によって停止されています。';
 }
 
-export async function redeemAndStoreAccess(accessId) {
-  if (typeof window === 'undefined' || typeof window._redeemAccessId !== 'function') throw new Error('配布ID確認サービスを準備しています。少し待って再度お試しください。');
-  const result = await window._redeemAccessId(accessId);
-  saveTripAccess(result.tripId, { ledger: result.ledgerToken, accessId, grantId: result.grantId });
+export async function redeemAndStoreAccess(accessId, passcode = '') {
+  if (typeof window === 'undefined' || typeof window._redeemAccessId !== 'function') throw new Error('招待確認サービスを準備しています。少し待って再度お試しください。');
+  const result = await window._redeemAccessId(accessId, passcode);
+  saveTripAccess(result.tripId, { ledger: result.ledgerToken, accessId, passcode: result.passcode || passcode, grantId: result.grantId });
   if (typeof localStorage !== 'undefined') localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${result.tripId}:${result.grantId}`, JSON.stringify(result.trip));
   return result;
 }
 
-export async function beginAutomaticAccessRegistration(accessId) {
+function setAddTripPrompt(accessId, msg, focusPin = false) {
+  renderPortalDashboard(); showAddTripInput();
+  const input = document.getElementById('new-trip-id'), errEl = document.getElementById('add-trip-error');
+  if (input) input.value = accessId;
+  if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; errEl.hidden = false; }
+  if (focusPin) document.getElementById('new-trip-passcode')?.focus?.();
+}
+
+export async function beginAutomaticAccessRegistration(rawPending) {
+  const isLocked = String(rawPending || '').endsWith(':LOCK');
+  const accessId = normalizeAccessId(isLocked ? String(rawPending).slice(0, -5) : rawPending);
   if (automaticAccessId === accessId || typeof document === 'undefined') return;
-  automaticAccessId = accessId;
-  pauseTripRuntime();
-  document.getElementById('portal-overlay')?.classList.add('active');
-  const shiori = document.getElementById('shiori-content'); if (shiori) shiori.style.display = 'none';
-  const cards = document.getElementById('portal-cards'); if (cards) cards.innerHTML = '<div style="color:var(--text-sub); font-size:0.88rem; padding:12px 0;">登録リンクを確認中…</div>';
+  const showPortal = () => { pauseTripRuntime(); document.getElementById('portal-overlay')?.classList.add('active'); const s = document.getElementById('shiori-content'); if (s) s.style.display = 'none'; };
+  if (isLocked) { sessionStorage.removeItem(PENDING_ACCESS_ID_KEY); showPortal(); setAddTripPrompt(accessId, 'このしおりはパスコードで保護されています。パスコードを入力してください。', true); return; }
+  automaticAccessId = accessId; showPortal();
+  const cards = document.getElementById('portal-cards'); if (cards) cards.innerHTML = '<div style="color:var(--text-sub); font-size:0.88rem; padding:12px 0;">招待リンクを確認中…</div>';
   try {
     const result = await redeemAndStoreAccess(accessId);
     sessionStorage.removeItem(PENDING_ACCESS_ID_KEY); automaticAccessId = '';
@@ -138,19 +146,8 @@ export async function beginAutomaticAccessRegistration(accessId) {
   } catch (error) {
     sessionStorage.removeItem(PENDING_ACCESS_ID_KEY); automaticAccessId = '';
     if (typeof history !== 'undefined') history.replaceState(null, '', './');
-    renderPortalDashboard(); showAddTripInput();
-    const input = document.getElementById('new-trip-id'); if (input) input.value = accessId;
-    const errEl = document.getElementById('add-trip-error');
-    if (errEl) { errEl.textContent = accessRegistrationErrorMessage(error); errEl.style.display = 'block'; errEl.hidden = false; }
+    setAddTripPrompt(accessId, accessRegistrationErrorMessage(error));
   }
-}
-
-export function handleOnboardingSubmit(event) {
-  if (event?.preventDefault) event.preventDefault();
-  const nick = (typeof document !== 'undefined' ? document.getElementById('welcome-nickname') : null)?.value.trim() || '';
-  if (!nick) return;
-  if (typeof localStorage !== 'undefined') localStorage.setItem('user_nickname', nick);
-  initAppRouter();
 }
 
 export function publicRecapSummaries(joined = []) {
@@ -198,9 +195,8 @@ export function showPortalStatus(msg = '') {
 
 export function renderPortalDashboard() {
   if (typeof document === 'undefined') return;
-  const loadId = ++portalLoadRunId;
-  showPortalStatus('');
-  if (typeof window !== 'undefined') window._syncAssignedTrips?.().catch?.(() => {});
+  const loadId = ++portalLoadRunId; showPortalStatus('');
+  if (typeof window !== 'undefined') { window._syncAssignedTrips?.().catch?.(() => {}); window._renderLockedInvites?.(); }
   const joined = Object.keys(readStoredObject(TRIP_ACCESS_KEY)).filter(id => isValidDataKey(id) && storedTripAccess(id));
   const todayStr = tokyoDateKey();
   const cached = joined.map(id => portalTripSummary(id, readCachedTripConfig(id), todayStr)).filter(Boolean);
@@ -252,6 +248,7 @@ export function showAddTripInput() {
   if (typeof document === 'undefined') return;
   const s = (id, d) => { const el = document.getElementById(id); if (el) { el.style.display = d; el.hidden = d === 'none'; } };
   s('btn-show-add-trip', 'none'); s('add-trip-container', 'block'); s('add-trip-error', 'none');
+  const pin = document.getElementById('new-trip-passcode'); if (pin) pin.value = '';
   const input = document.getElementById('new-trip-id'); if (input) { input.value = ''; input.focus(); }
 }
 
@@ -260,36 +257,34 @@ export function hideAddTripInput() {
   const s = (id, d) => { const el = document.getElementById(id); if (el) { el.style.display = d; el.hidden = d === 'none'; } };
   s('btn-show-add-trip', 'block'); s('add-trip-container', 'none');
 }
+export function handleOnboardingSubmit(event) {
+  event?.preventDefault?.();
+  const nick = (typeof document !== 'undefined' ? document.getElementById('welcome-nickname') : null)?.value.trim() || '';
+  if (!nick) return;
+  if (typeof localStorage !== 'undefined') localStorage.setItem('user_nickname', nick);
+  initAppRouter();
+}
 
 export async function handleAddTripSubmit(e) {
   if (e?.preventDefault) e.preventDefault();
   if (typeof document === 'undefined') return;
   const input = document.getElementById('new-trip-id'), errEl = document.getElementById('add-trip-error');
+  const passcode = String(document.getElementById('new-trip-passcode')?.value || '').trim();
   const accessId = normalizeAccessId(input?.value), btn = e?.currentTarget?.querySelector?.('button[type="submit"]');
-  if (!ACCESS_ID_PATTERN.test(accessId)) {
-    if (errEl) { errEl.textContent = '配布IDは12文字です。管理者から届いたIDを確認してください。'; errEl.style.display = 'block'; errEl.hidden = false; }
-    return;
-  }
+  if (!ACCESS_ID_PATTERN.test(accessId)) { if (errEl) { errEl.textContent = '招待コードは12文字です。管理者から届いた招待リンクを確認してください。'; errEl.style.display = 'block'; errEl.hidden = false; } return; }
   if (errEl) { errEl.style.display = 'none'; errEl.hidden = true; }
   if (btn) { btn.disabled = true; btn.textContent = '確認中…'; }
   try {
-    const res = await redeemAndStoreAccess(accessId);
-    hideAddTripInput();
+    const res = await redeemAndStoreAccess(accessId, passcode); hideAddTripInput();
     if (typeof history !== 'undefined') history.pushState(null, '', buildTripHref(res.tripId));
     initAppRouter();
-  } catch (error) {
-    if (errEl) { errEl.textContent = accessRegistrationErrorMessage(error); errEl.style.display = 'block'; errEl.hidden = false; }
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '追加する'; }
-  }
+  } catch (error) { if (errEl) { errEl.textContent = accessRegistrationErrorMessage(error); errEl.style.display = 'block'; errEl.hidden = false; } }
+  finally { if (btn) { btn.disabled = false; btn.textContent = '追加する'; } }
 }
 
 export function pauseTripRuntime() {
-  if (typeof routerCallbacks.onPauseTrip === 'function') routerCallbacks.onPauseTrip();
-  if (typeof window !== 'undefined') {
-    window._stopSyncEngine?.();
-    window.currentTripId = ''; window.currentTripLedgerToken = ''; window.currentTripData = null;
-  }
+  routerCallbacks.onPauseTrip?.();
+  if (typeof window !== 'undefined') { window._stopSyncEngine?.(); window.currentTripId = ''; window.currentTripLedgerToken = ''; window.currentTripData = null; }
 }
 
 export function backToPortal() {

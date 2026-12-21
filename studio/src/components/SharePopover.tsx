@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Share2,
   Rocket,
@@ -16,10 +16,16 @@ import {
   Mail,
   Trash2,
   X,
+  Lock,
+  RefreshCw,
+  MessageSquare,
+  Link2,
+  UserPlus,
 } from 'lucide-react';
 import type {
   AdminSession,
   DistributionRecord,
+  GoogleContact,
   KnownMember,
   MemberGroup,
   Planning,
@@ -28,15 +34,18 @@ import type {
 } from '../types/trip';
 import {
   createDistributionRoom,
-  formatAccessId,
+  generateRandomPasscode,
   isValidEmail,
+  isValidPasscode,
+  loadGoogleContacts,
   loadMemberGroups,
   loadPublishHistory,
   normalizeEmail,
+  normalizePasscode,
   participantAppUrl,
   participantJoinUrl,
   pushDistributionToEmails,
-  pushDistributionToMembers,
+  saveGoogleContacts,
   saveMemberGroups,
 } from '../lib/firestoreAdmin';
 import { validateTripDraft } from '../lib/tripSchema';
@@ -49,7 +58,7 @@ interface SharePopoverProps {
   dirty: boolean;
   saving: boolean;
   distributions: DistributionRecord[];
-  knownMembers: KnownMember[];
+  knownMembers?: KnownMember[];
   onSaveDraft: () => void;
   onPublish: () => void;
   onRestoreHistory: (entry: PublishHistoryEntry) => void;
@@ -57,6 +66,8 @@ interface SharePopoverProps {
   onExportAdminBackup: () => void;
   onNotify: (msg: string, kind?: 'success' | 'error' | 'info') => void;
 }
+
+type ShareTab = 'contacts' | 'guest';
 
 function parseEmailList(raw: string): string[] {
   return Array.from(
@@ -69,6 +80,19 @@ function parseEmailList(raw: string): string[] {
   );
 }
 
+function buildGuestInviteMessage(tripTitle: string, joinUrl: string, passcode?: string): string {
+  const lines = [
+    `「${tripTitle}」の旅のしおりを共有しました！`,
+    '',
+    '▼ 招待リンク',
+    joinUrl,
+  ];
+  if (passcode) {
+    lines.push('', `🔒 パスコード：${passcode}`, '（※リンクを開いてパスコードを入力してください）');
+  }
+  return lines.join('\n');
+}
+
 export function SharePopover({
   session,
   trip,
@@ -77,7 +101,6 @@ export function SharePopover({
   dirty,
   saving,
   distributions,
-  knownMembers,
   onSaveDraft,
   onPublish,
   onRestoreHistory,
@@ -86,14 +109,16 @@ export function SharePopover({
   onNotify,
 }: SharePopoverProps) {
   const [open, setOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<ShareTab>('contacts');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [roomLabel, setRoomLabel] = useState('');
-  const [roomCap, setRoomCap] = useState(10);
-  const [creatingRoom, setCreatingRoom] = useState(false);
-  const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
-  const [pushing, setPushing] = useState(false);
 
-  // Option 2: Gmail direct sharing & reusable groups
+  // Tab 1: Google Contacts & Member Groups
+  const [contacts, setContacts] = useState<GoogleContact[]>([]);
+  const [selectedEmails, setSelectedEmails] = useState<Set<string>>(new Set());
+  const [contactFormOpen, setContactFormOpen] = useState(false);
+  const [newContactName, setNewContactName] = useState('');
+  const [newContactEmail, setNewContactEmail] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [emailSending, setEmailSending] = useState(false);
   const [groups, setGroups] = useState<MemberGroup[]>([]);
@@ -101,13 +126,56 @@ export function SharePopover({
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupEmails, setNewGroupEmails] = useState('');
 
+  // Tab 2: Guest Invite Links (passcode-protected)
+  const [guestLabel, setGuestLabel] = useState('');
+  const [guestPasscode, setGuestPasscode] = useState(() => generateRandomPasscode(4));
+  const [guestCap, setGuestCap] = useState(15);
+  const [creatingRoom, setCreatingRoom] = useState(false);
+
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<PublishHistoryEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const tripDists = distributions.filter((d) => d.tripId === trip.tripId && d.status === 'active');
+  const tripDists = useMemo(
+    () => distributions.filter((d) => d.tripId === trip.tripId && d.status === 'active'),
+    [distributions, trip.tripId]
+  );
+  const primaryDist = tripDists[0] || null;
   const validationErrors = validateTripDraft(trip, planning);
+
+  const sharedEmailsMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const dist of tripDists) {
+      const entries = dist.sharedEmails || {};
+      for (const [rawEmail, meta] of Object.entries(entries)) {
+        const email = normalizeEmail(rawEmail);
+        if (!isValidEmail(email)) continue;
+        const nickname = String(meta?.nickname || email.split('@')[0]).trim() || email.split('@')[0];
+        if (!map.has(email)) map.set(email, nickname);
+      }
+    }
+    return map;
+  }, [tripDists]);
+
+  const savedEmailSet = useMemo(() => new Set(contacts.map((c) => c.email)), [contacts]);
+
+  // Deduplicated contact book merged with previously shared Gmail addresses
+  const mergedContacts = useMemo<GoogleContact[]>(() => {
+    const byEmail = new Map<string, GoogleContact>();
+    for (const c of contacts) {
+      const email = normalizeEmail(c.email);
+      if (isValidEmail(email)) {
+        byEmail.set(email, { email, nickname: c.nickname.trim() || email.split('@')[0] });
+      }
+    }
+    sharedEmailsMap.forEach((nickname, email) => {
+      if (!byEmail.has(email)) {
+        byEmail.set(email, { email, nickname });
+      }
+    });
+    return Array.from(byEmail.values()).sort((a, b) => a.nickname.localeCompare(b.nickname, 'ja'));
+  }, [contacts, sharedEmailsMap]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -123,6 +191,7 @@ export function SharePopover({
       document.addEventListener('keydown', onKey);
       if (session.mode === 'cloud') {
         void loadMemberGroups().then(setGroups);
+        void loadGoogleContacts().then(setContacts);
       }
     }
     return () => {
@@ -138,6 +207,7 @@ export function SharePopover({
       label: 'メンバー共有',
       capacity: 15,
       adminUid: session.uid,
+      passcode: generateRandomPasscode(4),
     });
   };
 
@@ -156,12 +226,12 @@ export function SharePopover({
     }
   };
 
-  const handleCopy = async (key: string, text: string) => {
+  const handleCopy = async (key: string, text: string, label = 'クリップボードにコピーしました。') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(key);
       setTimeout(() => setCopiedId(null), 1600);
-      onNotify('クリップボードにコピーしました。', 'success');
+      onNotify(label, 'success');
     } catch {
       onNotify('コピーできませんでした。', 'error');
     }
@@ -169,7 +239,7 @@ export function SharePopover({
 
   const handleSendEmails = async (emails: Array<{ email: string; nickname?: string }>) => {
     if (!emails.length) {
-      onNotify('有効なGmailアドレスを入力してください。', 'info');
+      onNotify('有効なGmailアドレスを入力または選択してください。', 'info');
       return;
     }
     setEmailSending(true);
@@ -179,17 +249,74 @@ export function SharePopover({
         distribution: dist,
         recipients: emails,
         adminUid: session.uid,
+        includePasscode: false,
+        tripTitle: trip.title,
       });
       setEmailInput('');
+      setSelectedEmails(new Set());
       onNotify(
-        `${count}件のGoogleアカウントへ直接共有しました！相手がGoogleログインするとしおり棚へ自動で並びます。`,
+        dist.passcode
+          ? `${count}名へ共有しました（🔒 相手の初回閲覧時にパスコード「${dist.passcode}」が必要です）。`
+          : `${count}件のGoogleアカウントへ共有しました。`,
         'success'
       );
     } catch (err) {
-      onNotify(`メール配信できませんでした: ${(err as Error).message}`, 'error');
+      onNotify(`共有できませんでした: ${(err as Error).message}`, 'error');
     } finally {
       setEmailSending(false);
     }
+  };
+
+  const handleAddContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = normalizeEmail(newContactEmail);
+    const nickname = newContactName.trim().slice(0, 40);
+    if (!isValidEmail(email)) {
+      onNotify('有効なGoogleアカウント（メールアドレス）を入力してください。', 'info');
+      return;
+    }
+    setSavingContact(true);
+    try {
+      const nextMap = new Map(contacts.map((c) => [normalizeEmail(c.email), c]));
+      nextMap.set(email, { email, nickname: nickname || email.split('@')[0] });
+      const next = Array.from(nextMap.values()).sort((a, b) => a.nickname.localeCompare(b.nickname, 'ja'));
+      await saveGoogleContacts(next, session.uid);
+      setContacts(next);
+      setNewContactName('');
+      setNewContactEmail('');
+      setContactFormOpen(false);
+      onNotify(`連絡先に「${nickname || email.split('@')[0]}」を登録しました。`, 'success');
+    } catch (err) {
+      onNotify(`連絡先を保存できませんでした: ${(err as Error).message}`, 'error');
+    } finally {
+      setSavingContact(false);
+    }
+  };
+
+  const handleDeleteContact = async (email: string) => {
+    const clean = normalizeEmail(email);
+    const next = contacts.filter((c) => normalizeEmail(c.email) !== clean);
+    try {
+      await saveGoogleContacts(next, session.uid);
+      setContacts(next);
+      setSelectedEmails((prev) => {
+        const copy = new Set(prev);
+        copy.delete(clean);
+        return copy;
+      });
+      onNotify('連絡先から削除しました。', 'info');
+    } catch (err) {
+      onNotify(`削除できませんでした: ${(err as Error).message}`, 'error');
+    }
+  };
+
+  const toggleEmail = (email: string) => {
+    setSelectedEmails((prev) => {
+      const next = new Set(prev);
+      if (next.has(email)) next.delete(email);
+      else next.add(email);
+      return next;
+    });
   };
 
   const handleSaveGroup = async (e: React.FormEvent) => {
@@ -199,12 +326,16 @@ export function SharePopover({
       onNotify('グループ名と有効なメールアドレスを入力してください。', 'info');
       return;
     }
+    const contactNames = new Map(mergedContacts.map((c) => [c.email, c.nickname]));
     const next: MemberGroup[] = [
       ...groups,
       {
         id: `grp-${Date.now().toString(36)}`,
         name: newGroupName.trim().slice(0, 30),
-        members: emails.map((email) => ({ email, nickname: email.split('@')[0] })),
+        members: emails.map((email) => ({
+          email,
+          nickname: contactNames.get(email) || email.split('@')[0],
+        })),
       },
     ];
     try {
@@ -229,25 +360,26 @@ export function SharePopover({
     }
   };
 
-  const handleCreateRoom = async (e: React.FormEvent) => {
+  const handleCreateGuestLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (session.mode !== 'cloud' || !published) return;
+    const cleanPin = normalizePasscode(guestPasscode);
+    if (!isValidPasscode(cleanPin)) {
+      onNotify('パスコードは4〜16文字（コロン・空白除く）で入力してください。', 'info');
+      return;
+    }
     setCreatingRoom(true);
     try {
-      const targets = knownMembers.filter((m) => selectedUids.has(m.uid));
       const dist = await createDistributionRoom({
         trip,
-        label: roomLabel.trim() || 'メンバー共有',
-        capacity: roomCap,
+        label: guestLabel.trim() || 'ゲスト招待',
+        capacity: guestCap,
         adminUid: session.uid,
-        selectedMembers: targets,
+        passcode: cleanPin,
       });
-      setRoomLabel('');
-      setSelectedUids(new Set());
-      onNotify(
-        `共有ルーム「${dist.label}」を作成しました${targets.length ? `（${targets.length}名へ配信済）` : ''}。`,
-        'success'
-      );
+      setGuestLabel('');
+      setGuestPasscode(generateRandomPasscode(4));
+      onNotify(`パスコード保護の招待リンク「${dist.label}」を作成しました。`, 'success');
     } catch (err) {
       onNotify(`作成できませんでした: ${(err as Error).message}`, 'error');
     } finally {
@@ -255,40 +387,8 @@ export function SharePopover({
     }
   };
 
-  const handlePushToRoom = async (dist: DistributionRecord) => {
-    const targets = knownMembers.filter((m) => selectedUids.has(m.uid));
-    if (!targets.length) {
-      onNotify('配信するメンバーをチェックしてください。', 'info');
-      return;
-    }
-    setPushing(true);
-    try {
-      const count = await pushDistributionToMembers({
-        distribution: dist,
-        members: targets,
-        adminUid: session.uid,
-      });
-      setSelectedUids(new Set());
-      onNotify(`${count}名のしおり棚へ直接配信しました！`, 'success');
-    } catch (err) {
-      onNotify(`直接配信できませんでした: ${(err as Error).message}`, 'error');
-    } finally {
-      setPushing(false);
-    }
-  };
-
-  const toggleUid = (uid: string) => {
-    setSelectedUids((prev) => {
-      const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid);
-      else next.add(uid);
-      return next;
-    });
-  };
-
-  const sharedEmailsList = Array.from(
-    new Set(tripDists.flatMap((d) => Object.keys(d.sharedEmails || {})))
-  );
+  const sharedEmailsList = Array.from(sharedEmailsMap.keys());
+  const selectedTargets = mergedContacts.filter((c) => selectedEmails.has(c.email));
 
   return (
     <div ref={rootRef} className="fixed top-4 right-4 z-40 flex items-center gap-2">
@@ -338,12 +438,12 @@ export function SharePopover({
 
       {/* Popover Panel */}
       {open && (
-        <div className="glass-panel-strong fixed top-[68px] right-4 max-h-[calc(100vh-92px)] w-[calc(100vw-2rem)] max-w-[396px] overflow-y-auto thin-scroll rounded-[24px] p-5 animate-popover-in">
+        <div className="glass-panel-strong fixed top-[68px] right-4 max-h-[calc(100vh-92px)] w-[calc(100vw-2rem)] max-w-[404px] overflow-y-auto thin-scroll rounded-[24px] p-5 animate-popover-in">
           <div className="flex items-center justify-between border-b border-slate-200/80 pb-3">
             <div>
               <h2 className="text-sm font-bold text-slate-800">共有・公開</h2>
               <p className="text-[11px] text-slate-500">
-                {session.mode === 'cloud' ? '参加者PWAへの自動反映・Gmail直接共有' : 'オフライン編集モード'}
+                {session.mode === 'cloud' ? 'Google連絡先・パスコード付きゲスト招待' : 'オフライン編集モード'}
               </p>
             </div>
             <button
@@ -370,7 +470,7 @@ export function SharePopover({
           {session.mode === 'local' ? (
             <div className="mt-4 space-y-3">
               <div className="rounded-2xl bg-amber-50/90 p-3.5 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200/70">
-                現在はローカル／JSON編集モードです。変更はブラウザ内に自動保存されます。クラウド公開やGmail共有を使うには Google アカウントでログインしてください。
+                現在はローカル／JSON編集モードです。変更はブラウザ内に自動保存されます。クラウド公開や共有を使うには Google アカウントでログインしてください。
               </div>
               <button
                 type="button"
@@ -390,8 +490,8 @@ export function SharePopover({
               </button>
             </div>
           ) : (
-            <div className="mt-4 space-y-5">
-              {/* Section 1: Publish + Option 1 Creator Auto-Sync */}
+            <div className="mt-4 space-y-4">
+              {/* Section 1: Publish + Creator Auto-Sync */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1.5 font-bold text-slate-700">
@@ -434,20 +534,177 @@ export function SharePopover({
                 </p>
               </div>
 
-              {/* Section 2: Option 2 Gmail Direct Share + Reusable Member Groups */}
-              <div className="space-y-2.5 border-t border-slate-200/70 pt-4">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                    <Mail className="h-3.5 w-3.5 text-[#6e7be2]" />
-                    Gmailアドレスで直接共有
-                  </span>
-                  <span className="rounded-full bg-[#f2f0fb] px-2 py-0.5 text-[9.5px] font-bold text-[#555078]">
-                    コード不要
-                  </span>
+              {/* Section 2: 2-Mode Share Switcher (Google連絡先 / ゲスト招待) */}
+              <div className="space-y-3 border-t border-slate-200/70 pt-3.5">
+                <div className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100/90 p-1" role="tablist" aria-label="共有方式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'contacts'}
+                    onClick={() => setActiveTab('contacts')}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+                      activeTab === 'contacts'
+                        ? 'bg-white text-[#4f5cc8] shadow-sm ring-1 ring-slate-200/70'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    Google連絡先
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'guest'}
+                    onClick={() => setActiveTab('guest')}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+                      activeTab === 'guest'
+                        ? 'bg-white text-[#4f5cc8] shadow-sm ring-1 ring-slate-200/70'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    ゲスト招待
+                  </button>
                 </div>
 
-                {published ? (
-                  <>
+                {!published ? (
+                  <p className="rounded-2xl bg-slate-50 px-3 py-3 text-center text-[11px] text-slate-500 ring-1 ring-slate-200/70">
+                    先に「参加者へ公開」を押すと、Google連絡先への共有やゲスト招待リンクが使えるようになります。
+                  </p>
+                ) : activeTab === 'contacts' ? (
+                  <div className="space-y-3">
+                    {/* Active room passcode status banner */}
+                    {primaryDist?.passcode ? (
+                      <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#f3f1fd] px-3 py-2 text-[11px] text-[#453d73] ring-1 ring-[#dbd4fb]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <Lock className="h-3.5 w-3.5 shrink-0 text-[#6e7be2]" />
+                          初回閲覧時にパスコード「<span className="font-mono font-bold tracking-wider">{primaryDist.passcode}</span>」が必要です
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy('primary-pin', primaryDist.passcode || '', 'パスコードをコピーしました。')}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-[#554ba0] ring-1 ring-[#dbd4fb] hover:bg-[#faf9ff]"
+                        >
+                          {copiedId === 'primary-pin' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          {copiedId === 'primary-pin' ? '済' : 'コピー'}
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="rounded-xl bg-amber-50/80 px-2.5 py-2 text-[10.5px] text-amber-800 ring-1 ring-amber-200/70">
+                        ※ この共有ルームはパスコード未設定です。「ゲスト招待」タブからパスコード保護付きリンクを作成できます。
+                      </p>
+                    )}
+
+                    {/* Contact Book (deduplicated by email) */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                        <span className="inline-flex items-center gap-1">
+                          <Users className="h-3.5 w-3.5 text-[#6e7be2]" />
+                          登録済みのGoogle連絡先（{mergedContacts.length}名）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setContactFormOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 text-[#6e7be2] hover:underline"
+                        >
+                          <UserPlus className="h-3 w-3" />
+                          {contactFormOpen ? '閉じる' : '連絡先を登録'}
+                        </button>
+                      </div>
+
+                      {contactFormOpen && (
+                        <form
+                          onSubmit={handleAddContact}
+                          className="space-y-1.5 rounded-2xl bg-slate-50 p-2.5 ring-1 ring-slate-200/80"
+                        >
+                          <input
+                            type="text"
+                            value={newContactName}
+                            onChange={(e) => setNewContactName(e.target.value)}
+                            placeholder="表示名（例: きむら）"
+                            maxLength={40}
+                            className="w-full rounded-lg bg-white px-2.5 py-1.5 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+                          />
+                          <input
+                            type="email"
+                            value={newContactEmail}
+                            onChange={(e) => setNewContactEmail(e.target.value)}
+                            placeholder="example@gmail.com"
+                            className="w-full rounded-lg bg-white px-2.5 py-1.5 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={savingContact || !newContactEmail.trim()}
+                            className="w-full rounded-lg bg-[#6e7be2] py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
+                          >
+                            {savingContact ? '保存中…' : '連絡先に追加'}
+                          </button>
+                        </form>
+                      )}
+
+                      {mergedContacts.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {mergedContacts.map((c) => {
+                            const selected = selectedEmails.has(c.email);
+                            const isSaved = savedEmailSet.has(c.email);
+                            return (
+                              <div
+                                key={c.email}
+                                className={`inline-flex items-center gap-0.5 rounded-full py-1 pl-2.5 text-[11px] font-semibold transition ${
+                                  isSaved ? 'pr-1' : 'pr-2.5'
+                                } ${
+                                  selected
+                                    ? 'bg-[#6e7be2] text-white shadow-sm'
+                                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-[#f2f0fb]'
+                                }`}
+                                title={c.email}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => toggleEmail(c.email)}
+                                  className="inline-flex items-center gap-1"
+                                >
+                                  {selected && <Check className="h-3 w-3" />}
+                                  <span>{c.nickname}</span>
+                                </button>
+                                {isSaved && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteContact(c.email)}
+                                    className={`ml-0.5 rounded-full p-0.5 transition ${
+                                      selected
+                                        ? 'text-white/80 hover:bg-white/20 hover:text-white'
+                                        : 'text-slate-400 hover:bg-rose-100 hover:text-rose-600'
+                                    }`}
+                                    aria-label={`${c.nickname}を連絡先から削除`}
+                                  >
+                                    <X className="h-2.5 w-2.5" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-400">
+                          よく旅行する相手を「＋ 連絡先を登録」しておくと、次回から選ぶだけで共有できます。
+                        </p>
+                      )}
+
+                      {selectedTargets.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={emailSending}
+                          onClick={() => void handleSendEmails(selectedTargets)}
+                          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[#6e7be2] text-xs font-bold text-white transition hover:bg-[#5c6ad8] disabled:opacity-50"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          選択した {selectedTargets.length}名へ共有
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Direct Gmail input */}
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -460,39 +717,42 @@ export function SharePopover({
                         type="text"
                         value={emailInput}
                         onChange={(e) => setEmailInput(e.target.value)}
-                        placeholder="example@gmail.com（カンマ区切り可）"
+                        placeholder="Gmailを直接入力（カンマ区切り可）"
                         className="min-w-0 flex-1 rounded-xl bg-white px-2.5 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
                       />
                       <button
                         type="submit"
                         disabled={emailSending || !emailInput.trim()}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#6e7be2] px-3 py-2 text-xs font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-50"
                       >
                         <Send className="h-3.5 w-3.5" />
-                        配信
+                        共有
                       </button>
                     </form>
 
                     {sharedEmailsList.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {sharedEmailsList.map((em) => (
-                          <span
-                            key={em}
-                            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80"
-                          >
-                            <Check className="h-2.5 w-2.5" />
-                            {em}
-                          </span>
-                        ))}
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-bold text-slate-400">共有済み（{sharedEmailsList.length}件）</div>
+                        <div className="flex flex-wrap gap-1">
+                          {sharedEmailsList.map((em) => (
+                            <span
+                              key={em}
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80"
+                            >
+                              <Check className="h-2.5 w-2.5" />
+                              {sharedEmailsMap.get(em) || em}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     )}
 
                     {/* Member Groups */}
-                    <div className="space-y-1.5 pt-1">
+                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
                       <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-500">
                         <span className="inline-flex items-center gap-1">
                           <Users className="h-3 w-3" />
-                          メンバーグループ（1クリック配信）
+                          メンバーグループ（1クリック共有）
                         </span>
                         <button
                           type="button"
@@ -508,7 +768,7 @@ export function SharePopover({
                           {groups.map((grp) => (
                             <div
                               key={grp.id}
-                              className="inline-flex items-center gap-1 rounded-full bg-[#f4f2ff] pl-2.5 pr-1 py-1 text-[11px] font-semibold text-[#473c76] ring-1 ring-[#ded8fb]"
+                              className="inline-flex items-center gap-1 rounded-full bg-[#f4f2ff] py-1 pr-1 pl-2.5 text-[11px] font-semibold text-[#473c76] ring-1 ring-[#ded8fb]"
                             >
                               <button
                                 type="button"
@@ -560,122 +820,146 @@ export function SharePopover({
                         </form>
                       )}
                     </div>
-                  </>
+                  </div>
                 ) : (
-                  <p className="text-[11px] text-slate-400">
-                    先に「参加者へ公開」を押すとGmail直接共有が使えます。
-                  </p>
-                )}
-              </div>
+                  <div className="space-y-3">
+                    {/* Active Guest Invite Cards */}
+                    <div className="space-y-2">
+                      {tripDists.length === 0 ? (
+                        <p className="rounded-2xl bg-slate-50 p-3 text-center text-[11px] text-slate-400 ring-1 ring-slate-200/70">
+                          まだ招待リンクがありません。下のフォームから作成してください。
+                        </p>
+                      ) : (
+                        tripDists.map((dist) => {
+                          const hasPin = Boolean(dist.passcode);
+                          const joinUrl = participantJoinUrl(dist.accessId, hasPin);
+                          const inviteText = buildGuestInviteMessage(trip.title, joinUrl, dist.passcode);
+                          return (
+                            <div
+                              key={dist.id}
+                              className="space-y-2.5 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/80"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-xs font-bold text-slate-800">{dist.label}</span>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {hasPin && (
+                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-[#efecfc] px-2 py-0.5 text-[10px] font-bold text-[#554ba0]">
+                                      <Lock className="h-2.5 w-2.5" />
+                                      パスコード保護
+                                    </span>
+                                  )}
+                                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200">
+                                    上限 {dist.capacity}台
+                                  </span>
+                                </div>
+                              </div>
 
-              {/* Section 3: Distributions & Invite URL */}
-              <div className="space-y-2.5 border-t border-slate-200/70 pt-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-700">共有ルーム & 招待リンク</span>
-                  <span className="text-[10px] text-slate-400">{tripDists.length}件</span>
-                </div>
+                              {hasPin && (
+                                <div className="flex items-center justify-between gap-2 rounded-xl bg-white px-2.5 py-1.5 ring-1 ring-slate-200/90">
+                                  <span className="text-[11px] text-slate-500">
+                                    パスコード：<strong className="font-mono text-xs tracking-wider text-slate-800">{dist.passcode}</strong>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopy(`pin-${dist.id}`, dist.passcode || '', 'パスコードをコピーしました。')}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-200"
+                                  >
+                                    {copiedId === `pin-${dist.id}` ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                    {copiedId === `pin-${dist.id}` ? '済' : 'コピー'}
+                                  </button>
+                                </div>
+                              )}
 
-                {tripDists.map((dist) => {
-                  const joinUrl = participantJoinUrl(dist.accessId);
-                  return (
-                    <div
-                      key={dist.id}
-                      className="space-y-2 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/80"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-bold text-slate-800">{dist.label}</span>
-                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200">
-                          上限 {dist.capacity}台
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <code className="flex-1 rounded-lg bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold text-slate-800 ring-1 ring-slate-200">
-                          {formatAccessId(dist.accessId)}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy(dist.id, joinUrl)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#6e7be2] px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-[#5c6ad8]"
-                        >
-                          {copiedId === dist.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                          {copiedId === dist.id ? '済' : '招待URL'}
-                        </button>
-                      </div>
-                      {knownMembers.length > 0 && selectedUids.size > 0 && (
-                        <button
-                          type="button"
-                          disabled={pushing}
-                          onClick={() => void handlePushToRoom(dist)}
-                          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700 disabled:opacity-50"
-                        >
-                          <Send className="h-3 w-3" />
-                          選択中の {selectedUids.size} 名へ直接配信
-                        </button>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(`url-${dist.id}`, joinUrl, '招待URLをコピーしました（URLにパスコードは含まれません）。')}
+                                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-white py-2 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100"
+                                >
+                                  {copiedId === `url-${dist.id}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Link2 className="h-3.5 w-3.5 text-[#6e7be2]" />}
+                                  {copiedId === `url-${dist.id}` ? 'コピー済' : '招待URLをコピー'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(`msg-${dist.id}`, inviteText, 'LINE/Slack用の案内文をコピーしました。')}
+                                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#6e7be2] py-2 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
+                                >
+                                  {copiedId === `msg-${dist.id}` ? <Check className="h-3.5 w-3.5" /> : <MessageSquare className="h-3.5 w-3.5" />}
+                                  {copiedId === `msg-${dist.id}` ? 'コピー済' : '案内文をコピー'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
                       )}
                     </div>
-                  );
-                })}
 
-                {knownMembers.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex items-center gap-1 text-[10px] font-bold text-slate-500">
-                      <Users className="h-3 w-3" />
-                      過去の同行メンバー（端末UIDで配信）
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {knownMembers.slice(0, 12).map((m) => {
-                        const checked = selectedUids.has(m.uid);
-                        return (
-                          <button
-                            key={m.uid}
-                            type="button"
-                            onClick={() => toggleUid(m.uid)}
-                            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                              checked
-                                ? 'bg-[#6e7be2] text-white'
-                                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-[#f2f0fb]'
-                            }`}
-                          >
-                            {m.nickname}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {published && (
-                  <form onSubmit={handleCreateRoom} className="flex items-center gap-1.5 pt-1">
-                    <input
-                      type="text"
-                      value={roomLabel}
-                      onChange={(e) => setRoomLabel(e.target.value)}
-                      placeholder="新しいルーム名…"
-                      maxLength={40}
-                      className="min-w-0 flex-1 rounded-xl bg-white px-2.5 py-1.5 text-xs ring-1 ring-slate-200 focus:outline-none"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={50}
-                      value={roomCap}
-                      onChange={(e) => setRoomCap(Number(e.target.value))}
-                      className="w-12 rounded-xl bg-white px-1.5 py-1.5 text-center text-xs ring-1 ring-slate-200 focus:outline-none"
-                      title="端末上限"
-                    />
-                    <button
-                      type="submit"
-                      disabled={creatingRoom}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#6e7be2] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
+                    {/* New Passcode-Protected Guest Invite Form */}
+                    <form
+                      onSubmit={handleCreateGuestLink}
+                      className="space-y-2 rounded-2xl border border-dashed border-[#c7c0f3] bg-[#f8f7fe] p-3"
                     >
-                      <Plus className="h-3.5 w-3.5" />
-                      作成
-                    </button>
-                  </form>
+                      <div className="text-[11px] font-bold text-[#4a4280]">
+                        新規ゲスト招待リンクを作成
+                      </div>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={guestLabel}
+                          onChange={(e) => setGuestLabel(e.target.value)}
+                          placeholder="ラベル（例: 友人ゲスト用）"
+                          maxLength={40}
+                          className="min-w-0 flex-1 rounded-xl bg-white px-2.5 py-1.5 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={guestCap}
+                          onChange={(e) => setGuestCap(Number(e.target.value))}
+                          className="w-14 rounded-xl bg-white px-2 py-1.5 text-center text-xs ring-1 ring-slate-200 focus:outline-none"
+                          title="最大参加台数"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative min-w-0 flex-1">
+                          <Lock className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={guestPasscode}
+                            onChange={(e) => setGuestPasscode(e.target.value)}
+                            placeholder="パスコード（4〜16文字）"
+                            maxLength={16}
+                            className="w-full rounded-xl bg-white py-1.5 pr-2.5 pl-8 font-mono text-xs tracking-wider ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setGuestPasscode(generateRandomPasscode(4))}
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"
+                          title="パスコードを再生成"
+                          aria-label="パスコードを再生成"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={creatingRoom}
+                        className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[#6e7be2] text-xs font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        {creatingRoom ? '作成中…' : 'パスコード付きリンクを作成'}
+                      </button>
+                      <p className="text-[10px] leading-relaxed text-slate-500">
+                        URLにパスコードは含まれません。リンクとは別にパスコードを相手へ伝えてください。
+                      </p>
+                    </form>
+                  </div>
                 )}
               </div>
 
-              {/* Section 4: Publish History */}
+              {/* Section 3: Publish History */}
               <div className="border-t border-slate-200/70 pt-3">
                 <button
                   type="button"
@@ -719,7 +1003,7 @@ export function SharePopover({
                 )}
               </div>
 
-              {/* Section 5: Export JSON */}
+              {/* Section 4: Export JSON */}
               <div className="flex gap-2 border-t border-slate-200/70 pt-3">
                 <button
                   type="button"
