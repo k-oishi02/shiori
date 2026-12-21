@@ -138,6 +138,8 @@ export function SharePopover({
   const [history, setHistory] = useState<PublishHistoryEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const distributionsRef = useRef(distributions);
+  distributionsRef.current = distributions;
 
   const tripDists = useMemo(
     () => distributions.filter((d) => d.tripId === trip.tripId && d.status === 'active'),
@@ -210,6 +212,7 @@ export function SharePopover({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
+    let cancelled = false;
     if (open) {
       document.addEventListener('mousedown', onOutside);
       document.addEventListener('keydown', onKey);
@@ -219,22 +222,25 @@ export function SharePopover({
             loadMemberGroups(),
             loadGoogleContacts(),
           ]);
+          if (cancelled) return;
           setGroups(loadedGroups);
           setContacts(loadedContacts);
           const discovered = await loadDiscoveredGoogleContacts(
-            distributions,
+            distributionsRef.current,
             loadedGroups,
             session.email
           );
+          if (cancelled) return;
           setDiscoveredContacts(discovered);
         })();
       }
     }
     return () => {
+      cancelled = true;
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open, session.mode, session.email, distributions]);
+  }, [open, session.mode, session.email]);
 
   const ensureActiveRoom = async (): Promise<DistributionRecord> => {
     if (tripDists.length > 0) return tripDists[0];

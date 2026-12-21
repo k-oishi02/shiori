@@ -142,7 +142,7 @@ self.addEventListener('fetch', event => {
 
   if (isWebAsset) {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .then(response => {
           if (response && response.ok) {
             const copy = response.clone();

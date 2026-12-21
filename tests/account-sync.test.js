@@ -149,8 +149,16 @@ describe('Google Account Upgrade & Multi-Device Shelf Sync', () => {
     assert.match(syncJs, /function withTimeout\(/, 'must define withTimeout');
     assert.match(syncJs, /auth\/in-app-browser/, 'must detect in-app browsers');
     assert.match(syncJs, /auth\/popup-timeout/, 'must timeout stalled Google popups');
+    assert.match(syncJs, /let inboxSyncUid = '';/, 'must track inboxSyncUid to prevent stale anonymous sync reuse');
+    assert.match(syncJs, /needsEmailSync/, 'must backfill verified email for existing Google users');
+    assert.match(syncJs, /writePendingLockedInvites\(\{\}\)/, 'must clear locked invites on sign-out');
+    assert.match(syncJs, /grantSnapshot = await withTimeout\(getDoc\(doc\(db, 'accessGrants', grantId\)\), 10000, 'access\/timeout'\)/, 'must timeout access grant reads');
+    assert.match(syncJs, /Googleログインを完了できませんでした/, 'must surface redirect auth errors');
     const linkFnSection = syncJs.match(/export async function linkOrSignInWithGoogle[\s\S]*?export async function signOutGoogleAccount/)?.[0] || '';
     assert.doesNotMatch(linkFnSection, /await auth\.authStateReady\(\)/, 'linkOrSignInWithGoogle must NOT await authStateReady before popup');
+
+    const swJs = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    assert.match(swJs, /fetch\(event\.request,\s*\{\s*cache:\s*'no-cache'\s*\}\)/, 'sw.js must revalidate web assets with no-cache');
   });
 
   it('isInAppBrowser detects embedded WebViews without flagging standard Safari/Chrome', () => {

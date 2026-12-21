@@ -505,14 +505,14 @@ export async function redeemAccessId(value, passcodeInput = '') {
     if (!ACCESS_ID_PATTERN.test(accessId)) throw accessError('access/invalid', 'Invalid access ID');
     const grantSecret = buildAccessSecret(accessId, effectivePasscode);
     const grantId = await sha256(grantSecret);
-    const db = await getDbInstance();
+    const db = await withTimeout(getDbInstance(), 8000, 'access/timeout');
     if (!db) throw accessError('access/unavailable', 'Access service unavailable');
     const auth = getAuth();
     const uid = auth.currentUser?.uid;
     if (!uid) throw accessError('access/unavailable', 'Anonymous authentication failed');
     let grantSnapshot;
     try {
-        grantSnapshot = await getDoc(doc(db, 'accessGrants', grantId));
+        grantSnapshot = await withTimeout(getDoc(doc(db, 'accessGrants', grantId)), 10000, 'access/timeout');
     } catch (error) {
         if (String(error?.code || '').includes('permission-denied')) throw accessError('access/revoked', 'Access ID revoked');
         throw error;
@@ -529,14 +529,14 @@ export async function redeemAccessId(value, passcodeInput = '') {
     try { trip = JSON.parse(grant.payloadJson); } catch (error) { throw accessError('access/invalid', 'Trip payload invalid'); }
     if (trip?.tripId !== grant.tripId || !trip?.days || typeof trip.days !== 'object' || Array.isArray(trip.days)) throw accessError('access/invalid', 'Trip payload mismatch');
     try {
-        await createOrJoinRoom(db, uid, grant.roomId, grantSecret);
+        await withTimeout(createOrJoinRoom(db, uid, grant.roomId, grantSecret), 10000, 'access/timeout');
     } catch (error) {
         if (String(error?.code || '').includes('permission-denied')) throw accessError('access/full', 'Room is full or inactive');
         throw error;
     }
     clearPendingLockedInvite(grant.tripId);
     renderLockedInvites();
-    await registerParticipantPresence(db, grant.roomId, uid);
+    await withTimeout(registerParticipantPresence(db, grant.roomId, uid), 5000, 'access/timeout').catch(() => {});
     const currentUser = auth.currentUser;
     if (currentUser && !currentUser.isAnonymous && typeof window !== 'undefined') {
         window.setTimeout(() => {
@@ -560,10 +560,10 @@ export async function fetchManagedTripConfig(tripId, access) {
     const grantSecret = buildAccessSecret(accessId, passcode);
     const grantId = await sha256(grantSecret);
     if (access?.grantId && access.grantId !== grantId) throw accessError('access/invalid', 'Access grant mismatch');
-    const db = await getDbInstance();
+    const db = await withTimeout(getDbInstance(), 8000, 'access/timeout');
     let grantSnapshot;
     try {
-        grantSnapshot = await getDoc(doc(db, 'accessGrants', grantId));
+        grantSnapshot = await withTimeout(getDoc(doc(db, 'accessGrants', grantId)), 10000, 'access/timeout');
     } catch (error) {
         if (String(error?.code || '').includes('permission-denied')) throw accessError('access/revoked', 'Access ID revoked');
         throw error;
@@ -603,7 +603,7 @@ export async function initSyncEngine(tripId) {
             setIdentityControlLocked(false);
             EXPENSE_KEY = `expenses-${tripId}-local-v2`;
             window.setExpenseStorageScope?.(tripId, null);
-            setSyncUi('local', 'しおり未登録', 'しおり一覧の「＋ 配布IDでしおりを追加」から、管理者から届いた配布IDを入力してください。');
+            setSyncUi('local', 'しおり未登録', 'しおり一覧の「＋ 招待リンク・パスコードでしおりを追加」から、管理者から届いた招待コードを入力してください。');
             return;
         }
         const { roomId, grantSecret, ledgerToken } = roomParameters;
@@ -963,6 +963,8 @@ window._initSyncEngine = initSyncEngine;
 const MANAGED_TRIP_CACHE_PREFIX = 'managed-trip-cache-v2:';
 const failedInboxGrantIds = new Set();
 let inboxSyncPromise = null;
+let inboxSyncUid = '';
+let lastInboxSyncUid = '';
 let lastVisibilityInboxCheck = 0;
 let lastInboxSyncAt = 0;
 let authListenerInitialized = false;
@@ -1228,8 +1230,13 @@ async function redeemInboxDoc(db, grantDocId, addedSet, collectionName = 'access
 }
 
 export async function syncAccountShelfFromCloud(force = false) {
-    if (!force && Date.now() - lastInboxSyncAt < 5000) return { added: [], lockedCount: 0 };
-    if (inboxSyncPromise) return inboxSyncPromise;
+    const currentUid = (() => { try { return getApps().length ? (getAuth().currentUser?.uid || '') : ''; } catch { return ''; } })();
+    if (inboxSyncPromise) {
+        if (!force && inboxSyncUid === currentUid) return inboxSyncPromise;
+        await inboxSyncPromise.catch(() => {});
+    }
+    if (!force && Date.now() - lastInboxSyncAt < 5000 && lastInboxSyncUid === currentUid) return { added: [], lockedCount: 0 };
+    inboxSyncUid = currentUid;
     const syncWork = (async () => {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) return { added: [], lockedCount: 0 };
         const db = await withTimeout(getDbInstance(), 6000);
@@ -1239,6 +1246,7 @@ export async function syncAccountShelfFromCloud(force = false) {
         const inboxId = await inboxGrantIdForUid(uid);
         if (!inboxId) return { added: [], lockedCount: 0, uid };
         lastInboxSyncAt = Date.now();
+        lastInboxSyncUid = uid;
         const addedSet = new Set();
         let lockedCount = 0;
 
@@ -1278,10 +1286,14 @@ export async function syncAccountShelfFromCloud(force = false) {
 
             // Tier 3: Optional per-user shelf sync for all Google-linked accounts
             let remoteItems = null;
+            let remoteEmail = '';
             try {
                 const shelfSnap = await withTimeout(getDocFromServer(doc(db, 'userShelves', uid)), 7000);
-                if (shelfSnap.exists() && shelfSnap.data()?.items && typeof shelfSnap.data().items === 'object') {
-                    remoteItems = shelfSnap.data().items;
+                if (shelfSnap.exists()) {
+                    remoteEmail = String(shelfSnap.data()?.email || '').trim().toLowerCase();
+                    if (shelfSnap.data()?.items && typeof shelfSnap.data().items === 'object') {
+                        remoteItems = shelfSnap.data().items;
+                    }
                 }
             } catch (err) {
                 if (!String(err?.code || '').includes('permission-denied')) {
@@ -1289,6 +1301,7 @@ export async function syncAccountShelfFromCloud(force = false) {
                 }
             }
             const localAccess = readAllStoredTripAccess();
+            const needsEmailSync = Boolean(user.email) && remoteEmail !== String(user.email).trim().toLowerCase();
             if (remoteItems) {
                 const { merged, addedTripIds, changed } = mergeShelfAccessEntries(localAccess, remoteItems);
                 if (changed) {
@@ -1306,7 +1319,7 @@ export async function syncAccountShelfFromCloud(force = false) {
                     }
                 }
                 const localMissingInRemote = Object.keys(localAccess).some(id => !remoteItems[id]);
-                if (localMissingInRemote || isAdmin) {
+                if (localMissingInRemote || isAdmin || needsEmailSync) {
                     await pushLocalShelfToCloud(db, user, isAdmin);
                 }
             } else {
@@ -1332,7 +1345,7 @@ export async function syncAccountShelfFromCloud(force = false) {
             renderLockedInvites();
             return { added: [], lockedCount: 0, timedOut: true };
         })
-        .finally(() => { inboxSyncPromise = null; });
+        .finally(() => { inboxSyncPromise = null; inboxSyncUid = ''; });
     return inboxSyncPromise;
 }
 
@@ -1430,6 +1443,11 @@ export async function linkOrSignInWithGoogle() {
 export async function signOutGoogleAccount() {
     const { auth } = getFirebaseAuthAndDb();
     await signOut(auth);
+    failedInboxGrantIds.clear();
+    lastInboxSyncAt = 0;
+    lastInboxSyncUid = '';
+    writePendingLockedInvites({});
+    renderLockedInvites();
     const cred = await signInAnonymously(auth);
     const account = publishAccountState(cred?.user || auth.currentUser, false);
     if (typeof window !== 'undefined' && window.currentTripId) {
@@ -1505,8 +1523,12 @@ function initAuthSyncLifecycle() {
                         try {
                             const signed = await signInWithCredential(auth, cred);
                             await finalizeGoogleAuth(db, signed.user || auth.currentUser);
+                            return;
                         } catch {}
                     }
+                }
+                if (classifyGoogleAuthError(err) !== 'cancelled') {
+                    setPortalStatusMessage('Googleログインを完了できませんでした。Safari / Chrome で再度お試しください。');
                 }
             });
         onAuthStateChanged(auth, async user => {

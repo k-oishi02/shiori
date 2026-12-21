@@ -66,9 +66,11 @@ describe('Passcode-protected invites & contact-sharing security', () => {
     assert.equal(raw.trip_pin_1.passcode, '4829');
   });
 
-  it('formats passcode-invalid, full, and invalid registration errors in Japanese', () => {
+  it('formats passcode-invalid, full, timeout, and invalid registration errors in Japanese', () => {
     assert.match(accessRegistrationErrorMessage({ code: 'access/passcode-invalid' }), /パスコードが正しくありません/);
     assert.match(accessRegistrationErrorMessage({ code: 'access/full' }), /定員に達しています/);
+    assert.match(accessRegistrationErrorMessage({ code: 'access/timeout' }), /タイムアウトしました/);
+    assert.match(accessRegistrationErrorMessage({ code: 'access/unavailable' }), /タイムアウトしました/);
     assert.match(accessRegistrationErrorMessage({ code: 'access/invalid' }), /パスコード/);
   });
 

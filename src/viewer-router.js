@@ -111,6 +111,7 @@ export function accessRegistrationErrorMessage(error) {
   const code = String(error?.code || '');
   if (code.includes('access/full')) return 'この共有ルームは定員に達しています。管理者へ連絡してください。';
   if (code.includes('access/passcode-invalid')) return 'パスコードが正しくありません。管理者から届いたパスコードを確認してください。';
+  if (code.includes('access/timeout') || code.includes('access/unavailable')) return '通信がタイムアウトしました。電波状況を確認してもう一度お試しください。';
   return '招待コードまたはパスコードが無効か、管理者によって停止されています。';
 }
 
@@ -302,7 +303,7 @@ export function handleTripLoadFailure(error) {
     const c = document.getElementById('shiori-content'); if (c) c.style.display = 'none';
   }
   renderPortalDashboard();
-  showPortalStatus(code.includes('access/revoked') || code.includes('access/invalid') ? 'このしおりの配布は停止されたか、配布IDが無効です。管理者から新しい配布IDを受け取ってください。' : 'しおりを読み込めませんでした。通信状態を確認して再度開いてください。オフライン利用には、一度オンラインでしおりを開いておく必要があります。');
+  showPortalStatus(code.includes('access/revoked') || code.includes('access/invalid') ? 'このしおりの共有は停止されたか、招待コードが無効です。管理者から新しい招待リンクを受け取ってください。' : 'しおりを読み込めませんでした。通信状態を確認して再度開いてください。オフライン利用には、一度オンラインでしおりを開いておく必要があります。');
 }
 
 export function initAppRouter() {
