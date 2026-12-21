@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAccessSecret,
   buildContactPasscodeMessage,
+  buildGmailComposeUrl,
   buildGuestInviteMessage,
   buildLineShareUrl,
   computeAdminInviteDocId,
@@ -155,25 +156,51 @@ describe('firestoreAdmin helpers', () => {
     expect(withoutSavedOwner).toEqual([]);
   });
 
-  it('builds properly encoded LINE share URLs and invite/contact passcode messages', () => {
+  it('builds properly encoded LINE share URLs and invite/contact passcode messages with install guide', () => {
     const joinUrl = 'https://k-oishi02.github.io/shiori/#join=ABCD2345EFGH&lock=1';
     const guestWithPin = buildGuestInviteMessage('函館旅行', joinUrl, '4829');
     expect(guestWithPin).toContain('函館旅行');
     expect(guestWithPin).toContain(joinUrl);
     expect(guestWithPin).toContain('4829');
+    expect(guestWithPin).toContain('ホーム画面に追加');
 
     const guestWithoutPin = buildGuestInviteMessage('函館旅行', joinUrl);
     expect(guestWithoutPin).toContain(joinUrl);
     expect(guestWithoutPin).not.toContain('パスコード');
+    expect(guestWithoutPin).toContain('ホーム画面に追加');
 
     const appUrl = 'https://k-oishi02.github.io/shiori/';
     const contactMsg = buildContactPasscodeMessage('函館旅行', appUrl, '4829');
     expect(contactMsg).toContain('Googleログイン');
     expect(contactMsg).toContain(appUrl);
     expect(contactMsg).toContain('4829');
+    expect(contactMsg).toContain('ホーム画面に追加');
+
+    const contactNoPin = buildContactPasscodeMessage('函館旅行', appUrl);
+    expect(contactNoPin).toContain(appUrl);
+    expect(contactNoPin).not.toContain('パスコード');
+    expect(contactNoPin).toContain('ホーム画面に追加');
 
     const lineUrl = buildLineShareUrl(guestWithPin);
     expect(lineUrl.startsWith('https://line.me/R/share?text=')).toBe(true);
     expect(decodeURIComponent(lineUrl.replace('https://line.me/R/share?text=', ''))).toBe(guestWithPin);
+  });
+
+  it('builds Gmail compose URLs with deduplicated valid recipients and omits to when empty', () => {
+    const url = buildGmailComposeUrl({
+      to: ['Taro@Gmail.com', 'taro@gmail.com', 'invalid', 'hana@gmail.com'],
+      subject: '【SHIORI】「函館旅行」の旅のしおり共有',
+      body: '本文テスト\nホーム画面に追加',
+    });
+    const parsed = new URL(url);
+    expect(parsed.origin + parsed.pathname).toBe('https://mail.google.com/mail/');
+    expect(parsed.searchParams.get('view')).toBe('cm');
+    expect(parsed.searchParams.get('fs')).toBe('1');
+    expect(parsed.searchParams.get('to')).toBe('taro@gmail.com,hana@gmail.com');
+    expect(parsed.searchParams.get('su')).toBe('【SHIORI】「函館旅行」の旅のしおり共有');
+    expect(parsed.searchParams.get('body')).toBe('本文テスト\nホーム画面に追加');
+
+    const emptyTo = new URL(buildGmailComposeUrl({ to: [], subject: '件名', body: '本文' }));
+    expect(emptyTo.searchParams.has('to')).toBe(false);
   });
 });

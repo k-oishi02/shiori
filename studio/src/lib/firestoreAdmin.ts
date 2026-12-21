@@ -182,8 +182,28 @@ export function participantJoinUrl(accessId: string, hasPasscode = false): strin
   return url.toString();
 }
 
+const PWA_INSTALL_HINT =
+  '📱 Safari（iPhone）/ Chrome（Android）で開いて「ホーム画面に追加」するとアプリとして使えます。';
+
 export function buildLineShareUrl(text: string): string {
   return `https://line.me/R/share?text=${encodeURIComponent(String(text || '').trim())}`;
+}
+
+export function buildGmailComposeUrl(params: {
+  to?: string[];
+  subject: string;
+  body: string;
+}): string {
+  const cleanTo = Array.from(
+    new Set((params.to || []).map((e) => normalizeEmail(e)).filter((e) => isValidEmail(e)))
+  );
+  const query = new URLSearchParams();
+  query.set('view', 'cm');
+  query.set('fs', '1');
+  if (cleanTo.length > 0) query.set('to', cleanTo.join(','));
+  query.set('su', String(params.subject || '').trim());
+  query.set('body', String(params.body || '').trim());
+  return `https://mail.google.com/mail/?${query.toString()}`;
 }
 
 export function buildGuestInviteMessage(tripTitle: string, joinUrl: string, passcode?: string): string {
@@ -196,19 +216,23 @@ export function buildGuestInviteMessage(tripTitle: string, joinUrl: string, pass
   if (passcode) {
     lines.push('', `🔒 パスコード：${passcode}`, '（※リンクを開いてパスコードを入力してください）');
   }
+  lines.push('', PWA_INSTALL_HINT);
   return lines.join('\n');
 }
 
-export function buildContactPasscodeMessage(tripTitle: string, appUrl: string, passcode: string): string {
-  return [
+export function buildContactPasscodeMessage(tripTitle: string, appUrl: string, passcode?: string): string {
+  const lines = [
     `「${tripTitle}」の旅のしおりをSHIORIで共有しました！`,
     'SHIORIを開いてGoogleログインするとしおり棚に届きます。',
     '',
     '▼ SHIORIを開く',
     appUrl,
-    '',
-    `🔒 パスコード：${passcode}`,
-  ].join('\n');
+  ];
+  if (passcode) {
+    lines.push('', `🔒 パスコード：${passcode}`);
+  }
+  lines.push('', PWA_INSTALL_HINT);
+  return lines.join('\n');
 }
 
 function decodeCloudDraft(tripId: string, data: Record<string, unknown>, published: boolean): TripRecord {

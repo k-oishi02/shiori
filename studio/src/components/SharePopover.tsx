@@ -34,6 +34,7 @@ import type {
 } from '../types/trip';
 import {
   buildContactPasscodeMessage,
+  buildGmailComposeUrl,
   buildGuestInviteMessage,
   buildLineShareUrl,
   createDistributionRoom,
@@ -424,6 +425,21 @@ export function SharePopover({
 
   const sharedEmailsList = Array.from(sharedEmailsMap.keys());
   const selectedTargets = mergedContacts.filter((c) => selectedEmails.has(c.email));
+  const ownEmail = normalizeEmail(session.email);
+  const gmailRecipients =
+    selectedTargets.length > 0
+      ? selectedTargets.map((c) => c.email)
+      : sharedEmailsList.filter((em) => normalizeEmail(em) !== ownEmail);
+  const contactGuideMessage = buildContactPasscodeMessage(
+    trip.title,
+    participantAppUrl(),
+    primaryDist?.passcode
+  );
+  const gmailComposeUrl = buildGmailComposeUrl({
+    to: gmailRecipients,
+    subject: `【SHIORI】「${trip.title}」の旅のしおり共有`,
+    body: contactGuideMessage,
+  });
 
   return (
     <div ref={rootRef} className="fixed top-4 right-4 z-40 flex items-center gap-2">
@@ -608,25 +624,14 @@ export function SharePopover({
                   </p>
                 ) : activeTab === 'contacts' ? (
                   <div className="space-y-3">
-                    {/* Active room passcode status banner */}
-                    {primaryDist?.passcode ? (
-                      <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#f3f1fd] px-3 py-2 text-[11px] text-[#453d73] ring-1 ring-[#dbd4fb]">
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <Lock className="h-3.5 w-3.5 shrink-0 text-[#6e7be2]" />
-                          初回閲覧時にパスコード「<span className="font-mono font-bold tracking-wider">{primaryDist.passcode}</span>」が必要です
-                        </span>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <a
-                            href={buildLineShareUrl(
-                              buildContactPasscodeMessage(trip.title, participantAppUrl(), primaryDist.passcode)
-                            )}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#06C755] px-2 py-1 text-[10px] font-bold text-white transition hover:bg-[#05b34c]"
-                          >
-                            <MessageSquare className="h-3 w-3" />
-                            LINE
-                          </a>
+                    {/* Active room passcode & Gmail/LINE guide card */}
+                    <div className="space-y-2 rounded-2xl bg-[#f3f1fd] p-3 text-[11px] text-[#453d73] ring-1 ring-[#dbd4fb]">
+                      {primaryDist?.passcode ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold">
+                            <Lock className="h-3.5 w-3.5 shrink-0 text-[#6e7be2]" />
+                            初回閲覧時にパスコード「<span className="font-mono font-bold tracking-wider">{primaryDist.passcode}</span>」が必要です
+                          </span>
                           <button
                             type="button"
                             onClick={() => void handleCopy('primary-pin', primaryDist.passcode || '', 'パスコードをコピーしました。')}
@@ -636,12 +641,32 @@ export function SharePopover({
                             {copiedId === 'primary-pin' ? '済' : 'コピー'}
                           </button>
                         </div>
+                      ) : (
+                        <p className="text-[10.5px] text-amber-800">
+                          ※ パスコード未設定です（「ゲスト招待」タブでパスコード保護リンクを作成できます）。
+                        </p>
+                      )}
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <a
+                          href={gmailComposeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#ea4335] py-2 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#d33426]"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          {gmailRecipients.length > 0 ? `Gmailで送る (${gmailRecipients.length})` : 'Gmailで案内を送る'}
+                        </a>
+                        <a
+                          href={buildLineShareUrl(contactGuideMessage)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#06C755] py-2 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#05b34c]"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          LINEで送る
+                        </a>
                       </div>
-                    ) : (
-                      <p className="rounded-xl bg-amber-50/80 px-2.5 py-2 text-[10.5px] text-amber-800 ring-1 ring-amber-200/70">
-                        ※ この共有ルームはパスコード未設定です。「ゲスト招待」タブからパスコード保護付きリンクを作成できます。
-                      </p>
-                    )}
+                    </div>
 
                     {/* Contact Book (deduplicated by email) */}
                     <div className="space-y-2">
