@@ -34,7 +34,8 @@ https://www.google.com/maps/search/?api=1&query=35.4526,139.6428
 成田国際空港 → 函館空港
 11:30 - 12:50
 座席: 22A
-予約番号: JAL-9988`;
+予約番号: JAL-9988
+https://www.jal.co.jp/jp/ja/dom/`;
     const flight = parseTransitPasteText(flightText);
     expect(flight.mode).toBe('AIRPLANE');
     expect(flight.carrier).toBe('JAL');
@@ -47,6 +48,7 @@ https://www.google.com/maps/search/?api=1&query=35.4526,139.6428
     expect(flight.arrivalGate).toContain('国内線旅客ターミナル');
     expect(flight.seat).toBe('22A');
     expect(flight.bookingRef).toBe('JAL-9988');
+    expect(flight.bookingUrl).toBe('https://www.jal.co.jp/jp/ja/dom/');
     expect(flight.bookingStatus).toBe('booked');
 
     const trainText = `スマートEX予約

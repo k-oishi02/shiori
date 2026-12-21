@@ -160,6 +160,7 @@ export interface CardTransit {
   arrivalGate?: string;
   seat?: string;
   bookingRef?: string;
+  bookingUrl?: string;
   bookingStatus?: ReservationStatus;
   note?: string;
 }

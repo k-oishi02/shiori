@@ -5,6 +5,7 @@ import {
   Car,
   Check,
   Clock,
+  Copy,
   ExternalLink,
   Footprints,
   Loader2,
@@ -47,6 +48,7 @@ import {
 import {
   buildFlightLookupUrl,
   formatMatchedAirlineLabel,
+  resolveCarrierAppLink,
   suggestAirportTerminals,
 } from '../lib/airportTerminals';
 import { parseTransitPasteText } from '../lib/smartExtract';
@@ -119,6 +121,8 @@ export function TransitTicketCard({
 }) {
   const meta = TRANSIT_MODE_META[transit.mode];
   const bookingStatus = resolveTransitBookingStatus(transit);
+  const carrierApp = resolveCarrierAppLink(transit);
+  const [copiedRef, setCopiedRef] = useState(false);
   const hasRoute = Boolean(
     transit.departure || transit.arrival || transit.departureTime || transit.arrivalTime
   );
@@ -128,6 +132,15 @@ export function TransitTicketCard({
     transit.seat ? `${meta.seatLabel}: ${transit.seat}` : '',
     transit.bookingRef ? `予約番号: ${transit.bookingRef}` : '',
   ].filter(Boolean);
+
+  const handleCopyRef = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!transit.bookingRef) return;
+    navigator.clipboard?.writeText(transit.bookingRef).then(() => {
+      setCopiedRef(true);
+      setTimeout(() => setCopiedRef(false), 1600);
+    }).catch(() => {});
+  };
 
   return (
     <div
@@ -258,6 +271,51 @@ export function TransitTicketCard({
           )}
         </div>
       )}
+
+      {/* Action Pills: Copy Ref / Direct Booking URL / Carrier App */}
+      {(transit.bookingRef || transit.bookingUrl || carrierApp) && (
+        <div className="mt-1.5 flex flex-wrap gap-1 border-t border-dashed border-slate-300/60 pt-1.5">
+          {transit.bookingRef && (
+            <button
+              type="button"
+              onClick={handleCopyRef}
+              className="inline-flex items-center gap-1 rounded-full bg-white/85 px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200/80 transition hover:bg-white"
+              title="予約番号をコピー"
+            >
+              {copiedRef ? <Check className="h-2.5 w-2.5 text-emerald-600" /> : <Copy className="h-2.5 w-2.5" />}
+              <span>{copiedRef ? 'コピー済' : '番号コピー'}</span>
+            </button>
+          )}
+          {transit.bookingUrl && (
+            <a
+              href={transit.bookingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 transition ${meta.chipClass}`}
+            >
+              <span>チケット</span>
+              <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+          )}
+          {carrierApp && (
+            <a
+              href={carrierApp.webUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 transition ${
+                transit.bookingUrl
+                  ? 'bg-white/85 text-slate-700 ring-slate-200/80 hover:bg-white'
+                  : meta.chipClass
+              }`}
+            >
+              <span>{carrierApp.label}</span>
+              <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -372,6 +430,7 @@ export function TransitEditorForm({
       ...(parsed.arrivalGate ? { arrivalGate: parsed.arrivalGate } : {}),
       ...(parsed.seat ? { seat: parsed.seat } : {}),
       ...(parsed.bookingRef ? { bookingRef: parsed.bookingRef } : {}),
+      ...(parsed.bookingUrl ? { bookingUrl: parsed.bookingUrl } : {}),
       ...(parsed.bookingStatus ? { bookingStatus: parsed.bookingStatus } : {}),
       ...(!prev.note?.trim() && parsed.note ? { note: parsed.note } : {}),
     }));
@@ -692,6 +751,27 @@ export function TransitEditorForm({
           />
         </label>
       </div>
+
+      <label className="block space-y-0.5 text-[10px] font-bold text-slate-500">
+        <span>予約確認 / eチケット URL（https://）</span>
+        <input
+          type="url"
+          value={draft.bookingUrl || ''}
+          maxLength={2000}
+          onChange={(e) => {
+            const val = e.target.value;
+            setDraft((prev) => {
+              const next: CardTransit = { ...prev, bookingUrl: val };
+              if (!prev.bookingUrl?.trim() && /^https:\/\//.test(val.trim()) && resolveTransitBookingStatus(prev) !== 'booked') {
+                next.bookingStatus = 'booked';
+              }
+              return next;
+            });
+          }}
+          placeholder="https://...（アプリ・マイページ・eチケット直リンク）"
+          className="w-full rounded-lg bg-slate-50/70 px-2 py-1.5 text-[11px] font-medium text-slate-800 ring-1 ring-slate-200 focus:bg-white focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+        />
+      </label>
 
       <label className="block space-y-0.5 text-[10px] font-bold text-slate-500">
         <span>乗換・搭乗メモ</span>

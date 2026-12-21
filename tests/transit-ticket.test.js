@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanCard, cleanTransit, migrateTripToV2, renderTransitTicketHtml } from '../src/trip-v2-core.js';
+import { cleanCard, cleanTransit, migrateTripToV2, renderTransitTicketHtml, resolveCarrierAppLink } from '../src/trip-v2-core.js';
 import { validateTripInput } from '../src/draft-validation.js';
 import { escapeHtml } from '../src/viewer-ui.js';
 
@@ -210,5 +210,45 @@ describe('Between-spot Transit Ticket (TRAIN / AIRPLANE / BUS / FERRY)', () => {
     assert.match(bookedHtml, /第3ターミナル（LCC）/);
     assert.match(bookedHtml, /到着ターミナル/);
     assert.match(bookedHtml, /国内線旅客ターミナル/);
+  });
+
+  it('validates bookingUrl, resolves carrier apps, and renders copy/app launcher actions', () => {
+    const cleanOk = cleanTransit({ mode: 'AIRPLANE', bookingUrl: 'https://www.ana.co.jp/manage' });
+    assert.equal(cleanOk?.bookingUrl, 'https://www.ana.co.jp/manage');
+    assert.equal(cleanTransit({ mode: 'AIRPLANE', bookingUrl: 'javascript:alert(1)' })?.bookingUrl, undefined);
+
+    const badTrip = {
+      schemaVersion: 2,
+      tripId: 'url-check',
+      title: 'URL検証',
+      days: { day1: [{ cardId: 'day1-01-url', title: 'A', transit: { mode: 'AIRPLANE', bookingUrl: 'http://bad.example' } }] },
+    };
+    assert.ok(validateTripInput(badTrip).some((e) => e.includes('便予約URL')));
+
+    assert.equal(resolveCarrierAppLink({ carrier: 'ANA', serviceName: 'NH55' })?.id, 'ana');
+    assert.equal(resolveCarrierAppLink({ carrier: 'JAL', serviceName: 'JL587' })?.id, 'jal');
+    assert.equal(resolveCarrierAppLink({ serviceName: 'のぞみ15号' })?.id, 'smartex');
+
+    const html = renderTransitTicketHtml(
+      {
+        transit: {
+          mode: 'AIRPLANE',
+          carrier: 'ANA',
+          serviceName: 'NH55',
+          bookingRef: 'AB12CD',
+          bookingUrl: 'https://www.ana.co.jp/jp/ja/',
+        },
+      },
+      1,
+      80,
+      '',
+      '',
+      escapeHtml
+    );
+    assert.match(html, /v2-transit-actions/);
+    assert.match(html, /data-copy-text="AB12CD"/);
+    assert.match(html, /番号コピー/);
+    assert.match(html, /チケット・予約確認/);
+    assert.match(html, /ANAアプリ/);
   });
 });

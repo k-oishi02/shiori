@@ -2516,6 +2516,38 @@
     color: color-mix(in srgb, #047857 85%, var(--sh-ink));
     border: 1px solid color-mix(in srgb, #10b981 35%, var(--sh-line));
   }
+  .v2-transit-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 7px;
+    border-top: 1px dashed color-mix(in srgb, var(--transit-accent) 22%, var(--sh-line));
+  }
+  .v2-transit-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--sh-line);
+    background: var(--sh-surface-glass-soft);
+    color: var(--sh-ink);
+    font-size: .68rem;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+    transition: transform .12s ease, opacity .12s ease;
+  }
+  .v2-transit-action-btn.is-primary {
+    border-color: color-mix(in srgb, var(--transit-accent) 55%, var(--sh-line));
+    background: color-mix(in srgb, var(--transit-accent) 16%, var(--sh-surface-glass-soft));
+    color: color-mix(in srgb, var(--transit-accent) 90%, var(--sh-ink));
+  }
+  .v2-transit-action-btn:hover {
+    opacity: .9;
+    transform: translateY(-1px);
+  }
 
   /* 8. Modern Architectural Buttons (Zero Pill Sausages, Crisp Clean Edges) */
   .j-btn-row {

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildFlightLookupUrl, suggestAirportTerminals } from '../airportTerminals';
+import {
+  buildFlightLookupUrl,
+  resolveCarrierAppLink,
+  suggestAirportTerminals,
+} from '../airportTerminals';
 
 describe('suggestAirportTerminals', () => {
   it('resolves Narita terminals, carrier label, and check-in tips by airline and flight code', () => {
@@ -74,5 +78,22 @@ describe('suggestAirportTerminals', () => {
     expect(
       suggestAirportTerminals({ departure: '東京駅', arrival: '横浜駅', carrier: 'JR東海' })
     ).toBeNull();
+  });
+
+  it('resolves official airline, rail, and ferry app/web links accurately', () => {
+    const ana = resolveCarrierAppLink({ mode: 'AIRPLANE', serviceName: 'NH55' });
+    expect(ana?.id).toBe('ana');
+    expect(ana?.label).toBe('ANAアプリ');
+    expect(ana?.iosUrl).toBe('anaapp://');
+    expect(ana?.androidIntent).toContain('jp.co.ana.android.travel');
+    expect(ana?.webUrl).toBe('https://www.ana.co.jp/');
+
+    expect(resolveCarrierAppLink({ mode: 'AIRPLANE', carrier: 'JAL' })?.id).toBe('jal');
+    expect(resolveCarrierAppLink({ mode: 'AIRPLANE', serviceName: 'GK101' })?.id).toBe('jetstar');
+    expect(resolveCarrierAppLink({ mode: 'AIRPLANE', carrier: 'Peach' })?.id).toBe('peach');
+    expect(resolveCarrierAppLink({ mode: 'TRAIN', serviceName: 'のぞみ15号' })?.id).toBe('smartex');
+    expect(resolveCarrierAppLink({ mode: 'TRAIN', serviceName: '北斗13号' })?.id).toBe('ekinet');
+    expect(resolveCarrierAppLink({ mode: 'FERRY', serviceName: 'さるびあ丸' })?.id).toBe('tokaikisen');
+    expect(resolveCarrierAppLink({ mode: 'WALK', serviceName: '海沿い遊歩道' })).toBeNull();
   });
 });

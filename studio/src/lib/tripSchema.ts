@@ -137,7 +137,7 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
 
   const cleaned: CardTransit = { mode: modeRaw };
   const textFields: Array<
-    [Exclude<keyof CardTransit, 'mode' | 'departureTime' | 'arrivalTime' | 'bookingStatus'>, number]
+    [Exclude<keyof CardTransit, 'mode' | 'departureTime' | 'arrivalTime' | 'bookingStatus' | 'bookingUrl'>, number]
   > = [
     ['serviceName', 100],
     ['carrier', 60],
@@ -159,6 +159,8 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
   }
   const bStatus = str(t.bookingStatus, 16) as ReservationStatus;
   if (VALID_RESERVATION_STATUSES.has(bStatus)) cleaned.bookingStatus = bStatus;
+  const bUrl = cleanHttpsUrl(t.bookingUrl);
+  if (bUrl) cleaned.bookingUrl = bUrl;
   return cleaned;
 }
 
@@ -610,6 +612,9 @@ export function validateTripDraft(trip: Trip, planning: Planning): string[] {
         if (val && !isValidHttpsUrl(val)) {
           errors.push(`${label}: ${k} は有効な https:// URL で入力してください。`);
         }
+      }
+      if (card.transit?.bookingUrl && !isValidHttpsUrl(card.transit.bookingUrl)) {
+        errors.push(`${label}: 便予約URLは有効な https:// URL で入力してください。`);
       }
       if (card.time && card.time.length > 17) {
         errors.push(`${label}: 時刻は17文字以内（例: 09:30 - 11:00）にしてください。`);

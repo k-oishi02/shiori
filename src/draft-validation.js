@@ -335,6 +335,7 @@ export function validateTripInput(t) {
               checkOptionalString(card.transit.arrivalGate, 80, `${label}の到着ターミナル・出口`, errors);
               checkOptionalString(card.transit.seat, 80, `${label}の座席・号車`, errors);
               checkOptionalString(card.transit.bookingRef, 80, `${label}の便予約番号`, errors);
+              checkOptionalHttpsUrl(card.transit.bookingUrl, `${label}の便予約URL`, errors);
               checkOptionalString(card.transit.note, 200, `${label}の便メモ`, errors);
               if (card.transit.bookingStatus !== undefined && !['none', 'required', 'booked'].includes(card.transit.bookingStatus)) {
                 errors.push(`${label}の便予約ステータス（transit.bookingStatus）は none / required / booked のいずれかで指定してください。`);

@@ -332,10 +332,12 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     if (labeledSeat) seat = labeledSeat[1].trim();
   }
 
-  // Booking Ref
+  // Booking Ref & URL
   let bookingRef = '';
   const refMatch = text.match(/(?:予約番号|確認番号|照会番号|予約コード|PNR)[：:\s#]*([A-Za-z0-9-]{4,30})/i);
   if (refMatch) bookingRef = refMatch[1].trim();
+  const urlMatch = text.match(/https:\/\/[^\s<>"'）」』】]+/);
+  const bookingUrl = urlMatch ? safeHttpsUrl(urlMatch[0].replace(/[.,;]+$/, '')) : '';
 
   const out: Partial<CardTransit> = {
     mode,
@@ -347,7 +349,9 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     ...(arrivalTime ? { arrivalTime } : {}),
     ...(gate ? { gate: gate.slice(0, 80) } : {}),
     ...(seat ? { seat: seat.slice(0, 80) } : {}),
-    ...(bookingRef ? { bookingRef: bookingRef.slice(0, 80), bookingStatus: 'booked' } : {}),
+    ...(bookingRef ? { bookingRef: bookingRef.slice(0, 80) } : {}),
+    ...(bookingUrl ? { bookingUrl } : {}),
+    ...(bookingRef || bookingUrl ? { bookingStatus: 'booked' } : {}),
   };
 
   if (mode === 'AIRPLANE') {

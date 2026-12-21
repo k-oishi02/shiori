@@ -196,6 +196,94 @@ export function buildFlightLookupUrl(serviceName?: string, carrier?: string): st
   return `https://www.google.com/search?q=${encodeURIComponent(`${q} 運航状況 時刻`)}`;
 }
 
+export interface CarrierAppLink {
+  id: string;
+  label: string;
+  webUrl: string;
+  androidIntent?: string;
+  iosUrl?: string;
+}
+
+const CARRIER_APP_RULES: Array<{ re: RegExp; link: CarrierAppLink }> = [
+  {
+    re: /全日空|\bANA\b|\bNH\d+/i,
+    link: {
+      id: 'ana',
+      label: 'ANAアプリ',
+      webUrl: 'https://www.ana.co.jp/',
+      androidIntent:
+        'intent://#Intent;scheme=https;package=jp.co.ana.android.travel;S.browser_fallback_url=https%3A%2F%2Fwww.ana.co.jp%2F;end',
+      iosUrl: 'anaapp://',
+    },
+  },
+  {
+    re: /日本航空|\bJAL\b|\bJL\d+/i,
+    link: { id: 'jal', label: 'JALを開く', webUrl: 'https://www.jal.co.jp/jp/ja/' },
+  },
+  {
+    re: /ジェットスター|jetstar|\bGK\d+/i,
+    link: {
+      id: 'jetstar',
+      label: 'Jetstar 予約管理',
+      webUrl: 'https://www.jetstar.com/jp/ja/manage-bookings',
+    },
+  },
+  {
+    re: /ピーチ|peach|\bMM\d+/i,
+    link: { id: 'peach', label: 'Peach 予約確認', webUrl: 'https://www.flypeach.com/um/trips' },
+  },
+  {
+    re: /エアドゥ|エア・ドゥ|air\s*do|\bHD\d+/i,
+    link: { id: 'airdo', label: 'AIRDO', webUrl: 'https://www.airdo.jp/' },
+  },
+  {
+    re: /スカイマーク|skymark|\bBC\d+/i,
+    link: { id: 'skymark', label: 'スカイマーク', webUrl: 'https://www.skymark.co.jp/ja/' },
+  },
+  {
+    re: /スターフライヤー|star\s*flyer|\b7G\d+/i,
+    link: { id: 'starflyer', label: 'スターフライヤー', webUrl: 'https://www.starflyer.jp/' },
+  },
+  {
+    re: /ソラシド|solaseed|\b6J\d+/i,
+    link: { id: 'solaseed', label: 'ソラシドエア', webUrl: 'https://www.solaseedair.jp/' },
+  },
+  {
+    re: /春秋|spring|\bIJ\d+/i,
+    link: { id: 'spring', label: 'Spring Japan', webUrl: 'https://jp.ch.com/' },
+  },
+  {
+    re: /zipair|ジップエア|\bZG\d+/i,
+    link: { id: 'zipair', label: 'ZIPAIR', webUrl: 'https://www.zipair.net/ja' },
+  },
+  {
+    re: /スマートEX|JR東海|のぞみ|ひかり|こだま/i,
+    link: { id: 'smartex', label: 'スマートEX', webUrl: 'https://smart-ex.jp/' },
+  },
+  {
+    re: /えきねっと|JR東日本|JR北海道|はやぶさ|こまち|北斗/i,
+    link: { id: 'ekinet', label: 'えきねっと', webUrl: 'https://www.eki-net.com/' },
+  },
+  {
+    re: /東海汽船|さるびあ丸/i,
+    link: { id: 'tokaikisen', label: '東海汽船', webUrl: 'https://www.tokaikisen.co.jp/' },
+  },
+];
+
+export function resolveCarrierAppLink(transit?: {
+  mode?: string;
+  carrier?: string;
+  serviceName?: string;
+}): CarrierAppLink | null {
+  if (!transit) return null;
+  const hay = `${transit.carrier || ''} ${transit.serviceName || ''}`.trim();
+  if (!hay) return null;
+  for (const rule of CARRIER_APP_RULES) {
+    if (rule.re.test(hay)) return rule.link;
+  }
+  return null;
+}
+
 export function formatMatchedAirlineLabel(code?: AirlineCode): string {
   return code ? AIRLINE_LABELS[code] : '';
 }

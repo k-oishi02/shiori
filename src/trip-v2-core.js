@@ -114,7 +114,62 @@ export function cleanTransit(value) {
   });
   const bookingStatus = string(value.bookingStatus, 16);
   if (VALID_BOOKING_STATUSES.has(bookingStatus)) transit.bookingStatus = bookingStatus;
+  const bookingUrl = cleanUrl(value.bookingUrl);
+  if (bookingUrl) transit.bookingUrl = bookingUrl;
   return transit;
+}
+
+const CARRIER_APP_RULES = Object.freeze([
+  Object.freeze({ id: 'ana', re: /全日空|\bANA\b|\bNH\d+/i, label: 'ANAアプリ', webUrl: 'https://www.ana.co.jp/', androidIntent: 'intent://#Intent;scheme=https;package=jp.co.ana.android.travel;S.browser_fallback_url=https%3A%2F%2Fwww.ana.co.jp%2F;end', iosUrl: 'anaapp://' }),
+  Object.freeze({ id: 'jal', re: /日本航空|\bJAL\b|\bJL\d+/i, label: 'JALを開く', webUrl: 'https://www.jal.co.jp/jp/ja/' }),
+  Object.freeze({ id: 'jetstar', re: /ジェットスター|jetstar|\bGK\d+/i, label: 'Jetstar 予約管理', webUrl: 'https://www.jetstar.com/jp/ja/manage-bookings' }),
+  Object.freeze({ id: 'peach', re: /ピーチ|peach|\bMM\d+/i, label: 'Peach 予約確認', webUrl: 'https://www.flypeach.com/um/trips' }),
+  Object.freeze({ id: 'airdo', re: /エアドゥ|エア・ドゥ|air\s*do|\bHD\d+/i, label: 'AIRDO', webUrl: 'https://www.airdo.jp/' }),
+  Object.freeze({ id: 'skymark', re: /スカイマーク|skymark|\bBC\d+/i, label: 'スカイマーク', webUrl: 'https://www.skymark.co.jp/ja/' }),
+  Object.freeze({ id: 'starflyer', re: /スターフライヤー|star\s*flyer|\b7G\d+/i, label: 'スターフライヤー', webUrl: 'https://www.starflyer.jp/' }),
+  Object.freeze({ id: 'solaseed', re: /ソラシド|solaseed|\b6J\d+/i, label: 'ソラシドエア', webUrl: 'https://www.solaseedair.jp/' }),
+  Object.freeze({ id: 'spring', re: /春秋|spring|\bIJ\d+/i, label: 'Spring Japan', webUrl: 'https://jp.ch.com/' }),
+  Object.freeze({ id: 'zipair', re: /zipair|ジップエア|\bZG\d+/i, label: 'ZIPAIR', webUrl: 'https://www.zipair.net/ja' }),
+  Object.freeze({ id: 'smartex', re: /スマートEX|JR東海|のぞみ|ひかり|こだま/i, label: 'スマートEX', webUrl: 'https://smart-ex.jp/' }),
+  Object.freeze({ id: 'ekinet', re: /えきねっと|JR東日本|JR北海道|はやぶさ|こまち|北斗/i, label: 'えきねっと', webUrl: 'https://www.eki-net.com/' }),
+  Object.freeze({ id: 'tokaikisen', re: /東海汽船|さるびあ丸/i, label: '東海汽船', webUrl: 'https://www.tokaikisen.co.jp/' })
+]);
+
+export function resolveCarrierAppLink(transit) {
+  if (!transit || typeof transit !== 'object') return null;
+  const hay = `${transit.carrier || ''} ${transit.serviceName || ''}`.trim();
+  if (!hay) return null;
+  for (const rule of CARRIER_APP_RULES) {
+    if (rule.re.test(hay)) return rule;
+  }
+  return null;
+}
+
+export function copyTransitText(btn) {
+  const text = btn?.getAttribute?.('data-copy-text') || '';
+  if (!text) return;
+  const done = () => {
+    const prev = btn.dataset.origLabel || btn.textContent;
+    btn.dataset.origLabel = prev;
+    btn.textContent = 'コピー済 ✓';
+    setTimeout(() => { if (btn.dataset.origLabel) btn.textContent = btn.dataset.origLabel; }, 1800);
+  };
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => {});
+  } else if (typeof document !== 'undefined') {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); } catch {}
+    ta.remove();
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.shioriCopyText = copyTransitText;
 }
 
 export function renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, routeHint, escapeHtml = defaultEscapeHtml) {
@@ -147,7 +202,28 @@ export function renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, ro
   ].filter(Boolean).join('');
   const noteHtml = transit.note ? `<div class="v2-transit-note">${esc(transit.note)}</div>` : '';
   const stubHtml = (metaChips || noteHtml) ? `<div class="v2-transit-stub">${metaChips ? `<div class="v2-transit-meta">${metaChips}</div>` : ''}${noteHtml}</div>` : '';
-  return `<div class="v2-travel-hint v2-transit-ticket" data-transit-mode="${transit.mode}"><div class="v2-transit-head"><span class="v2-transit-badge">${meta.icon} ${meta.label}</span>${bookingBadgeHtml}${serviceLine ? `<strong class="v2-transit-service">${esc(serviceLine)}</strong>` : ''}${durHtml}</div>${routeHtml}${stubHtml}</div>`;
+  const carrierApp = resolveCarrierAppLink(transit);
+  const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+  const isIOS = typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  const actionParts = [];
+  if (transit.bookingRef) {
+    actionParts.push(`<button type="button" class="v2-transit-action-btn" data-copy-text="${esc(transit.bookingRef)}" onclick="event.stopPropagation(); window.shioriCopyText && window.shioriCopyText(this)">📋 番号コピー</button>`);
+  }
+  if (transit.bookingUrl) {
+    actionParts.push(`<a class="v2-transit-action-btn is-primary" href="${esc(transit.bookingUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">チケット・予約確認 ↗</a>`);
+  }
+  if (carrierApp) {
+    const primaryCls = transit.bookingUrl ? '' : ' is-primary';
+    if (isAndroid && carrierApp.androidIntent) {
+      actionParts.push(`<a class="v2-transit-action-btn${primaryCls}" href="${esc(carrierApp.androidIntent)}" rel="noopener noreferrer" onclick="event.stopPropagation()">${esc(carrierApp.label)} ↗</a>`);
+    } else if (isIOS && carrierApp.iosUrl) {
+      actionParts.push(`<a class="v2-transit-action-btn${primaryCls}" href="${esc(carrierApp.webUrl)}" data-app-url="${esc(carrierApp.iosUrl)}" onclick="event.stopPropagation(); openAppWithFallback(event, this)" target="_blank" rel="noopener noreferrer">${esc(carrierApp.label)} ↗</a>`);
+    } else {
+      actionParts.push(`<a class="v2-transit-action-btn${primaryCls}" href="${esc(carrierApp.webUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${esc(carrierApp.label)} ↗</a>`);
+    }
+  }
+  const actionsHtml = actionParts.length ? `<div class="v2-transit-actions">${actionParts.join('')}</div>` : '';
+  return `<div class="v2-travel-hint v2-transit-ticket" data-transit-mode="${transit.mode}"><div class="v2-transit-head"><span class="v2-transit-badge">${meta.icon} ${meta.label}</span>${bookingBadgeHtml}${serviceLine ? `<strong class="v2-transit-service">${esc(serviceLine)}</strong>` : ''}${durHtml}</div>${routeHtml}${stubHtml}${actionsHtml}</div>`;
 }
 
 function cleanLink(link) {

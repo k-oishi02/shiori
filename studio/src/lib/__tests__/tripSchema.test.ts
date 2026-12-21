@@ -156,6 +156,15 @@ describe('tripSchema', () => {
       mode: 'BUS',
       arrivalTime: '10:00',
     });
+    expect(
+      cleanTransit({ mode: 'AIRPLANE', bookingUrl: 'https://www.ana.co.jp/booking' })?.bookingUrl
+    ).toBe('https://www.ana.co.jp/booking');
+    expect(
+      cleanTransit({ mode: 'AIRPLANE', bookingUrl: 'javascript:alert(1)' })?.bookingUrl
+    ).toBeUndefined();
+    expect(
+      cleanTransit({ mode: 'AIRPLANE', bookingUrl: 'http://insecure.example.com' })?.bookingUrl
+    ).toBeUndefined();
   });
 
   it('computes transit durations including cross-midnight legs accurately', () => {
