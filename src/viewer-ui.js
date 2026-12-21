@@ -237,7 +237,7 @@ export function buildShioriUI(data) {
           phone ? `<a class="j-btn" href="tel:${escapeHtml(phone)}" aria-label="電話をかける">電話する</a>` : '',
           resUrl ? `<a class="j-btn" href="${escapeHtml(resUrl)}" target="_blank" rel="noopener noreferrer" aria-label="予約を確認">予約確認 ↗</a>` : ''
         ].join('');
-        resHtml = `<details class="v2-reservation"><summary>予約情報</summary><div class="v2-reservation-body">${rows}${actions ? `<div class="v2-reservation-actions">${actions}</div>` : ''}</div></details>`;
+        const resSt = res.status === 'required' || res.status === 'booked' ? res.status : ((res.number || res.url) ? 'booked' : 'none'); const resBadge = resSt === 'none' ? '' : `<span class="v2-booking-pill is-${resSt}">${resSt === 'booked' ? '予約済' : '要予約'}</span>`; resHtml = `<details class="v2-reservation"><summary>予約情報${resBadge}</summary><div class="v2-reservation-body">${rows}${actions ? `<div class="v2-reservation-actions">${actions}</div>` : ''}</div></details>`;
       }
 
       const cardLinks = Array.isArray(card.links) ? card.links : [];

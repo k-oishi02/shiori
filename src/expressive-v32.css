@@ -2492,6 +2492,30 @@
     font-size: .68rem;
     line-height: 1.45;
   }
+  .v2-booking-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: .62rem;
+    font-weight: 800;
+    letter-spacing: .04em;
+    vertical-align: middle;
+    margin-left: 4px;
+  }
+  .v2-transit-head .v2-booking-pill {
+    margin-left: 0;
+  }
+  .v2-booking-pill.is-required {
+    background: color-mix(in srgb, #f59e0b 18%, var(--sh-surface-glass-soft));
+    color: color-mix(in srgb, #b45309 85%, var(--sh-ink));
+    border: 1px solid color-mix(in srgb, #f59e0b 35%, var(--sh-line));
+  }
+  .v2-booking-pill.is-booked {
+    background: color-mix(in srgb, #10b981 18%, var(--sh-surface-glass-soft));
+    color: color-mix(in srgb, #047857 85%, var(--sh-ink));
+    border: 1px solid color-mix(in srgb, #10b981 35%, var(--sh-line));
+  }
 
   /* 8. Modern Architectural Buttons (Zero Pill Sausages, Crisp Clean Edges) */
   .j-btn-row {

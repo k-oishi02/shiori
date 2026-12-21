@@ -66,9 +66,13 @@ function cleanUrl(value, { allowAppScheme = false } = {}) {
   return '';
 }
 
+const VALID_BOOKING_STATUSES = new Set(['none', 'required', 'booked']);
+
 function cleanReservation(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const reservation = {};
+  const status = string(value.status, 16);
+  if (VALID_BOOKING_STATUSES.has(status)) reservation.status = status;
   const fields = { number: 120, name: 120, phone: 40, deadline: 40, note: 240 };
   Object.entries(fields).forEach(([key, max]) => {
     const item = string(value[key], max);
@@ -108,6 +112,8 @@ export function cleanTransit(value) {
     const item = string(value[key], 5);
     if (TRANSIT_TIME_PATTERN.test(item)) transit[key] = item;
   });
+  const bookingStatus = string(value.bookingStatus, 16);
+  if (VALID_BOOKING_STATUSES.has(bookingStatus)) transit.bookingStatus = bookingStatus;
   return transit;
 }
 
@@ -122,6 +128,10 @@ export function renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, ro
   }
   const meta = TRANSIT_TICKET_META[transit.mode];
   const serviceLine = [transit.carrier, transit.serviceName].filter(Boolean).join(' ');
+  const bStatus = transit.bookingStatus || (transit.bookingRef ? 'booked' : 'none');
+  const bookingBadgeHtml = bStatus === 'required' || bStatus === 'booked'
+    ? `<span class="v2-booking-pill is-${bStatus}">${bStatus === 'booked' ? '予約済' : '要予約'}</span>`
+    : '';
   const durParts = [];
   if (travelMin) durParts.push(`約${travelMin}分`);
   if (depLabel) durParts.push(depLabel);
@@ -136,7 +146,7 @@ export function renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, ro
   ].filter(Boolean).join('');
   const noteHtml = transit.note ? `<div class="v2-transit-note">${esc(transit.note)}</div>` : '';
   const stubHtml = (metaChips || noteHtml) ? `<div class="v2-transit-stub">${metaChips ? `<div class="v2-transit-meta">${metaChips}</div>` : ''}${noteHtml}</div>` : '';
-  return `<div class="v2-travel-hint v2-transit-ticket" data-transit-mode="${transit.mode}"><div class="v2-transit-head"><span class="v2-transit-badge">${meta.icon} ${meta.label}</span>${serviceLine ? `<strong class="v2-transit-service">${esc(serviceLine)}</strong>` : ''}${durHtml}</div>${routeHtml}${stubHtml}</div>`;
+  return `<div class="v2-travel-hint v2-transit-ticket" data-transit-mode="${transit.mode}"><div class="v2-transit-head"><span class="v2-transit-badge">${meta.icon} ${meta.label}</span>${bookingBadgeHtml}${serviceLine ? `<strong class="v2-transit-service">${esc(serviceLine)}</strong>` : ''}${durHtml}</div>${routeHtml}${stubHtml}</div>`;
 }
 
 function cleanLink(link) {

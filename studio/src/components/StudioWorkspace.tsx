@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   resolveAtmosphere,
+  TRANSIT_MODE_META,
   type AdminSession,
   type AtmosphereId,
   type Candidate,
@@ -23,7 +24,10 @@ import {
   cleanCandidate,
   cleanPlanning,
   createBlankCard,
+  inferHubTransit,
   migrateTripToV2,
+  shiftTimeRangeToStart,
+  suggestNextCardTime,
 } from '../lib/tripSchema';
 import {
   buildCanonicalGoogleMapsUrl,
@@ -332,11 +336,29 @@ export function StudioWorkspace({
     onNotify(`${legKeys.length}区間の実測移動時間を日程に反映しました！`, 'success');
   };
 
+  const buildAddedCard = (overrides: Partial<TripCard> = {}) => {
+    const prevCard = activeCards[activeCards.length - 1];
+    const defaultTime =
+      overrides.time ??
+      suggestNextCardTime(prevCard, {
+        dayDepartureTime: trip.daySettings[activeDayKey]?.departureTime,
+      });
+    const draft = createBlankCard(activeDayKey, activeCards.length, {
+      ...overrides,
+      time: defaultTime,
+    });
+    const inferredTransit = !overrides.transit ? inferHubTransit(prevCard, draft) : undefined;
+    if (inferredTransit) {
+      draft.transit = inferredTransit;
+    }
+    return { card: draft, inferredTransit };
+  };
+
   const handleAdoptSuggestion = (s: RoomSuggestion, target: 'day' | 'candidate') => {
     const pt = suggestionGeo[`${s.roomId}:${s.id}`];
     const mapUrl = s.mapUrl || (pt ? buildCanonicalGoogleMapsUrl(pt.lat, pt.lng) : undefined);
     if (target === 'day') {
-      const card = createBlankCard(activeDayKey, activeCards.length, {
+      const { card, inferredTransit } = buildAddedCard({
         title: s.title,
         desc: s.comment ? s.comment.slice(0, 75) : '',
         mapQuery: s.mapQuery || s.title,
@@ -345,7 +367,12 @@ export function StudioWorkspace({
       if (pt) setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
       updateActiveDayCards([...activeCards, card]);
       setSelectedCardId(card.cardId);
-      onNotify(`提案「${s.title}」を日程に採用しました！`, 'success');
+      onNotify(
+        inferredTransit
+          ? `提案「${s.title}」を採用し、${TRANSIT_MODE_META[inferredTransit.mode].label}便を自動連動しました！`
+          : `提案「${s.title}」を日程に採用しました！`,
+        'success'
+      );
     } else {
       const cand = cleanCandidate({
         title: s.title,
@@ -505,7 +532,7 @@ export function StudioWorkspace({
 
   const handleAddSpotFromPlace = (place: PlaceSearchResult | GooglePlaceDetail) => {
     const rich = place as GooglePlaceDetail;
-    const card = createBlankCard(activeDayKey, activeCards.length, {
+    const { card, inferredTransit } = buildAddedCard({
       title: place.name,
       badge: rich.badge || 'SPOT',
       mapQuery: place.address || place.name,
@@ -523,7 +550,12 @@ export function StudioWorkspace({
     setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
     updateActiveDayCards([...activeCards, card]);
     setSelectedCardId(card.cardId);
-    onNotify(`「${place.name}」を追加しました。`, 'success');
+    onNotify(
+      inferredTransit
+        ? `「${place.name}」を追加し、${TRANSIT_MODE_META[inferredTransit.mode].label}便を自動連動しました！`
+        : `「${place.name}」を追加しました。`,
+      'success'
+    );
   };
 
   const handleAddCandidateFromPlace = (place: PlaceSearchResult | GooglePlaceDetail) => {
@@ -535,7 +567,11 @@ export function StudioWorkspace({
           ? 'gourmet'
           : rich.badge === 'HOTEL'
             ? 'hotel'
-            : rich.badge === 'TRAIN' || rich.badge === 'DRIVE'
+            : rich.badge === 'TRAIN' ||
+                rich.badge === 'AIRPLANE' ||
+                rich.badge === 'BUS' ||
+                rich.badge === 'FERRY' ||
+                rich.badge === 'DRIVE'
               ? 'transport'
               : 'sightseeing',
       priority: 'normal',
@@ -558,7 +594,7 @@ export function StudioWorkspace({
   const handleMapClickAdd = async (lat: number, lng: number) => {
     setAddMode(false);
     const info = await reverseGeocode(lat, lng);
-    const card = createBlankCard(activeDayKey, activeCards.length, {
+    const { card, inferredTransit } = buildAddedCard({
       title: info.name,
       mapQuery: info.address || info.name,
       mapUrl: buildCanonicalGoogleMapsUrl(lat, lng),
@@ -567,7 +603,12 @@ export function StudioWorkspace({
     setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
     updateActiveDayCards([...activeCards, card]);
     setSelectedCardId(card.cardId);
-    onNotify(`地図上の「${info.name}」を追加しました。`, 'success');
+    onNotify(
+      inferredTransit
+        ? `地図上の「${info.name}」を追加し、${TRANSIT_MODE_META[inferredTransit.mode].label}便を自動連動しました！`
+        : `地図上の「${info.name}」を追加しました。`,
+      'success'
+    );
   };
 
   const handleAddDay = () => {
@@ -638,9 +679,16 @@ export function StudioWorkspace({
   };
 
   const handlePromoteCandidate = (cand: Candidate) => {
-    const card = createBlankCard(activeDayKey, activeCards.length, {
+    const { card, inferredTransit } = buildAddedCard({
       title: cand.title,
-      badge: cand.category === 'gourmet' ? 'GOURMET' : cand.category === 'hotel' ? 'HOTEL' : 'SPOT',
+      badge:
+        cand.category === 'gourmet'
+          ? 'GOURMET'
+          : cand.category === 'hotel'
+            ? 'HOTEL'
+            : cand.category === 'transport'
+              ? 'TRAIN'
+              : 'SPOT',
       mapQuery: cand.mapQuery,
       mapUrl: cand.mapUrl,
       official: cand.official,
@@ -661,7 +709,12 @@ export function StudioWorkspace({
       nextPlanning
     );
     setSelectedCardId(card.cardId);
-    onNotify(`候補「${cand.title}」を日程へ配置しました。`, 'success');
+    onNotify(
+      inferredTransit
+        ? `候補「${cand.title}」を配置し、${TRANSIT_MODE_META[inferredTransit.mode].label}便を自動連動しました！`
+        : `候補「${cand.title}」を日程へ配置しました。`,
+      'success'
+    );
   };
 
   return (
@@ -777,7 +830,13 @@ export function StudioWorkspace({
             },
           })
         }
-        onUpdateCardTransit={(dk, cardId, transit: CardTransit | undefined, syncedTravelMinutes?: number) =>
+        onUpdateCardTransit={(
+          dk,
+          cardId,
+          transit: CardTransit | undefined,
+          syncedTravelMinutes?: number,
+          syncedArrivalTime?: string
+        ) =>
           commitChange({
             ...trip,
             days: {
@@ -788,6 +847,10 @@ export function StudioWorkspace({
                 if (transit) nextCard.transit = transit;
                 else delete nextCard.transit;
                 if (syncedTravelMinutes != null) nextCard.travelMinutesFromPrevious = syncedTravelMinutes;
+                if (syncedArrivalTime) {
+                  const nextTime = shiftTimeRangeToStart(c.time, syncedArrivalTime);
+                  if (nextTime) nextCard.time = nextTime;
+                }
                 return nextCard;
               }),
             },
@@ -797,7 +860,7 @@ export function StudioWorkspace({
         onAdoptSuggestion={handleAdoptSuggestion}
         onDeclineSuggestion={handleDeclineSuggestion}
         onAddSpot={() => {
-          const card = createBlankCard(activeDayKey, activeCards.length);
+          const { card } = buildAddedCard();
           updateActiveDayCards([...activeCards, card]);
           setSelectedCardId(card.cardId);
         }}

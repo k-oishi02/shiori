@@ -150,4 +150,53 @@ describe('Between-spot Transit Ticket (TRAIN / AIRPLANE / BUS / FERRY)', () => {
     assert.doesNotMatch(ticket, /<script>/);
     assert.match(ticket, /&lt;script&gt;alert\(1\)&lt;\/script&gt;587便/);
   });
+
+  it('validates and renders 3-state booking status pills on reservations and transit tickets', () => {
+    const trip = migrateTripToV2({
+      tripId: 'booking-status-trip',
+      title: '予約ステータス検証',
+      days: {
+        day1: [
+          {
+            cardId: 'day1-01-status',
+            title: '函館空港',
+            reservation: { status: 'required', note: '手配中' },
+            transit: { mode: 'AIRPLANE', serviceName: 'JL587', bookingStatus: 'required' },
+          },
+        ],
+      },
+    });
+    assert.equal(trip.days.day1[0].reservation?.status, 'required');
+    assert.equal(trip.days.day1[0].transit?.bookingStatus, 'required');
+    assert.equal(validateTripInput(trip).length, 0);
+
+    const bad = structuredClone(trip);
+    bad.days.day1[0].reservation.status = 'unknown';
+    bad.days.day1[0].transit.bookingStatus = 'pending';
+    const badErrors = validateTripInput(bad);
+    assert.ok(badErrors.some((e) => e.includes('reservation.status')));
+    assert.ok(badErrors.some((e) => e.includes('transit.bookingStatus')));
+
+    const reqHtml = renderTransitTicketHtml(
+      { transit: { mode: 'AIRPLANE', serviceName: 'JL587', bookingStatus: 'required' } },
+      1,
+      80,
+      '',
+      '',
+      escapeHtml
+    );
+    assert.match(reqHtml, /v2-booking-pill is-required/);
+    assert.match(reqHtml, /要予約/);
+
+    const bookedHtml = renderTransitTicketHtml(
+      { transit: { mode: 'TRAIN', serviceName: '北斗13号', bookingRef: 'EX-1234' } },
+      1,
+      28,
+      '',
+      '',
+      escapeHtml
+    );
+    assert.match(bookedHtml, /v2-booking-pill is-booked/);
+    assert.match(bookedHtml, /予約済/);
+  });
 });

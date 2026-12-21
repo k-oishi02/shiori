@@ -20,6 +20,7 @@ import {
   TRANSIT_MODE_LIST,
   TRANSIT_MODE_META,
   type CardTransit,
+  type ReservationStatus,
   type TransitMode,
   type TripCard,
 } from '../types/trip';
@@ -28,7 +29,44 @@ import {
   formatRouteDuration,
   type RouteLegResult,
 } from '../lib/googleRoutes';
-import { cleanTransit, computeTransitDurationMinutes } from '../lib/tripSchema';
+import {
+  cleanTransit,
+  computeTransitDurationMinutes,
+  resolveTransitBookingStatus,
+  suggestContextualTransit,
+} from '../lib/tripSchema';
+
+const BOOKING_STATUS_OPTIONS: Array<{ value: ReservationStatus; label: string; activeClass: string }> = [
+  { value: 'none', label: '予約不要', activeClass: 'bg-slate-600 text-white ring-slate-600' },
+  { value: 'required', label: '要予約', activeClass: 'bg-amber-500 text-white ring-amber-500' },
+  { value: 'booked', label: '予約済', activeClass: 'bg-emerald-600 text-white ring-emerald-600' },
+];
+
+export function BookingStatusBadge({
+  status,
+  className = '',
+}: {
+  status: ReservationStatus;
+  className?: string;
+}) {
+  if (status === 'none') return null;
+  if (status === 'required') {
+    return (
+      <span
+        className={`inline-flex shrink-0 items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 ring-1 ring-amber-200/80 ${className}`}
+      >
+        要予約
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 ring-1 ring-emerald-200/80 ${className}`}
+    >
+      予約済
+    </span>
+  );
+}
 
 export function TransitModeIcon({
   mode,
@@ -65,6 +103,7 @@ export function TransitTicketCard({
   compact?: boolean;
 }) {
   const meta = TRANSIT_MODE_META[transit.mode];
+  const bookingStatus = resolveTransitBookingStatus(transit);
   const hasRoute = Boolean(
     transit.departure || transit.arrival || transit.departureTime || transit.arrivalTime
   );
@@ -102,6 +141,7 @@ export function TransitTicketCard({
             <TransitModeIcon mode={transit.mode} className="h-3 w-3" />
             {meta.enBadge}
           </span>
+          <BookingStatusBadge status={bookingStatus} />
           {(transit.carrier || transit.serviceName) && (
             <span className="truncate text-[11px] font-bold text-slate-800">
               {[transit.carrier, transit.serviceName].filter(Boolean).join(' ')}
@@ -195,6 +235,8 @@ export function TransitTicketCard({
 
 export function TransitEditorForm({
   initialTransit,
+  seedTransit,
+  isExisting = false,
   hasExistingTravelMinutes,
   previousCardTitle,
   currentCardTitle,
@@ -203,31 +245,55 @@ export function TransitEditorForm({
   onDelete,
 }: {
   initialTransit?: CardTransit;
+  seedTransit?: CardTransit;
+  isExisting?: boolean;
   hasExistingTravelMinutes: boolean;
   previousCardTitle?: string;
   currentCardTitle?: string;
-  onSave: (transit: CardTransit, syncedTravelMinutes?: number) => void;
+  onSave: (
+    transit: CardTransit,
+    syncedTravelMinutes?: number,
+    syncedArrivalTime?: string
+  ) => void;
   onCancel: () => void;
   onDelete?: () => void;
 }) {
-  const [draft, setDraft] = useState<CardTransit>(() =>
-    initialTransit ? { ...initialTransit } : { mode: 'TRAIN' }
-  );
+  const resolveInit = (): CardTransit => {
+    if (initialTransit) return { ...initialTransit };
+    if (seedTransit) return { ...seedTransit };
+    return { mode: 'TRAIN', bookingStatus: 'none' };
+  };
+
+  const [draft, setDraft] = useState<CardTransit>(resolveInit);
   const [syncDuration, setSyncDuration] = useState(!hasExistingTravelMinutes);
+  const [syncArrival, setSyncArrival] = useState(false);
 
   useEffect(() => {
-    setDraft(initialTransit ? { ...initialTransit } : { mode: 'TRAIN' });
+    setDraft(resolveInit());
     setSyncDuration(!hasExistingTravelMinutes);
-  }, [initialTransit, hasExistingTravelMinutes]);
+    setSyncArrival(false);
+  }, [initialTransit, seedTransit, hasExistingTravelMinutes]);
 
   const meta = TRANSIT_MODE_META[draft.mode];
   const computedDuration = computeTransitDurationMinutes(
     draft.departureTime,
     draft.arrivalTime
   );
+  const currentBookingStatus = resolveTransitBookingStatus(draft);
+  const hasValidArrivalTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.arrivalTime || '');
 
   const patch = <K extends keyof CardTransit>(key: K, value: CardTransit[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleBookingRefChange = (value: string) => {
+    setDraft((prev) => {
+      const next: CardTransit = { ...prev, bookingRef: value };
+      if (!prev.bookingRef?.trim() && value.trim() && resolveTransitBookingStatus(prev) !== 'booked') {
+        next.bookingStatus = 'booked';
+      }
+      return next;
+    });
   };
 
   const handleSave = () => {
@@ -235,7 +301,8 @@ export function TransitEditorForm({
     if (!cleaned) return;
     onSave(
       cleaned,
-      syncDuration && computedDuration != null ? computedDuration : undefined
+      syncDuration && computedDuration != null ? computedDuration : undefined,
+      syncArrival && hasValidArrivalTime ? draft.arrivalTime : undefined
     );
   };
 
@@ -279,6 +346,30 @@ export function TransitEditorForm({
             </button>
           );
         })}
+      </div>
+
+      {/* 3-State Booking Status */}
+      <div className="space-y-1">
+        <span className="block text-[10px] font-bold text-slate-500">予約ステータス</span>
+        <div className="grid grid-cols-3 gap-1">
+          {BOOKING_STATUS_OPTIONS.map((opt) => {
+            const active = currentBookingStatus === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => patch('bookingStatus', opt.value)}
+                className={`rounded-xl px-2 py-1 text-[10px] font-bold ring-1 transition ${
+                  active
+                    ? opt.activeClass
+                    : 'bg-slate-50 text-slate-600 ring-slate-200/80 hover:bg-slate-100'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Service & Carrier */}
@@ -367,6 +458,20 @@ export function TransitEditorForm({
         </label>
       )}
 
+      {hasValidArrivalTime && (
+        <label className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-sky-50 px-2.5 py-1.5 text-[10px] font-bold text-sky-900">
+          <input
+            type="checkbox"
+            checked={syncArrival}
+            onChange={(e) => setSyncArrival(e.target.checked)}
+            className="h-3.5 w-3.5 accent-sky-600"
+          />
+          <span>
+            到着時刻（{draft.arrivalTime}）を「{currentCardTitle || '次のスポット'}」の開始時刻に合わせる
+          </span>
+        </label>
+      )}
+
       {/* Gate / Seat */}
       <div className="grid grid-cols-2 gap-1.5">
         <label className="space-y-0.5 text-[10px] font-bold text-slate-500">
@@ -395,12 +500,12 @@ export function TransitEditorForm({
 
       {/* Booking ref & note */}
       <label className="block space-y-0.5 text-[10px] font-bold text-slate-500">
-        <span>予約番号 / 確認コード</span>
+        <span>予約番号 / 確認コード（入力すると自動で予約済）</span>
         <input
           type="text"
           value={draft.bookingRef || ''}
           maxLength={80}
-          onChange={(e) => patch('bookingRef', e.target.value)}
+          onChange={(e) => handleBookingRefChange(e.target.value)}
           placeholder="例: ABC123 / EX予約番号"
           className="w-full rounded-lg bg-slate-50/70 px-2 py-1.5 text-[11px] font-medium text-slate-800 ring-1 ring-slate-200 focus:bg-white focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
         />
@@ -420,7 +525,7 @@ export function TransitEditorForm({
 
       {/* Actions */}
       <div className="flex items-center justify-between gap-1.5 pt-1">
-        {initialTransit && onDelete ? (
+        {(isExisting || Boolean(initialTransit)) && onDelete ? (
           <button
             type="button"
             onClick={onDelete}
@@ -457,25 +562,32 @@ export function TransitEditorForm({
 export function TransitLegConnector({
   index,
   card,
-  previousCardTitle,
+  previousCard,
   computedLeg,
   onChangeTravel,
   onChangeTransit,
 }: {
   index: number;
   card: TripCard;
-  previousCardTitle?: string;
+  previousCard?: TripCard;
   computedLeg?: RouteLegResult;
   onChangeTravel: (minutes: number | undefined) => void;
-  onChangeTransit: (transit: CardTransit | undefined, syncedTravelMinutes?: number) => void;
+  onChangeTransit: (
+    transit: CardTransit | undefined,
+    syncedTravelMinutes?: number,
+    syncedArrivalTime?: string
+  ) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [seedTransit, setSeedTransit] = useState<CardTransit | undefined>(undefined);
 
   if (index === 0 && !card.transit && !editing) {
     return null;
   }
 
   const meta = card.transit ? TRANSIT_MODE_META[card.transit.mode] : null;
+  const suggestedTransit = !card.transit ? suggestContextualTransit(previousCard, card) : undefined;
+  const suggestedMeta = suggestedTransit ? TRANSIT_MODE_META[suggestedTransit.mode] : null;
 
   return (
     <div className="my-1.5 ml-[22px] space-y-1.5 border-l-2 border-dashed border-slate-200 pl-3 py-0.5">
@@ -515,30 +627,47 @@ export function TransitLegConnector({
               {computedLeg.distanceMeters > 0 ? ` · ${formatRouteDistance(computedLeg.distanceMeters)}` : ''}
             </button>
           )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditing((v) => !v);
-            }}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 transition ${
-              card.transit && meta
-                ? meta.chipClass
-                : 'bg-white/90 text-slate-500 ring-slate-200/80 hover:bg-[#f2f0fb] hover:text-[#5452a3]'
-            }`}
-          >
-            {card.transit && meta ? (
-              <>
-                <TransitModeIcon mode={card.transit.mode} className="h-2.5 w-2.5" />
-                <span>{meta.label}便</span>
-              </>
-            ) : (
-              <>
-                <Plus className="h-2.5 w-2.5" />
-                <span>便</span>
-              </>
-            )}
-          </button>
+          {suggestedTransit && suggestedMeta ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSeedTransit(suggestedTransit);
+                setEditing(true);
+              }}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ring-1 transition ${suggestedMeta.chipClass}`}
+              title={`${previousCard?.title || '前スポット'} → ${card.title || '次スポット'} の${suggestedMeta.label}便を登録`}
+            >
+              <TransitModeIcon mode={suggestedTransit.mode} className="h-2.5 w-2.5" />
+              <span>{suggestedMeta.label}便を追加</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSeedTransit(undefined);
+                setEditing((v) => !v);
+              }}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 transition ${
+                card.transit && meta
+                  ? meta.chipClass
+                  : 'bg-white/90 text-slate-500 ring-slate-200/80 hover:bg-[#f2f0fb] hover:text-[#5452a3]'
+              }`}
+            >
+              {card.transit && meta ? (
+                <>
+                  <TransitModeIcon mode={card.transit.mode} className="h-2.5 w-2.5" />
+                  <span>{meta.label}便</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="h-2.5 w-2.5" />
+                  <span>便</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       )}
 
@@ -546,7 +675,10 @@ export function TransitLegConnector({
       {card.transit && !editing && (
         <TransitTicketCard
           transit={card.transit}
-          onEdit={() => setEditing(true)}
+          onEdit={() => {
+            setSeedTransit(undefined);
+            setEditing(true);
+          }}
           onDelete={() => onChangeTransit(undefined)}
         />
       )}
@@ -555,16 +687,23 @@ export function TransitLegConnector({
       {editing && (
         <TransitEditorForm
           initialTransit={card.transit}
+          seedTransit={seedTransit}
+          isExisting={Boolean(card.transit)}
           hasExistingTravelMinutes={Boolean(card.travelMinutesFromPrevious)}
-          previousCardTitle={previousCardTitle}
+          previousCardTitle={previousCard?.title}
           currentCardTitle={card.title}
-          onSave={(transit, syncedMinutes) => {
-            onChangeTransit(transit, syncedMinutes);
+          onSave={(transit, syncedMinutes, syncedArrivalTime) => {
+            onChangeTransit(transit, syncedMinutes, syncedArrivalTime);
+            setSeedTransit(undefined);
             setEditing(false);
           }}
-          onCancel={() => setEditing(false)}
+          onCancel={() => {
+            setSeedTransit(undefined);
+            setEditing(false);
+          }}
           onDelete={() => {
             onChangeTransit(undefined);
+            setSeedTransit(undefined);
             setEditing(false);
           }}
         />

@@ -8,10 +8,17 @@ import {
   cleanTransit,
   computeTransitDurationMinutes,
   createBlankTrip,
+  detectCardHubMode,
+  inferHubTransit,
   migrateTripToV2,
   parseTripImport,
+  resolveReservationStatus,
+  resolveTransitBookingStatus,
   shiftTimeRange,
+  shiftTimeRangeToStart,
   stripPlanningForPublication,
+  suggestContextualTransit,
+  suggestNextCardTime,
   validateTripDraft,
 } from '../tripSchema';
 
@@ -155,5 +162,75 @@ describe('tripSchema', () => {
     expect(computeTransitDurationMinutes('10:00', '10:00')).toBeNull();
     expect(computeTransitDurationMinutes('invalid', '12:00')).toBeNull();
     expect(computeTransitDurationMinutes(undefined, '12:00')).toBeNull();
+  });
+
+  it('infers hub-to-hub transit tickets and disambiguates legacy airport badges', () => {
+    const narita = { cardId: 'c1', title: '成田国際空港', badge: 'TRAIN' };
+    const hakodate = { cardId: 'c2', title: '函館空港', badge: 'TRAIN' };
+    expect(detectCardHubMode(narita)).toBe('AIRPLANE');
+    expect(inferHubTransit(narita, hakodate)).toEqual({
+      mode: 'AIRPLANE',
+      departure: '成田国際空港',
+      arrival: '函館空港',
+      bookingStatus: 'required',
+    });
+
+    const tokyo = { cardId: 'c3', title: '東京駅', badge: 'TRAIN' };
+    const osaka = { cardId: 'c4', title: '新大阪駅', badge: 'TRAIN' };
+    expect(inferHubTransit(tokyo, osaka)).toEqual({
+      mode: 'TRAIN',
+      departure: '東京駅',
+      arrival: '新大阪駅',
+      bookingStatus: 'none',
+    });
+
+    const osanbashi = { cardId: 'c5', title: '横浜大さん橋', badge: 'FERRY' };
+    const takeshiba = { cardId: 'c6', title: '竹芝客船ターミナル', badge: 'SPOT' };
+    expect(inferHubTransit(osanbashi, takeshiba)).toEqual({
+      mode: 'FERRY',
+      departure: '横浜大さん橋',
+      arrival: '竹芝客船ターミナル',
+      bookingStatus: 'required',
+    });
+
+    const spotA = { cardId: 'c7', title: '横浜赤レンガ倉庫', badge: 'SPOT' };
+    const spotB = { cardId: 'c8', title: 'カップヌードルミュージアム', badge: 'SPOT' };
+    expect(inferHubTransit(spotA, spotB)).toBeUndefined();
+    expect(suggestContextualTransit(hakodate, spotA)).toEqual({
+      mode: 'BUS',
+      departure: '函館空港',
+      arrival: '横浜赤レンガ倉庫',
+      bookingStatus: 'none',
+    });
+  });
+
+  it('cascades default card times and shifts arrival times cleanly', () => {
+    expect(suggestNextCardTime({ cardId: 'c1', time: '10:00 - 11:00' })).toBe('11:00 - 12:00');
+    expect(suggestNextCardTime({ cardId: 'c1', time: '10:00 - 11:00' }, { travelMinutes: 30 })).toBe(
+      '11:30 - 12:30'
+    );
+    expect(suggestNextCardTime(null, { dayDepartureTime: '08:30' })).toBe('08:30 - 09:30');
+    expect(suggestNextCardTime(null)).toBe('10:00 - 11:00');
+    expect(shiftTimeRangeToStart('10:00 - 11:30', '13:00')).toBe('13:00 - 14:30');
+  });
+
+  it('resolves 3-state booking status with auto-detection for booking numbers', () => {
+    expect(resolveReservationStatus(undefined)).toBe('none');
+    expect(resolveReservationStatus({ status: 'required' })).toBe('required');
+    expect(resolveReservationStatus({ number: 'RES-001' })).toBe('booked');
+    expect(resolveReservationStatus({ url: 'https://example.com/booking' })).toBe('booked');
+    expect(resolveReservationStatus({ status: 'required', number: 'DRAFT' })).toBe('required');
+
+    expect(resolveTransitBookingStatus({ mode: 'AIRPLANE' })).toBe('none');
+    expect(resolveTransitBookingStatus({ mode: 'AIRPLANE', bookingStatus: 'required' })).toBe('required');
+    expect(resolveTransitBookingStatus({ mode: 'AIRPLANE', bookingRef: 'JAL99' })).toBe('booked');
+
+    const card = cleanCard({
+      title: 'テストホテル',
+      reservation: { status: 'required', note: '公式で予約' },
+      transit: { mode: 'AIRPLANE', bookingStatus: 'booked', bookingRef: 'ABC123' },
+    });
+    expect(card.reservation?.status).toBe('required');
+    expect(card.transit?.bookingStatus).toBe('booked');
   });
 });

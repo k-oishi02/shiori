@@ -312,6 +312,9 @@ export function validateTripInput(t) {
               checkOptionalString(card.reservation.deadline, 40, `${label}の予約期限`, errors);
               checkOptionalString(card.reservation.note, 240, `${label}の予約メモ`, errors);
               checkOptionalHttpsUrl(card.reservation.url, `${label}の予約URL`, errors);
+              if (card.reservation.status !== undefined && !['none', 'required', 'booked'].includes(card.reservation.status)) {
+                errors.push(`${label}の予約ステータス（reservation.status）は none / required / booked のいずれかで指定してください。`);
+              }
             }
           }
 
@@ -332,6 +335,9 @@ export function validateTripInput(t) {
               checkOptionalString(card.transit.seat, 80, `${label}の座席・号車`, errors);
               checkOptionalString(card.transit.bookingRef, 80, `${label}の便予約番号`, errors);
               checkOptionalString(card.transit.note, 200, `${label}の便メモ`, errors);
+              if (card.transit.bookingStatus !== undefined && !['none', 'required', 'booked'].includes(card.transit.bookingStatus)) {
+                errors.push(`${label}の便予約ステータス（transit.bookingStatus）は none / required / booked のいずれかで指定してください。`);
+              }
               for (const tk of ['departureTime', 'arrivalTime']) {
                 const tval = card.transit[tk];
                 if (tval !== undefined && tval !== '' && !isValidHHmm(tval)) {

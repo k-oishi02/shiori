@@ -13,9 +13,13 @@ import {
   RefreshCw,
   Ticket,
 } from 'lucide-react';
-import type { CardConstraints, CardReservation, CardTransit, GeoPoint, TripCard } from '../types/trip';
-import { shiftTimeRange } from '../lib/tripSchema';
-import { TransitEditorForm, TransitTicketCard } from './TransitLegConnector';
+import type { CardConstraints, CardReservation, CardTransit, GeoPoint, ReservationStatus, TripCard } from '../types/trip';
+import {
+  resolveReservationStatus,
+  shiftTimeRange,
+  shiftTimeRangeToStart,
+} from '../lib/tripSchema';
+import { BookingStatusBadge, TransitEditorForm, TransitTicketCard } from './TransitLegConnector';
 import {
   applySmartExtractToCard,
   extractWithGemini,
@@ -76,7 +80,22 @@ export function SpotDrawer({
   };
 
   const patchReservation = (partial: Partial<CardReservation>) => {
-    const nextRes: CardReservation = { ...(card.reservation || {}), ...partial };
+    const prevRes = card.reservation || {};
+    const nextRes: CardReservation = { ...prevRes, ...partial };
+    // Auto-promote to 'booked' when entering a reservation number or confirmation URL.
+    if (
+      partial.status === undefined &&
+      ((partial.number && !prevRes.number) || (partial.url && !prevRes.url)) &&
+      resolveReservationStatus(prevRes) !== 'booked'
+    ) {
+      nextRes.status = 'booked';
+    }
+    if (nextRes.status === 'none') {
+      const hasOther = Boolean(
+        nextRes.number || nextRes.name || nextRes.phone || nextRes.deadline || nextRes.url || nextRes.note
+      );
+      if (!hasOther) delete nextRes.status;
+    }
     Object.keys(nextRes).forEach((k) => {
       const key = k as keyof CardReservation;
       if (!nextRes[key]) delete nextRes[key];
@@ -372,10 +391,14 @@ export function SpotDrawer({
                     hasExistingTravelMinutes={Boolean(card.travelMinutesFromPrevious)}
                     previousCardTitle={previousCardTitle}
                     currentCardTitle={card.title}
-                    onSave={(transit: CardTransit, syncedMinutes?: number) => {
+                    onSave={(transit: CardTransit, syncedMinutes?: number, syncedArrivalTime?: string) => {
+                      const nextTime = syncedArrivalTime
+                        ? shiftTimeRangeToStart(card.time, syncedArrivalTime)
+                        : undefined;
                       patch({
                         transit,
                         ...(syncedMinutes != null ? { travelMinutesFromPrevious: syncedMinutes } : {}),
+                        ...(nextTime ? { time: nextTime } : {}),
                       });
                       setEditingTransit(false);
                     }}
@@ -447,11 +470,39 @@ export function SpotDrawer({
             onClick={() => setOpenRes((v) => !v)}
             className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-bold text-slate-700"
           >
-            <span>予約情報</span>
+            <span className="inline-flex items-center gap-2">
+              <span>予約情報</span>
+              <BookingStatusBadge status={resolveReservationStatus(card.reservation)} />
+            </span>
             {openRes ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
           </button>
           {openRes && (
             <div className="space-y-2 border-t border-slate-200/70 p-3">
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { value: 'none', label: '予約不要', active: 'bg-slate-600 text-white ring-slate-600' },
+                    { value: 'required', label: '要予約', active: 'bg-amber-500 text-white ring-amber-500' },
+                    { value: 'booked', label: '予約済', active: 'bg-emerald-600 text-white ring-emerald-600' },
+                  ] as Array<{ value: ReservationStatus; label: string; active: string }>
+                ).map((opt) => {
+                  const isActive = resolveReservationStatus(card.reservation) === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => patchReservation({ status: opt.value })}
+                      className={`rounded-xl px-2 py-1 text-[10px] font-bold ring-1 transition ${
+                        isActive
+                          ? opt.active
+                          : 'bg-slate-50 text-slate-600 ring-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
               <input
                 type="text"
                 value={card.reservation?.number || ''}

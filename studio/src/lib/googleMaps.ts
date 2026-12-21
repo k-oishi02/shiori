@@ -112,8 +112,17 @@ export function clearGoogleMapsApiKey(): void {
   }
 }
 
-export function inferBadgeFromGoogleTypes(types: string[] = []): string {
+export function inferBadgeFromGoogleTypes(types: string[] = [], placeName = ''): string {
   const set = new Set(types.map((t) => t.toLowerCase()));
+  const name = String(placeName || '').trim();
+
+  // Check explicit transport hub types before generic food/transit types
+  // (airports often include restaurant/food/point_of_interest tags).
+  if (set.has('airport') || set.has('international_airport') || set.has('airstrip')) return 'AIRPLANE';
+  if (set.has('ferry_terminal')) return 'FERRY';
+  if (set.has('bus_station') || set.has('bus_stop')) return 'BUS';
+  if (set.has('train_station') || set.has('subway_station') || set.has('light_rail_station')) return 'TRAIN';
+
   if (set.has('cafe') || set.has('bakery') || set.has('coffee_shop')) return 'CAFE';
   if (
     set.has('restaurant') ||
@@ -127,17 +136,20 @@ export function inferBadgeFromGoogleTypes(types: string[] = []): string {
     return 'GOURMET';
   }
   if (set.has('lodging') || set.has('hotel') || set.has('resort_hotel')) return 'HOTEL';
-  if (
-    set.has('train_station') ||
-    set.has('subway_station') ||
-    set.has('transit_station') ||
-    set.has('bus_station') ||
-    set.has('airport') ||
-    set.has('ferry_terminal')
-  ) {
+  if (set.has('parking') || set.has('gas_station') || set.has('car_rental')) return 'DRIVE';
+
+  if (set.has('transit_station')) {
+    if (/空港|airport/i.test(name)) return 'AIRPLANE';
+    if (/フェリー|客船|桟橋|旅客ターミナル|港$/.test(name)) return 'FERRY';
+    if (/バス/.test(name)) return 'BUS';
     return 'TRAIN';
   }
-  if (set.has('parking') || set.has('gas_station') || set.has('car_rental')) return 'DRIVE';
+
+  if (/空港|airport/i.test(name)) return 'AIRPLANE';
+  if (/フェリー|客船ターミナル|桟橋|旅客ターミナル/.test(name)) return 'FERRY';
+  if (/バスターミナル|バスタ/.test(name)) return 'BUS';
+  if (/駅$/.test(name)) return 'TRAIN';
+
   return 'SPOT';
 }
 

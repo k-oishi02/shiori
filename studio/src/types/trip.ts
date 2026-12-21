@@ -116,7 +116,10 @@ export interface TripFeatures {
   [key: string]: boolean;
 }
 
+export type ReservationStatus = 'none' | 'required' | 'booked';
+
 export interface CardReservation {
+  status?: ReservationStatus;
   number?: string;
   name?: string;
   phone?: string;
@@ -156,6 +159,7 @@ export interface CardTransit {
   gate?: string;
   seat?: string;
   bookingRef?: string;
+  bookingStatus?: ReservationStatus;
   note?: string;
 }
 

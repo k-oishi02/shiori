@@ -46,7 +46,8 @@ import {
   type TripCard,
 } from '../types/trip';
 import type { RouteLegResult } from '../lib/googleRoutes';
-import { TransitLegConnector } from './TransitLegConnector';
+import { resolveReservationStatus } from '../lib/tripSchema';
+import { BookingStatusBadge, TransitLegConnector } from './TransitLegConnector';
 
 interface ItinerarySheetProps {
   trip: Trip;
@@ -73,7 +74,8 @@ interface ItinerarySheetProps {
     dayKey: string,
     cardId: string,
     transit: CardTransit | undefined,
-    syncedTravelMinutes?: number
+    syncedTravelMinutes?: number,
+    syncedArrivalTime?: string
   ) => void;
   onApplyComputedTravelTimes: () => void;
   onAdoptSuggestion: (s: RoomSuggestion, target: 'day' | 'candidate') => void;
@@ -94,7 +96,7 @@ type SheetTab = 'timeline' | 'candidates' | 'checklist';
 
 function SortableSpotCard({
   card,
-  previousCardTitle,
+  previousCard,
   index,
   selected,
   geocoded,
@@ -107,7 +109,7 @@ function SortableSpotCard({
   onChangeTransit,
 }: {
   card: TripCard;
-  previousCardTitle?: string;
+  previousCard?: TripCard;
   index: number;
   selected: boolean;
   geocoded: boolean;
@@ -117,7 +119,11 @@ function SortableSpotCard({
   computedLeg?: RouteLegResult;
   onSelect: () => void;
   onChangeTravel: (minutes: number | undefined) => void;
-  onChangeTransit: (transit: CardTransit | undefined, syncedTravelMinutes?: number) => void;
+  onChangeTransit: (
+    transit: CardTransit | undefined,
+    syncedTravelMinutes?: number,
+    syncedArrivalTime?: string
+  ) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: card.cardId,
@@ -128,13 +134,14 @@ function SortableSpotCard({
     transition,
     opacity: isDragging ? 0.65 : 1,
   };
+  const reservationStatus = resolveReservationStatus(card.reservation);
 
   return (
     <div ref={setNodeRef} style={style}>
       <TransitLegConnector
         index={index}
         card={card}
-        previousCardTitle={previousCardTitle}
+        previousCard={previousCard}
         computedLeg={computedLeg}
         onChangeTravel={onChangeTravel}
         onChangeTransit={onChangeTransit}
@@ -189,6 +196,7 @@ function SortableSpotCard({
               )}
             </div>
             <div className="flex items-center gap-1">
+              <BookingStatusBadge status={reservationStatus} />
               {card.badge && (
                 <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-slate-600 uppercase">
                   {card.badge}
@@ -484,7 +492,7 @@ export function ItinerarySheet({
                       <SortableSpotCard
                         key={card.cardId}
                         card={card}
-                        previousCardTitle={index > 0 ? activeCards[index - 1]?.title : undefined}
+                        previousCard={index > 0 ? activeCards[index - 1] : undefined}
                         index={index}
                         selected={card.cardId === selectedCardId}
                         geocoded={Boolean(geoByCardId[card.cardId])}
@@ -494,8 +502,8 @@ export function ItinerarySheet({
                         computedLeg={routeLegsByToCardId[card.cardId]}
                         onSelect={() => onSelectCard(card.cardId)}
                         onChangeTravel={(mins) => onUpdateTravelMinutes(activeDayKey, card.cardId, mins)}
-                        onChangeTransit={(transit, syncedMins) =>
-                          onUpdateCardTransit(activeDayKey, card.cardId, transit, syncedMins)
+                        onChangeTransit={(transit, syncedMins, syncedArrivalTime) =>
+                          onUpdateCardTransit(activeDayKey, card.cardId, transit, syncedMins, syncedArrivalTime)
                         }
                       />
                     ))}

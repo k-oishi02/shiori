@@ -29,11 +29,16 @@ describe('googleMaps helpers', () => {
     expect(getStoredGoogleMapsApiKey()).toBe('');
   });
 
-  it('infers SHIORI badges accurately from Google Place types', () => {
+  it('infers SHIORI badges accurately from Google Place types and hub names', () => {
     expect(inferBadgeFromGoogleTypes(['cafe', 'food'])).toBe('CAFE');
     expect(inferBadgeFromGoogleTypes(['restaurant', 'point_of_interest'])).toBe('GOURMET');
     expect(inferBadgeFromGoogleTypes(['hotel', 'lodging'])).toBe('HOTEL');
     expect(inferBadgeFromGoogleTypes(['train_station', 'transit_station'])).toBe('TRAIN');
+    expect(inferBadgeFromGoogleTypes(['airport', 'food', 'point_of_interest'], '成田国際空港')).toBe('AIRPLANE');
+    expect(inferBadgeFromGoogleTypes(['bus_station', 'transit_station'], 'バスタ新宿')).toBe('BUS');
+    expect(inferBadgeFromGoogleTypes(['ferry_terminal'], '竹芝客船ターミナル')).toBe('FERRY');
+    expect(inferBadgeFromGoogleTypes(['transit_station'], '成田国際空港')).toBe('AIRPLANE');
+    expect(inferBadgeFromGoogleTypes(['point_of_interest'], '函館空港')).toBe('AIRPLANE');
     expect(inferBadgeFromGoogleTypes(['parking'])).toBe('DRIVE');
     expect(inferBadgeFromGoogleTypes(['museum'])).toBe('SPOT');
   });

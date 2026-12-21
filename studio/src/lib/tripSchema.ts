@@ -2,8 +2,10 @@ import {
   ATMOSPHERES,
   type AtmosphereId,
   type Candidate,
+  type CardReservation,
   type CardTransit,
   type Planning,
+  type ReservationStatus,
   type TransitMode,
   type Trip,
   type TripCard,
@@ -21,6 +23,7 @@ const VALID_CATEGORIES = new Set(['gourmet', 'sightseeing', 'hotel', 'transport'
 const VALID_PRIORITIES = new Set(['high', 'normal', 'low']);
 const VALID_STATUSES = new Set(['draft', 'assigned']);
 const VALID_TRANSIT_MODES = new Set<TransitMode>(['TRAIN', 'AIRPLANE', 'BUS', 'FERRY', 'DRIVE', 'WALK']);
+const VALID_RESERVATION_STATUSES = new Set<ReservationStatus>(['none', 'required', 'booked']);
 const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DEFAULT_THEME = { mode: 'auto' as const, accent: '#f4d35e' };
 const DEFAULT_FEATURES = { nowMode: true, expenses: true, notifications: false };
@@ -133,7 +136,9 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
   if (!VALID_TRANSIT_MODES.has(modeRaw)) return undefined;
 
   const cleaned: CardTransit = { mode: modeRaw };
-  const textFields: Array<[Exclude<keyof CardTransit, 'mode' | 'departureTime' | 'arrivalTime'>, number]> = [
+  const textFields: Array<
+    [Exclude<keyof CardTransit, 'mode' | 'departureTime' | 'arrivalTime' | 'bookingStatus'>, number]
+  > = [
     ['serviceName', 100],
     ['carrier', 60],
     ['departure', 80],
@@ -151,7 +156,142 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
     const val = str(t[tk], 5);
     if (HHMM_PATTERN.test(val)) cleaned[tk] = val;
   }
+  const bStatus = str(t.bookingStatus, 16) as ReservationStatus;
+  if (VALID_RESERVATION_STATUSES.has(bStatus)) cleaned.bookingStatus = bStatus;
   return cleaned;
+}
+
+export function resolveReservationStatus(reservation?: CardReservation): ReservationStatus {
+  if (reservation?.status && VALID_RESERVATION_STATUSES.has(reservation.status)) {
+    return reservation.status;
+  }
+  if (reservation?.number?.trim() || reservation?.url?.trim()) {
+    return 'booked';
+  }
+  return 'none';
+}
+
+export function resolveTransitBookingStatus(transit?: CardTransit): ReservationStatus {
+  if (transit?.bookingStatus && VALID_RESERVATION_STATUSES.has(transit.bookingStatus)) {
+    return transit.bookingStatus;
+  }
+  if (transit?.bookingRef?.trim()) {
+    return 'booked';
+  }
+  return 'none';
+}
+
+export function detectCardHubMode(
+  card?: Pick<TripCard, 'badge' | 'title'> | null
+): TransitMode | null {
+  if (!card) return null;
+  const badge = str(card.badge, 40).toUpperCase();
+  const title = str(card.title, 120);
+
+  // Disambiguate legacy/generic TRAIN or SPOT badges when the title clearly names another hub.
+  if (/空港|airport/i.test(title)) return 'AIRPLANE';
+  if (/フェリー|客船ターミナル|桟橋|旅客ターミナル|港$/.test(title)) return 'FERRY';
+  if (/バスターミナル|バスタ|バス停/.test(title)) return 'BUS';
+
+  if (badge === 'AIRPLANE') return 'AIRPLANE';
+  if (badge === 'FERRY') return 'FERRY';
+  if (badge === 'BUS') return 'BUS';
+  if (badge === 'TRAIN') return 'TRAIN';
+
+  if (/駅$/.test(title)) return 'TRAIN';
+  return null;
+}
+
+export function inferHubTransit(
+  prevCard?: TripCard | null,
+  nextCard?: TripCard | null
+): CardTransit | undefined {
+  if (!prevCard || !nextCard) return undefined;
+  const prevHub = detectCardHubMode(prevCard);
+  const nextHub = detectCardHubMode(nextCard);
+  if (!prevHub || !nextHub) return undefined;
+
+  let mode: TransitMode;
+  let bookingStatus: ReservationStatus = 'none';
+  if (prevHub === 'AIRPLANE' && nextHub === 'AIRPLANE') {
+    mode = 'AIRPLANE';
+    bookingStatus = 'required';
+  } else if (prevHub === 'FERRY' && nextHub === 'FERRY') {
+    mode = 'FERRY';
+    bookingStatus = 'required';
+  } else if (prevHub === 'TRAIN' && nextHub === 'TRAIN') {
+    mode = 'TRAIN';
+  } else if (prevHub === 'BUS' && nextHub === 'BUS') {
+    mode = 'BUS';
+  } else if (prevHub === 'BUS' || nextHub === 'BUS') {
+    mode = 'BUS';
+  } else if (prevHub === 'TRAIN' || nextHub === 'TRAIN') {
+    mode = 'TRAIN';
+  } else {
+    mode = 'BUS';
+  }
+
+  return {
+    mode,
+    ...(prevCard.title ? { departure: prevCard.title } : {}),
+    ...(nextCard.title ? { arrival: nextCard.title } : {}),
+    bookingStatus,
+  };
+}
+
+export function suggestContextualTransit(
+  prevCard?: TripCard | null,
+  nextCard?: TripCard | null
+): CardTransit | undefined {
+  const pair = inferHubTransit(prevCard, nextCard);
+  if (pair) return pair;
+  const h = detectCardHubMode(prevCard) || detectCardHubMode(nextCard);
+  if (!h) return undefined;
+  const mode: TransitMode = h === 'AIRPLANE' ? 'BUS' : h;
+  return {
+    mode,
+    ...(prevCard?.title ? { departure: prevCard.title } : {}),
+    ...(nextCard?.title ? { arrival: nextCard.title } : {}),
+    bookingStatus: 'none',
+  };
+}
+
+export function suggestNextCardTime(
+  prevCard?: TripCard | null,
+  options?: { dayDepartureTime?: string; travelMinutes?: number; durationMinutes?: number }
+): string {
+  const duration = Math.max(15, Math.min(720, options?.durationMinutes ?? 60));
+  const travel = Math.max(0, Math.min(720, options?.travelMinutes ?? 0));
+  const range = prevCard?.time ? parseTimeRange(prevCard.time) : null;
+  if (range) {
+    const start = Math.min(23 * 60, range.end + travel);
+    const end = Math.min(23 * 60 + 59, start + duration);
+    return `${formatMinute(start)} - ${formatMinute(end)}`;
+  }
+  const dep = str(options?.dayDepartureTime, 5);
+  if (HHMM_PATTERN.test(dep)) {
+    const [h, m] = dep.split(':').map(Number);
+    const start = Math.min(23 * 60, h * 60 + m);
+    const end = Math.min(23 * 60 + 59, start + duration);
+    return `${formatMinute(start)} - ${formatMinute(end)}`;
+  }
+  return '10:00 - 11:00';
+}
+
+export function shiftTimeRangeToStart(
+  existingTime: string | undefined,
+  startHHMM: string,
+  fallbackDuration = 60
+): string | undefined {
+  const dep = str(startHHMM, 5);
+  if (!HHMM_PATTERN.test(dep)) return existingTime;
+  const existing = existingTime ? parseTimeRange(existingTime) : null;
+  const duration = existing ? Math.max(15, existing.end - existing.start) : fallbackDuration;
+  const [h, m] = dep.split(':').map(Number);
+  const start = Math.min(23 * 60 + 45, h * 60 + m);
+  const end = Math.min(23 * 60 + 59, start + duration);
+  if (end <= start) return existingTime;
+  return `${formatMinute(start)} - ${formatMinute(end)}`;
 }
 
 function resolveMapFields(source: Record<string, unknown>): { mapQuery?: string; mapUrl?: string } {
@@ -253,6 +393,8 @@ export function cleanCard(card: Partial<TripCard> | Record<string, unknown>, day
       const val = str(r[k], max);
       if (val) reservation[k] = val;
     }
+    const rStatus = str(r.status, 16) as ReservationStatus;
+    if (VALID_RESERVATION_STATUSES.has(rStatus)) reservation.status = rStatus;
     const rUrl = cleanHttpsUrl(r.url);
     if (rUrl) reservation.url = rUrl;
     if (Object.keys(reservation).length) cleaned.reservation = reservation;
