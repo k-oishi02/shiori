@@ -2,6 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildAccessSecret,
+  buildContactPasscodeMessage,
+  buildGuestInviteMessage,
+  buildLineShareUrl,
   computeAdminInviteDocId,
   computeEmailInboxGrantId,
   generateRandomPasscode,
@@ -150,5 +153,27 @@ describe('firestoreAdmin helpers', () => {
       'owner@gmail.com'
     );
     expect(withoutSavedOwner).toEqual([]);
+  });
+
+  it('builds properly encoded LINE share URLs and invite/contact passcode messages', () => {
+    const joinUrl = 'https://k-oishi02.github.io/shiori/#join=ABCD2345EFGH&lock=1';
+    const guestWithPin = buildGuestInviteMessage('函館旅行', joinUrl, '4829');
+    expect(guestWithPin).toContain('函館旅行');
+    expect(guestWithPin).toContain(joinUrl);
+    expect(guestWithPin).toContain('4829');
+
+    const guestWithoutPin = buildGuestInviteMessage('函館旅行', joinUrl);
+    expect(guestWithoutPin).toContain(joinUrl);
+    expect(guestWithoutPin).not.toContain('パスコード');
+
+    const appUrl = 'https://k-oishi02.github.io/shiori/';
+    const contactMsg = buildContactPasscodeMessage('函館旅行', appUrl, '4829');
+    expect(contactMsg).toContain('Googleログイン');
+    expect(contactMsg).toContain(appUrl);
+    expect(contactMsg).toContain('4829');
+
+    const lineUrl = buildLineShareUrl(guestWithPin);
+    expect(lineUrl.startsWith('https://line.me/R/share?text=')).toBe(true);
+    expect(decodeURIComponent(lineUrl.replace('https://line.me/R/share?text=', ''))).toBe(guestWithPin);
   });
 });

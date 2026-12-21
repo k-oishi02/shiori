@@ -33,6 +33,9 @@ import type {
   Trip,
 } from '../types/trip';
 import {
+  buildContactPasscodeMessage,
+  buildGuestInviteMessage,
+  buildLineShareUrl,
   createDistributionRoom,
   generateRandomPasscode,
   isValidEmail,
@@ -88,19 +91,6 @@ function parseEmailList(raw: string): string[] {
         .filter((s) => isValidEmail(s))
     )
   );
-}
-
-function buildGuestInviteMessage(tripTitle: string, joinUrl: string, passcode?: string): string {
-  const lines = [
-    `「${tripTitle}」の旅のしおりを共有しました！`,
-    '',
-    '▼ 招待リンク',
-    joinUrl,
-  ];
-  if (passcode) {
-    lines.push('', `🔒 パスコード：${passcode}`, '（※リンクを開いてパスコードを入力してください）');
-  }
-  return lines.join('\n');
 }
 
 export function SharePopover({
@@ -625,14 +615,27 @@ export function SharePopover({
                           <Lock className="h-3.5 w-3.5 shrink-0 text-[#6e7be2]" />
                           初回閲覧時にパスコード「<span className="font-mono font-bold tracking-wider">{primaryDist.passcode}</span>」が必要です
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy('primary-pin', primaryDist.passcode || '', 'パスコードをコピーしました。')}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-[#554ba0] ring-1 ring-[#dbd4fb] hover:bg-[#faf9ff]"
-                        >
-                          {copiedId === 'primary-pin' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                          {copiedId === 'primary-pin' ? '済' : 'コピー'}
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <a
+                            href={buildLineShareUrl(
+                              buildContactPasscodeMessage(trip.title, participantAppUrl(), primaryDist.passcode)
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#06C755] px-2 py-1 text-[10px] font-bold text-white transition hover:bg-[#05b34c]"
+                          >
+                            <MessageSquare className="h-3 w-3" />
+                            LINE
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopy('primary-pin', primaryDist.passcode || '', 'パスコードをコピーしました。')}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-[#554ba0] ring-1 ring-[#dbd4fb] hover:bg-[#faf9ff]"
+                          >
+                            {copiedId === 'primary-pin' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                            {copiedId === 'primary-pin' ? '済' : 'コピー'}
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <p className="rounded-xl bg-amber-50/80 px-2.5 py-2 text-[10.5px] text-amber-800 ring-1 ring-amber-200/70">
@@ -915,6 +918,16 @@ export function SharePopover({
                                 </div>
                               )}
 
+                              <a
+                                href={buildLineShareUrl(inviteText)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#06C755] py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#05b34c]"
+                              >
+                                <MessageSquare className="h-3.5 w-3.5" />
+                                LINEで共有
+                              </a>
+
                               <div className="grid grid-cols-2 gap-1.5">
                                 <button
                                   type="button"
@@ -929,7 +942,7 @@ export function SharePopover({
                                   onClick={() => void handleCopy(`msg-${dist.id}`, inviteText, 'LINE/Slack用の案内文をコピーしました。')}
                                   className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#6e7be2] py-2 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
                                 >
-                                  {copiedId === `msg-${dist.id}` ? <Check className="h-3.5 w-3.5" /> : <MessageSquare className="h-3.5 w-3.5" />}
+                                  {copiedId === `msg-${dist.id}` ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                                   {copiedId === `msg-${dist.id}` ? 'コピー済' : '案内文をコピー'}
                                 </button>
                               </div>

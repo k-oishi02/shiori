@@ -182,6 +182,35 @@ export function participantJoinUrl(accessId: string, hasPasscode = false): strin
   return url.toString();
 }
 
+export function buildLineShareUrl(text: string): string {
+  return `https://line.me/R/share?text=${encodeURIComponent(String(text || '').trim())}`;
+}
+
+export function buildGuestInviteMessage(tripTitle: string, joinUrl: string, passcode?: string): string {
+  const lines = [
+    `「${tripTitle}」の旅のしおりを共有しました！`,
+    '',
+    '▼ 招待リンク',
+    joinUrl,
+  ];
+  if (passcode) {
+    lines.push('', `🔒 パスコード：${passcode}`, '（※リンクを開いてパスコードを入力してください）');
+  }
+  return lines.join('\n');
+}
+
+export function buildContactPasscodeMessage(tripTitle: string, appUrl: string, passcode: string): string {
+  return [
+    `「${tripTitle}」の旅のしおりをSHIORIで共有しました！`,
+    'SHIORIを開いてGoogleログインするとしおり棚に届きます。',
+    '',
+    '▼ SHIORIを開く',
+    appUrl,
+    '',
+    `🔒 パスコード：${passcode}`,
+  ].join('\n');
+}
+
 function decodeCloudDraft(tripId: string, data: Record<string, unknown>, published: boolean): TripRecord {
   let tripRaw: unknown = {};
   let planningRaw: unknown = {};
