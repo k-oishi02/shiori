@@ -1,7 +1,21 @@
 import type { CardTransit, GeoPoint, TransitMode, TripCard } from '../types/trip';
+import {
+  buildFerryCurvePath,
+  buildFlightArcPath,
+  fetchOsmRailPath,
+} from './multiModalRoutes';
 
-export type TravelMode = 'STRAIGHT' | 'DRIVE' | 'WALK' | 'TRANSIT';
+export type TravelMode = 'AUTO' | 'STRAIGHT' | 'DRIVE' | 'WALK' | 'TRANSIT';
 export type MapsJsTravelMode = 'DRIVING' | 'WALKING' | 'TRANSIT';
+
+export interface RouteSegmentDisplay {
+  id: string;
+  fromCardId: string;
+  toCardId: string;
+  transitMode: TransitMode | 'STRAIGHT';
+  path: Array<{ lat: number; lng: number }>;
+  isRealTrack?: boolean;
+}
 
 export interface RouteLegResult {
   fromCardId: string;
@@ -160,7 +174,7 @@ const LEG_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
 const aiTransitCache = new Map<string, { savedAt: number; result: { candidates: LegRouteCandidate[]; error: string | null } }>();
 const AI_TRANSIT_CACHE_TTL_MS = 30 * 60 * 1000;
 
-export function toMapsJsTravelMode(mode: Exclude<TravelMode, 'STRAIGHT'>): MapsJsTravelMode {
+export function toMapsJsTravelMode(mode: Exclude<TravelMode, 'STRAIGHT' | 'AUTO'>): MapsJsTravelMode {
   switch (mode) {
     case 'DRIVE':
       return 'DRIVING';
@@ -754,7 +768,7 @@ export async function computeDayRoutes(params: {
     .filter((item): item is { card: TripCard; pt: GeoPoint } => Boolean(item.pt));
 
   const straightPath = mapped.map((m) => ({ lat: m.pt.lat, lng: m.pt.lng }));
-  if (mode === 'STRAIGHT' || mapped.length < 2) {
+  if (mode === 'STRAIGHT' || mode === 'AUTO' || mapped.length < 2) {
     return { legs: [], fullPath: straightPath, routeError: null };
   }
 
@@ -884,6 +898,221 @@ export async function computeDayRoutes(params: {
     return { legs: [], fullPath: straightPath, routeError };
   }
   return { legs, fullPath: fullPath.length >= 2 ? fullPath : straightPath, routeError: null };
+}
+
+export async function computeAutoMultiModalRoutes(params: {
+  cards: TripCard[];
+  geoByCardId: Record<string, GeoPoint>;
+}): Promise<{
+  segments: RouteSegmentDisplay[];
+  legs: RouteLegResult[];
+  routeError: string | null;
+}> {
+  const { cards, geoByCardId } = params;
+  const mapped = cards
+    .map((card) => ({ card, pt: geoByCardId[card.cardId] }))
+    .filter((item): item is { card: TripCard; pt: GeoPoint } => Boolean(item.pt));
+
+  if (mapped.length < 2) {
+    return { segments: [], legs: [], routeError: null };
+  }
+
+  const mapsApi =
+    typeof window !== 'undefined'
+      ? (window.google?.maps as unknown as GoogleMapsWithRoutesLike | undefined)
+      : undefined;
+  const cache = readRoutesCache();
+  let cacheDirty = false;
+
+  let computeRoutesFn: NonNullable<NonNullable<RoutesLibraryLike['Route']>['computeRoutes']> | null = null;
+  let DirectionsServiceCtor: GoogleMapsWithRoutesLike['DirectionsService'] | null = null;
+  if (mapsApi) {
+    try {
+      const resolved = await resolveRoutesFunctions(mapsApi);
+      computeRoutesFn = resolved.computeRoutesFn;
+      DirectionsServiceCtor = resolved.DirectionsServiceCtor;
+    } catch {
+      // Fallback smoothly to straight segments for road legs
+    }
+  }
+
+  const fetchRoadLeg = async (
+    prev: { card: TripCard; pt: GeoPoint },
+    curr: { card: TripCard; pt: GeoPoint },
+    roadMode: 'DRIVE' | 'WALK'
+  ): Promise<{ path: Array<{ lat: number; lng: number }>; durationMinutes: number; distanceMeters: number }> => {
+    const key = legCacheKey(roadMode, prev.pt, curr.pt);
+    const cached = cache[key];
+    if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS && cached.path.length >= 2) {
+      return {
+        path: cached.path,
+        durationMinutes: cached.durationMinutes,
+        distanceMeters: cached.distanceMeters,
+      };
+    }
+
+    const fallback = {
+      path: [
+        { lat: prev.pt.lat, lng: prev.pt.lng },
+        { lat: curr.pt.lat, lng: curr.pt.lng },
+      ],
+      durationMinutes: 0,
+      distanceMeters: 0,
+    };
+
+    const gMode: MapsJsTravelMode = roadMode === 'WALK' ? 'WALKING' : 'DRIVING';
+    try {
+      if (computeRoutesFn) {
+        const res = await computeRoutesFn({
+          origin: { lat: prev.pt.lat, lng: prev.pt.lng },
+          destination: { lat: curr.pt.lat, lng: curr.pt.lng },
+          travelMode: gMode,
+          fields: ['path', 'durationMillis', 'distanceMeters'],
+        });
+        const primary = res?.routes?.[0];
+        if (!primary) return fallback;
+        const path = normalizeLatLngList(primary.path || primary.legs?.[0]?.path);
+        const metrics = extractRouteMetrics(primary);
+        if (path.length >= 2) {
+          cache[key] = { ...metrics, path, savedAt: Date.now() };
+          cacheDirty = true;
+          return { path, ...metrics };
+        }
+      } else if (DirectionsServiceCtor) {
+        const directions = new DirectionsServiceCtor();
+        const res = await directions.route({
+          origin: { lat: prev.pt.lat, lng: prev.pt.lng },
+          destination: { lat: curr.pt.lat, lng: curr.pt.lng },
+          travelMode: gMode,
+        });
+        const primary = res?.routes?.[0];
+        if (!primary) return fallback;
+        const path = normalizeLatLngList(primary.overview_path);
+        const metrics = extractRouteMetrics(primary);
+        if (path.length >= 2) {
+          cache[key] = { ...metrics, path, savedAt: Date.now() };
+          cacheDirty = true;
+          return { path, ...metrics };
+        }
+      }
+    } catch {
+      // Fallback gracefully on individual leg error
+    }
+    return fallback;
+  };
+
+  const pairs = mapped.slice(1).map((curr, idx) => ({ prev: mapped[idx], curr, idx }));
+  const resolvedPairs: Array<{ segment: RouteSegmentDisplay; leg: RouteLegResult | null }> =
+    await Promise.all(
+      pairs.map(async ({ prev, curr, idx }): Promise<{ segment: RouteSegmentDisplay; leg: RouteLegResult | null }> => {
+      const mode: TransitMode | 'STRAIGHT' = curr.card.transit?.mode || 'STRAIGHT';
+      const id = `${prev.card.cardId}->${curr.card.cardId}-${idx}`;
+      if (mode === 'DRIVE' || mode === 'BUS') {
+        const road = await fetchRoadLeg(prev, curr, 'DRIVE');
+        return {
+          segment: {
+            id,
+            fromCardId: prev.card.cardId,
+            toCardId: curr.card.cardId,
+            transitMode: mode,
+            path: road.path,
+          } satisfies RouteSegmentDisplay,
+          leg:
+            road.durationMinutes > 0 || road.distanceMeters > 0
+              ? ({
+                  fromCardId: prev.card.cardId,
+                  toCardId: curr.card.cardId,
+                  mode: 'DRIVE',
+                  durationMinutes: road.durationMinutes,
+                  distanceMeters: road.distanceMeters,
+                  path: road.path,
+                } satisfies RouteLegResult)
+              : null,
+        };
+      }
+      if (mode === 'WALK') {
+        const walk = await fetchRoadLeg(prev, curr, 'WALK');
+        return {
+          segment: {
+            id,
+            fromCardId: prev.card.cardId,
+            toCardId: curr.card.cardId,
+            transitMode: 'WALK',
+            path: walk.path,
+          } satisfies RouteSegmentDisplay,
+          leg:
+            walk.durationMinutes > 0 || walk.distanceMeters > 0
+              ? ({
+                  fromCardId: prev.card.cardId,
+                  toCardId: curr.card.cardId,
+                  mode: 'WALK',
+                  durationMinutes: walk.durationMinutes,
+                  distanceMeters: walk.distanceMeters,
+                  path: walk.path,
+                } satisfies RouteLegResult)
+              : null,
+        };
+      }
+      if (mode === 'TRAIN') {
+        const rail = await fetchOsmRailPath(prev.pt, curr.pt);
+        return {
+          segment: {
+            id,
+            fromCardId: prev.card.cardId,
+            toCardId: curr.card.cardId,
+            transitMode: 'TRAIN',
+            path: rail.path,
+            isRealTrack: rail.isRealTrack,
+          } satisfies RouteSegmentDisplay,
+          leg: null,
+        };
+      }
+      if (mode === 'AIRPLANE') {
+        return {
+          segment: {
+            id,
+            fromCardId: prev.card.cardId,
+            toCardId: curr.card.cardId,
+            transitMode: 'AIRPLANE',
+            path: buildFlightArcPath(prev.pt, curr.pt),
+          } satisfies RouteSegmentDisplay,
+          leg: null,
+        };
+      }
+      if (mode === 'FERRY') {
+        return {
+          segment: {
+            id,
+            fromCardId: prev.card.cardId,
+            toCardId: curr.card.cardId,
+            transitMode: 'FERRY',
+            path: buildFerryCurvePath(prev.pt, curr.pt),
+          } satisfies RouteSegmentDisplay,
+          leg: null,
+        };
+      }
+      return {
+        segment: {
+          id,
+          fromCardId: prev.card.cardId,
+          toCardId: curr.card.cardId,
+          transitMode: 'STRAIGHT',
+          path: [
+            { lat: prev.pt.lat, lng: prev.pt.lng },
+            { lat: curr.pt.lat, lng: curr.pt.lng },
+          ],
+        } satisfies RouteSegmentDisplay,
+        leg: null,
+      };
+    })
+  );
+
+  if (cacheDirty) writeRoutesCache(cache);
+  return {
+    segments: resolvedPairs.map((r) => r.segment),
+    legs: resolvedPairs.map((r) => r.leg).filter((l): l is RouteLegResult => Boolean(l)),
+    routeError: null,
+  };
 }
 
 export function buildGoogleMapsTransitUrl(params: {

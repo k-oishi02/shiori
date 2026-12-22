@@ -34,7 +34,11 @@ import {
   SHIORI_PALE_MAP_STYLES,
 } from '../lib/googleMaps';
 import { saveAdminStudioPrefs } from '../lib/firestoreAdmin';
-import type { RoutePreviewPayload, TravelMode } from '../lib/googleRoutes';
+import type {
+  RoutePreviewPayload,
+  RouteSegmentDisplay,
+  TravelMode,
+} from '../lib/googleRoutes';
 import {
   fetchGooglePlaceDetails,
   formatDistanceLabel,
@@ -59,6 +63,7 @@ interface GoogleMapCanvasProps {
   suggestionPins: Array<{ suggestion: RoomSuggestion; point: GeoPoint }>;
   travelMode: TravelMode;
   routePath: Array<{ lat: number; lng: number }>;
+  routeSegments?: RouteSegmentDisplay[];
   routeLoading: boolean;
   routeError: string | null;
   previewRoute?: RoutePreviewPayload | null;
@@ -161,6 +166,7 @@ export function GoogleMapCanvas({
   suggestionPins,
   travelMode,
   routePath,
+  routeSegments,
   routeLoading,
   routeError,
   previewRoute,
@@ -191,6 +197,7 @@ export function GoogleMapCanvas({
   const suggestionOverlaysRef = useRef<PinOverlayHandle[]>([]);
   const routeCasingRef = useRef<google.maps.Polyline | null>(null);
   const routeLineRef = useRef<google.maps.Polyline | null>(null);
+  const segmentPolylinesRef = useRef<google.maps.Polyline[]>([]);
   const previewCasingRef = useRef<google.maps.Polyline | null>(null);
   const previewLineRef = useRef<google.maps.Polyline | null>(null);
   const previewStopsRef = useRef<PinOverlayHandle[]>([]);
@@ -440,6 +447,8 @@ export function GoogleMapCanvas({
       suggestionOverlaysRef.current = [];
       routeCasingRef.current?.setMap(null);
       routeLineRef.current?.setMap(null);
+      segmentPolylinesRef.current.forEach((p) => p.setMap(null));
+      segmentPolylinesRef.current = [];
       previewCasingRef.current?.setMap(null);
       previewCasingRef.current = null;
       previewLineRef.current?.setMap(null);
@@ -510,6 +519,244 @@ export function GoogleMapCanvas({
     routeLineRef.current?.setPath(activePath);
   }, [routePath, cards, geoByCardId, ready]);
 
+  // Render per-leg multi-modal polylines in AUTO mode (railroad ties, road, walk, ferry curve, flight arc)
+  useEffect(() => {
+    const map = mapRef.current;
+    const sdk = sdkRef.current;
+
+    segmentPolylinesRef.current.forEach((p) => p.setMap(null));
+    segmentPolylinesRef.current = [];
+
+    if (!map || !sdk || !ready) return;
+
+    const hasFocus = Boolean(previewFocusIdsRef.current && previewFocusIdsRef.current.size > 0);
+    const useSegments = travelMode === 'AUTO' && Boolean(routeSegments && routeSegments.length > 0);
+
+    if (!useSegments) {
+      routeCasingRef.current?.setVisible(!hasFocus);
+      routeLineRef.current?.setVisible(!hasFocus);
+      return;
+    }
+
+    routeCasingRef.current?.setVisible(false);
+    routeLineRef.current?.setVisible(false);
+
+    const visible = !hasFocus;
+    for (const seg of routeSegments || []) {
+      if (seg.path.length < 2) continue;
+      if (seg.transitMode === 'TRAIN') {
+        // Dark indigo rail bed + inner white railroad-tie dashes
+        segmentPolylinesRef.current.push(
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#4f46e5',
+            strokeOpacity: 0.92,
+            strokeWeight: 7,
+            zIndex: 5,
+            clickable: false,
+            visible,
+          }),
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#ffffff',
+            strokeOpacity: 0,
+            strokeWeight: 3,
+            zIndex: 6,
+            clickable: false,
+            visible,
+            icons: [
+              {
+                icon: {
+                  path: 'M 0,-1 0,1',
+                  strokeOpacity: 0.96,
+                  scale: 2.2,
+                  strokeColor: '#ffffff',
+                },
+                offset: '0',
+                repeat: '12px',
+              },
+            ],
+          })
+        );
+      } else if (seg.transitMode === 'DRIVE') {
+        segmentPolylinesRef.current.push(
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#ffffff',
+            strokeOpacity: 0.9,
+            strokeWeight: 8,
+            zIndex: 4,
+            clickable: false,
+            visible,
+          }),
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#10b981',
+            strokeOpacity: 0.94,
+            strokeWeight: 4.5,
+            zIndex: 5,
+            clickable: false,
+            visible,
+          })
+        );
+      } else if (seg.transitMode === 'BUS') {
+        segmentPolylinesRef.current.push(
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#ffffff',
+            strokeOpacity: 0.9,
+            strokeWeight: 8,
+            zIndex: 4,
+            clickable: false,
+            visible,
+          }),
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#f59e0b',
+            strokeOpacity: 0.94,
+            strokeWeight: 4.5,
+            zIndex: 5,
+            clickable: false,
+            visible,
+          })
+        );
+      } else if (seg.transitMode === 'WALK') {
+        segmentPolylinesRef.current.push(
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#64748b',
+            strokeOpacity: 0,
+            strokeWeight: 3,
+            zIndex: 5,
+            clickable: false,
+            visible,
+            icons: [
+              {
+                icon: {
+                  path: sdk.maps.SymbolPath.CIRCLE,
+                  fillColor: '#64748b',
+                  fillOpacity: 0.95,
+                  strokeColor: '#ffffff',
+                  strokeWeight: 1,
+                  scale: 2.2,
+                },
+                offset: '0',
+                repeat: '9px',
+              },
+            ],
+          })
+        );
+      } else if (seg.transitMode === 'FERRY') {
+        segmentPolylinesRef.current.push(
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#ffffff',
+            strokeOpacity: 0.88,
+            strokeWeight: 7,
+            zIndex: 4,
+            clickable: false,
+            visible,
+          }),
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#06b6d4',
+            strokeOpacity: 0,
+            strokeWeight: 3.5,
+            zIndex: 5,
+            clickable: false,
+            visible,
+            icons: [
+              {
+                icon: {
+                  path: 'M 0,-1 0,1',
+                  strokeOpacity: 0.96,
+                  scale: 3,
+                  strokeColor: '#06b6d4',
+                },
+                offset: '0',
+                repeat: '14px',
+              },
+            ],
+          })
+        );
+      } else if (seg.transitMode === 'AIRPLANE') {
+        segmentPolylinesRef.current.push(
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#ffffff',
+            strokeOpacity: 0.82,
+            strokeWeight: 7,
+            zIndex: 3,
+            clickable: false,
+            visible,
+          }),
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: '#0284c7',
+            strokeOpacity: 0,
+            strokeWeight: 3.5,
+            zIndex: 4,
+            clickable: false,
+            visible,
+            icons: [
+              {
+                icon: {
+                  path: 'M 0,-1 0,1',
+                  strokeOpacity: 0.95,
+                  scale: 3.2,
+                  strokeColor: '#0284c7',
+                },
+                offset: '0',
+                repeat: '18px',
+              },
+            ],
+          })
+        );
+      } else {
+        segmentPolylinesRef.current.push(
+          new sdk.maps.Polyline({
+            map,
+            path: seg.path,
+            strokeColor: atmosphere.routeColor,
+            strokeOpacity: 0,
+            strokeWeight: 3.5,
+            zIndex: 3,
+            clickable: false,
+            visible,
+            icons: [
+              {
+                icon: {
+                  path: 'M 0,-1 0,1',
+                  strokeOpacity: 0.9,
+                  scale: 2.8,
+                  strokeColor: atmosphere.routeColor,
+                },
+                offset: '0',
+                repeat: '14px',
+              },
+            ],
+          })
+        );
+      }
+    }
+
+    return () => {
+      segmentPolylinesRef.current.forEach((p) => p.setMap(null));
+      segmentPolylinesRef.current = [];
+    };
+  }, [routeSegments, travelMode, atmosphere.routeColor, ready]);
+
   // Render hovered/focused route candidate preview polyline, via-stop markers & focus mode
   useEffect(() => {
     const map = mapRef.current;
@@ -525,8 +772,10 @@ export function GoogleMapCanvas({
     const focusIds = previewRoute?.focusCardIds?.filter(Boolean) || [];
     const hasFocus = focusIds.length > 0;
     previewFocusIdsRef.current = hasFocus ? new Set(focusIds) : null;
-    routeCasingRef.current?.setVisible(!hasFocus);
-    routeLineRef.current?.setVisible(!hasFocus);
+    const usingAutoSegments = segmentPolylinesRef.current.length > 0;
+    routeCasingRef.current?.setVisible(!hasFocus && !usingAutoSegments);
+    routeLineRef.current?.setVisible(!hasFocus && !usingAutoSegments);
+    segmentPolylinesRef.current.forEach((p) => p.setVisible(!hasFocus));
     applyPinLayoutRef.current();
 
     if (!map || !sdk || !ready || !previewRoute) {
@@ -1128,9 +1377,9 @@ export function GoogleMapCanvas({
               )}
               {(
                 [
+                  { id: 'AUTO', label: '自動' },
                   { id: 'STRAIGHT', label: '直線' },
                   { id: 'DRIVE', label: '車' },
-                  { id: 'TRANSIT', label: '電車' },
                   { id: 'WALK', label: '徒歩' },
                 ] as const
               ).map((m) => (

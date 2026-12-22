@@ -48,9 +48,11 @@ import {
 } from '../lib/firestoreAdmin';
 import { getStoredGoogleMapsApiKey } from '../lib/googleMaps';
 import {
+  computeAutoMultiModalRoutes,
   computeDayRoutes,
   type RouteLegResult,
   type RoutePreviewPayload,
+  type RouteSegmentDisplay,
   type TravelMode,
 } from '../lib/googleRoutes';
 import { GoogleMapCanvas, type SearchPinItem } from './GoogleMapCanvas';
@@ -122,9 +124,10 @@ export function StudioWorkspace({
   const [expandedBeyondView, setExpandedBeyondView] = useState(false);
   const [lastSearchCenter, setLastSearchCenter] = useState<{ lat: number; lng: number } | null>(null);
 
-  // Google Routes (Maps JavaScript API Routes library) state
-  const [travelMode, setTravelMode] = useState<TravelMode>('STRAIGHT');
+  // Google Routes (Maps JavaScript API Routes library) & multi-modal AUTO mode state
+  const [travelMode, setTravelMode] = useState<TravelMode>('AUTO');
   const [routePath, setRoutePath] = useState<Array<{ lat: number; lng: number }>>([]);
+  const [routeSegments, setRouteSegments] = useState<RouteSegmentDisplay[]>([]);
   const [routeLegsByToCardId, setRouteLegsByToCardId] = useState<Record<string, RouteLegResult>>({});
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
@@ -238,25 +241,58 @@ export function StudioWorkspace({
     };
   }, [activeDayKey, googleReady, activeCards.map((c) => `${c.cardId}:${c.mapQuery || ''}:${c.mapUrl || ''}`).join('|')]);
 
-  // Compute real routes & travel times via Maps JS API Routes library
+  // Compute real routes & multi-modal per-leg paths
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
       if (travelMode === 'STRAIGHT') {
         setRouteLegsByToCardId({});
         setRoutePath([]);
+        setRouteSegments([]);
         setRouteError(null);
         setRouteLoading(false);
+        return;
+      }
+      if (travelMode === 'AUTO') {
+        const hasEnoughPoints = activeCards.filter((c) => Boolean(geoByCardId[c.cardId])).length >= 2;
+        if (!hasEnoughPoints) {
+          setRouteLegsByToCardId({});
+          setRoutePath([]);
+          setRouteSegments([]);
+          setRouteError(null);
+          setRouteLoading(false);
+          return;
+        }
+        setRouteLoading(true);
+        try {
+          const res = await computeAutoMultiModalRoutes({
+            cards: activeCards,
+            geoByCardId,
+          });
+          if (cancelled) return;
+          const byTo: Record<string, RouteLegResult> = {};
+          res.legs.forEach((leg) => {
+            byTo[leg.toCardId] = leg;
+          });
+          setRouteLegsByToCardId(byTo);
+          setRouteSegments(res.segments);
+          setRoutePath([]);
+          setRouteError(res.routeError);
+        } finally {
+          if (!cancelled) setRouteLoading(false);
+        }
         return;
       }
       if (!googleReady) {
         setRouteLegsByToCardId({});
         setRoutePath([]);
+        setRouteSegments([]);
         setRouteError(null);
         setRouteLoading(false);
         return;
       }
       setRouteLoading(true);
+      setRouteSegments([]);
       try {
         const res = await computeDayRoutes({
           cards: activeCards,
@@ -284,7 +320,12 @@ export function StudioWorkspace({
     travelMode,
     googleReady,
     activeDayKey,
-    activeCards.map((c) => `${c.cardId}:${geoByCardId[c.cardId]?.lat ?? ''},${geoByCardId[c.cardId]?.lng ?? ''}`).join('|'),
+    activeCards
+      .map(
+        (c) =>
+          `${c.cardId}:${c.transit?.mode || ''}:${geoByCardId[c.cardId]?.lat ?? ''},${geoByCardId[c.cardId]?.lng ?? ''}`
+      )
+      .join('|'),
   ]);
 
   // Subscribe to participant suggestions across active rooms of this trip
@@ -739,6 +780,7 @@ export function StudioWorkspace({
         suggestionPins={suggestionPins}
         travelMode={travelMode}
         routePath={routePath}
+        routeSegments={routeSegments}
         routeLoading={routeLoading}
         routeError={routeError}
         previewRoute={previewRoute}
