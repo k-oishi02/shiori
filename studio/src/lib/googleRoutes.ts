@@ -272,7 +272,11 @@ function writeRoutesCache(cache: Record<string, CachedLeg>): void {
   }
 }
 
-function legCacheKey(mode: TravelMode, o: GeoPoint, d: GeoPoint): string {
+function legCacheKey(
+  mode: TravelMode,
+  o: { lat: number; lng: number },
+  d: { lat: number; lng: number }
+): string {
   return `${mode}|${o.lat.toFixed(4)},${o.lng.toFixed(4)}|${d.lat.toFixed(4)},${d.lng.toFixed(4)}`;
 }
 
@@ -937,11 +941,11 @@ export async function computeAutoMultiModalRoutes(params: {
   }
 
   const fetchRoadLeg = async (
-    prev: { card: TripCard; pt: GeoPoint },
-    curr: { card: TripCard; pt: GeoPoint },
+    originPt: { lat: number; lng: number },
+    destPt: { lat: number; lng: number },
     roadMode: 'DRIVE' | 'WALK'
   ): Promise<{ path: Array<{ lat: number; lng: number }>; durationMinutes: number; distanceMeters: number }> => {
-    const key = legCacheKey(roadMode, prev.pt, curr.pt);
+    const key = legCacheKey(roadMode, originPt, destPt);
     const cached = cache[key];
     if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS && cached.path.length >= 2) {
       return {
@@ -953,8 +957,8 @@ export async function computeAutoMultiModalRoutes(params: {
 
     const fallback = {
       path: [
-        { lat: prev.pt.lat, lng: prev.pt.lng },
-        { lat: curr.pt.lat, lng: curr.pt.lng },
+        { lat: originPt.lat, lng: originPt.lng },
+        { lat: destPt.lat, lng: destPt.lng },
       ],
       durationMinutes: 0,
       distanceMeters: 0,
@@ -964,8 +968,8 @@ export async function computeAutoMultiModalRoutes(params: {
     try {
       if (computeRoutesFn) {
         const res = await computeRoutesFn({
-          origin: { lat: prev.pt.lat, lng: prev.pt.lng },
-          destination: { lat: curr.pt.lat, lng: curr.pt.lng },
+          origin: { lat: originPt.lat, lng: originPt.lng },
+          destination: { lat: destPt.lat, lng: destPt.lng },
           travelMode: gMode,
           fields: ['path', 'durationMillis', 'distanceMeters'],
         });
@@ -981,8 +985,8 @@ export async function computeAutoMultiModalRoutes(params: {
       } else if (DirectionsServiceCtor) {
         const directions = new DirectionsServiceCtor();
         const res = await directions.route({
-          origin: { lat: prev.pt.lat, lng: prev.pt.lng },
-          destination: { lat: curr.pt.lat, lng: curr.pt.lng },
+          origin: { lat: originPt.lat, lng: originPt.lng },
+          destination: { lat: destPt.lat, lng: destPt.lng },
           travelMode: gMode,
         });
         const primary = res?.routes?.[0];
@@ -1002,114 +1006,160 @@ export async function computeAutoMultiModalRoutes(params: {
   };
 
   const pairs = mapped.slice(1).map((curr, idx) => ({ prev: mapped[idx], curr, idx }));
-  const resolvedPairs: Array<{ segment: RouteSegmentDisplay; leg: RouteLegResult | null }> =
+  const resolvedPairs: Array<{ segments: RouteSegmentDisplay[]; leg: RouteLegResult | null }> =
     await Promise.all(
-      pairs.map(async ({ prev, curr, idx }): Promise<{ segment: RouteSegmentDisplay; leg: RouteLegResult | null }> => {
-      const mode: TransitMode | 'STRAIGHT' = curr.card.transit?.mode || 'STRAIGHT';
-      const id = `${prev.card.cardId}->${curr.card.cardId}-${idx}`;
-      if (mode === 'DRIVE' || mode === 'BUS') {
-        const road = await fetchRoadLeg(prev, curr, 'DRIVE');
+      pairs.map(async ({ prev, curr, idx }): Promise<{ segments: RouteSegmentDisplay[]; leg: RouteLegResult | null }> => {
+        const mode: TransitMode | 'STRAIGHT' = curr.card.transit?.mode || 'STRAIGHT';
+        const id = `${prev.card.cardId}->${curr.card.cardId}-${idx}`;
+        if (mode === 'DRIVE' || mode === 'BUS') {
+          const road = await fetchRoadLeg(prev.pt, curr.pt, 'DRIVE');
+          return {
+            segments: [
+              {
+                id,
+                fromCardId: prev.card.cardId,
+                toCardId: curr.card.cardId,
+                transitMode: mode,
+                path: road.path,
+              },
+            ],
+            leg:
+              road.durationMinutes > 0 || road.distanceMeters > 0
+                ? {
+                    fromCardId: prev.card.cardId,
+                    toCardId: curr.card.cardId,
+                    mode: 'DRIVE',
+                    durationMinutes: road.durationMinutes,
+                    distanceMeters: road.distanceMeters,
+                    path: road.path,
+                  }
+                : null,
+          };
+        }
+        if (mode === 'WALK') {
+          const walk = await fetchRoadLeg(prev.pt, curr.pt, 'WALK');
+          return {
+            segments: [
+              {
+                id,
+                fromCardId: prev.card.cardId,
+                toCardId: curr.card.cardId,
+                transitMode: 'WALK',
+                path: walk.path,
+              },
+            ],
+            leg:
+              walk.durationMinutes > 0 || walk.distanceMeters > 0
+                ? {
+                    fromCardId: prev.card.cardId,
+                    toCardId: curr.card.cardId,
+                    mode: 'WALK',
+                    durationMinutes: walk.durationMinutes,
+                    distanceMeters: walk.distanceMeters,
+                    path: walk.path,
+                  }
+                : null,
+          };
+        }
+        if (mode === 'TRAIN') {
+          const rail = await fetchOsmRailPath(prev.pt, curr.pt);
+          if (rail.isRealTrack) {
+            const [walkIn, walkOut] = await Promise.all([
+              rail.accessWalk ? fetchRoadLeg(rail.accessWalk[0], rail.accessWalk[1], 'WALK') : Promise.resolve(null),
+              rail.egressWalk ? fetchRoadLeg(rail.egressWalk[0], rail.egressWalk[1], 'WALK') : Promise.resolve(null),
+            ]);
+            const segments: RouteSegmentDisplay[] = [];
+            if (walkIn && walkIn.path.length >= 2) {
+              segments.push({
+                id: `${id}-walk-in`,
+                fromCardId: prev.card.cardId,
+                toCardId: curr.card.cardId,
+                transitMode: 'WALK',
+                path: walkIn.path,
+              });
+            }
+            segments.push({
+              id: `${id}-rail`,
+              fromCardId: prev.card.cardId,
+              toCardId: curr.card.cardId,
+              transitMode: 'TRAIN',
+              path: rail.railPath,
+              isRealTrack: true,
+            });
+            if (walkOut && walkOut.path.length >= 2) {
+              segments.push({
+                id: `${id}-walk-out`,
+                fromCardId: prev.card.cardId,
+                toCardId: curr.card.cardId,
+                transitMode: 'WALK',
+                path: walkOut.path,
+              });
+            }
+            return { segments, leg: null };
+          }
+          return {
+            segments: [
+              {
+                id,
+                fromCardId: prev.card.cardId,
+                toCardId: curr.card.cardId,
+                transitMode: 'TRAIN',
+                path: rail.railPath,
+                isRealTrack: false,
+              },
+            ],
+            leg: null,
+          };
+        }
+        if (mode === 'AIRPLANE') {
+          return {
+            segments: [
+              {
+                id,
+                fromCardId: prev.card.cardId,
+                toCardId: curr.card.cardId,
+                transitMode: 'AIRPLANE',
+                path: buildFlightArcPath(prev.pt, curr.pt),
+              },
+            ],
+            leg: null,
+          };
+        }
+        if (mode === 'FERRY') {
+          return {
+            segments: [
+              {
+                id,
+                fromCardId: prev.card.cardId,
+                toCardId: curr.card.cardId,
+                transitMode: 'FERRY',
+                path: buildFerryCurvePath(prev.pt, curr.pt),
+              },
+            ],
+            leg: null,
+          };
+        }
         return {
-          segment: {
-            id,
-            fromCardId: prev.card.cardId,
-            toCardId: curr.card.cardId,
-            transitMode: mode,
-            path: road.path,
-          } satisfies RouteSegmentDisplay,
-          leg:
-            road.durationMinutes > 0 || road.distanceMeters > 0
-              ? ({
-                  fromCardId: prev.card.cardId,
-                  toCardId: curr.card.cardId,
-                  mode: 'DRIVE',
-                  durationMinutes: road.durationMinutes,
-                  distanceMeters: road.distanceMeters,
-                  path: road.path,
-                } satisfies RouteLegResult)
-              : null,
-        };
-      }
-      if (mode === 'WALK') {
-        const walk = await fetchRoadLeg(prev, curr, 'WALK');
-        return {
-          segment: {
-            id,
-            fromCardId: prev.card.cardId,
-            toCardId: curr.card.cardId,
-            transitMode: 'WALK',
-            path: walk.path,
-          } satisfies RouteSegmentDisplay,
-          leg:
-            walk.durationMinutes > 0 || walk.distanceMeters > 0
-              ? ({
-                  fromCardId: prev.card.cardId,
-                  toCardId: curr.card.cardId,
-                  mode: 'WALK',
-                  durationMinutes: walk.durationMinutes,
-                  distanceMeters: walk.distanceMeters,
-                  path: walk.path,
-                } satisfies RouteLegResult)
-              : null,
-        };
-      }
-      if (mode === 'TRAIN') {
-        const rail = await fetchOsmRailPath(prev.pt, curr.pt);
-        return {
-          segment: {
-            id,
-            fromCardId: prev.card.cardId,
-            toCardId: curr.card.cardId,
-            transitMode: 'TRAIN',
-            path: rail.path,
-            isRealTrack: rail.isRealTrack,
-          } satisfies RouteSegmentDisplay,
-          leg: null,
-        };
-      }
-      if (mode === 'AIRPLANE') {
-        return {
-          segment: {
-            id,
-            fromCardId: prev.card.cardId,
-            toCardId: curr.card.cardId,
-            transitMode: 'AIRPLANE',
-            path: buildFlightArcPath(prev.pt, curr.pt),
-          } satisfies RouteSegmentDisplay,
-          leg: null,
-        };
-      }
-      if (mode === 'FERRY') {
-        return {
-          segment: {
-            id,
-            fromCardId: prev.card.cardId,
-            toCardId: curr.card.cardId,
-            transitMode: 'FERRY',
-            path: buildFerryCurvePath(prev.pt, curr.pt),
-          } satisfies RouteSegmentDisplay,
-          leg: null,
-        };
-      }
-      return {
-        segment: {
-          id,
-          fromCardId: prev.card.cardId,
-          toCardId: curr.card.cardId,
-          transitMode: 'STRAIGHT',
-          path: [
-            { lat: prev.pt.lat, lng: prev.pt.lng },
-            { lat: curr.pt.lat, lng: curr.pt.lng },
+          segments: [
+            {
+              id,
+              fromCardId: prev.card.cardId,
+              toCardId: curr.card.cardId,
+              transitMode: 'STRAIGHT',
+              path: [
+                { lat: prev.pt.lat, lng: prev.pt.lng },
+                { lat: curr.pt.lat, lng: curr.pt.lng },
+              ],
+            },
           ],
-        } satisfies RouteSegmentDisplay,
-        leg: null,
-      };
-    })
-  );
+          leg: null,
+        };
+      })
+    );
 
   if (cacheDirty) writeRoutesCache(cache);
   return {
-    segments: resolvedPairs.map((r) => r.segment),
+    segments: resolvedPairs.flatMap((r) => r.segments),
     legs: resolvedPairs.map((r) => r.leg).filter((l): l is RouteLegResult => Boolean(l)),
     routeError: null,
   };

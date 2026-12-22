@@ -11,12 +11,19 @@ export interface OverpassWayElement {
   tags?: Record<string, string>;
 }
 
+export interface OsmRailResult {
+  railPath: LatLngPoint[];
+  accessWalk?: [LatLngPoint, LatLngPoint];
+  egressWalk?: [LatLngPoint, LatLngPoint];
+  isRealTrack: boolean;
+}
+
 interface OsmRailCacheEntry {
   path: LatLngPoint[];
   savedAt: number;
 }
 
-const OSM_RAIL_CACHE_KEY = 'shiori-osm-rail-cache-v1';
+const OSM_RAIL_CACHE_KEY = 'shiori-osm-rail-cache-v2';
 const OSM_RAIL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const OSM_RAIL_MAX_CACHE_ENTRIES = 60;
 const MAX_STATION_SNAP_METERS = 1800;
@@ -252,12 +259,7 @@ export function findRailPathFromOverpassElements(
   }
 
   if (startNode === endNode) {
-    const c = nodeCoords.get(startNode)!;
-    const pts: LatLngPoint[] = [];
-    if (startDist > 60) pts.push({ lat: origin.lat, lng: origin.lng });
-    pts.push(c);
-    if (endDist > 60) pts.push({ lat: destination.lat, lng: destination.lng });
-    return pts.length >= 2 ? pts : null;
+    return null;
   }
 
   // Dijkstra's shortest path across railway graph
@@ -305,13 +307,6 @@ export function findRailPathFromOverpassElements(
   }
   simplified.push(rawNodes[rawNodes.length - 1]);
 
-  if (haversineMeters(origin, simplified[0]) > 60) {
-    simplified.unshift({ lat: origin.lat, lng: origin.lng });
-  }
-  if (haversineMeters(simplified[simplified.length - 1], destination) > 60) {
-    simplified.push({ lat: destination.lat, lng: destination.lng });
-  }
-
   return simplified.length >= 2 ? simplified : null;
 }
 
@@ -340,12 +335,35 @@ function railCacheKey(a: LatLngPoint, b: LatLngPoint): string {
   return `${a.lat.toFixed(4)},${a.lng.toFixed(4)}|${b.lat.toFixed(4)},${b.lng.toFixed(4)}`;
 }
 
+function buildRailResultWithWalks(
+  origin: LatLngPoint,
+  destination: LatLngPoint,
+  railPath: LatLngPoint[]
+): OsmRailResult {
+  const firstRail = railPath[0];
+  const lastRail = railPath[railPath.length - 1];
+  const accessWalk: [LatLngPoint, LatLngPoint] | undefined =
+    haversineMeters(origin, firstRail) > 60
+      ? [{ lat: origin.lat, lng: origin.lng }, { lat: firstRail.lat, lng: firstRail.lng }]
+      : undefined;
+  const egressWalk: [LatLngPoint, LatLngPoint] | undefined =
+    haversineMeters(lastRail, destination) > 60
+      ? [{ lat: lastRail.lat, lng: lastRail.lng }, { lat: destination.lat, lng: destination.lng }]
+      : undefined;
+  return {
+    railPath,
+    ...(accessWalk ? { accessWalk } : {}),
+    ...(egressWalk ? { egressWalk } : {}),
+    isRealTrack: true,
+  };
+}
+
 export async function fetchOsmRailPath(
   origin: LatLngPoint,
   destination: LatLngPoint
-): Promise<{ path: LatLngPoint[]; isRealTrack: boolean }> {
-  const straightFallback = {
-    path: [
+): Promise<OsmRailResult> {
+  const straightFallback: OsmRailResult = {
+    railPath: [
       { lat: origin.lat, lng: origin.lng },
       { lat: destination.lat, lng: destination.lng },
     ],
@@ -361,7 +379,7 @@ export async function fetchOsmRailPath(
   const cache = readOsmRailCache();
   const cached = cache[key];
   if (cached && Date.now() - cached.savedAt < OSM_RAIL_CACHE_TTL_MS && cached.path.length >= 2) {
-    return { path: cached.path, isRealTrack: true };
+    return buildRailResultWithWalks(origin, destination, cached.path);
   }
 
   const chordDeg = Math.hypot(destination.lat - origin.lat, destination.lng - origin.lng);
@@ -393,7 +411,7 @@ export async function fetchOsmRailPath(
       if (railPath && railPath.length >= 2) {
         cache[key] = { path: railPath, savedAt: Date.now() };
         writeOsmRailCache(cache);
-        return { path: railPath, isRealTrack: true };
+        return buildRailResultWithWalks(origin, destination, railPath);
       }
     } catch {
       // try next mirror or fall back gracefully

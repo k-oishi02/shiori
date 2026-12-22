@@ -89,9 +89,12 @@ describe('multiModalRoutes helpers', () => {
     expect(tooFar).toBeNull();
   });
 
-  it('fetchOsmRailPath queries Overpass, caches in localStorage, and falls back gracefully on failure', async () => {
-    const origin = { lat: 35.4658, lng: 139.6223 };
-    const dest = { lat: 35.4578, lng: 139.632 };
+  it('fetchOsmRailPath splits walk access/egress from railPath, caches in localStorage, and falls back gracefully', async () => {
+    const stationOrigin = { lat: 35.4658, lng: 139.6223 };
+    const stationDest = { lat: 35.4578, lng: 139.632 };
+    // Spots ~300m away from the railway tracks
+    const spotOrigin = { lat: 35.4685, lng: 139.6223 };
+    const spotDest = { lat: 35.4551, lng: 139.632 };
 
     const fetchMock = vi.fn().mockResolvedValueOnce({
       ok: true,
@@ -103,9 +106,9 @@ describe('multiModalRoutes helpers', () => {
             id: 1,
             nodes: [1, 2, 3],
             geometry: [
-              { lat: 35.4658, lon: 139.6223 },
+              { lat: stationOrigin.lat, lon: stationOrigin.lng },
               { lat: 35.462, lon: 139.627 },
-              { lat: 35.4578, lon: 139.632 },
+              { lat: stationDest.lat, lon: stationDest.lng },
             ],
           },
         ],
@@ -113,14 +116,22 @@ describe('multiModalRoutes helpers', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const r1 = await fetchOsmRailPath(origin, dest);
+    const r1 = await fetchOsmRailPath(spotOrigin, spotDest);
     expect(r1.isRealTrack).toBe(true);
-    expect(r1.path.length).toBeGreaterThanOrEqual(3);
+    // railPath contains strictly the railway track nodes
+    expect(r1.railPath).toHaveLength(3);
+    expect(r1.railPath[0]).toEqual(stationOrigin);
+    expect(r1.railPath[r1.railPath.length - 1]).toEqual(stationDest);
+    // walk approaches are returned separately
+    expect(r1.accessWalk).toEqual([spotOrigin, stationOrigin]);
+    expect(r1.egressWalk).toEqual([stationDest, spotDest]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Second call uses localStorage cache
-    const r2 = await fetchOsmRailPath(origin, dest);
+    const r2 = await fetchOsmRailPath(spotOrigin, spotDest);
     expect(r2.isRealTrack).toBe(true);
+    expect(r2.accessWalk).toEqual([spotOrigin, stationOrigin]);
+    expect(r2.egressWalk).toEqual([stationDest, spotDest]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Failure on new leg falls back to straight segment gracefully
@@ -130,6 +141,8 @@ describe('multiModalRoutes helpers', () => {
       { lat: 35.4658, lng: 139.6223 }
     );
     expect(r3.isRealTrack).toBe(false);
-    expect(r3.path).toHaveLength(2);
+    expect(r3.railPath).toHaveLength(2);
+    expect(r3.accessWalk).toBeUndefined();
+    expect(r3.egressWalk).toBeUndefined();
   });
 });
