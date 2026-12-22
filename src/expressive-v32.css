@@ -2365,6 +2365,27 @@
     margin-top: 2px;
   }
 
+  /* Compact 1-line everyday unbooked transit bar (mode, duration, gate, via) */
+  .v2-transit-slim {
+    padding: 7px 12px;
+    gap: 4px 10px;
+    border-radius: 10px;
+    font-size: .72rem;
+    line-height: 1.35;
+  }
+  .v2-transit-slim-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 700;
+    color: var(--sh-ink);
+  }
+  .v2-transit-slim-item {
+    color: var(--sh-muted);
+    font-size: .69rem;
+    font-weight: 500;
+  }
+
   /* Boarding-pass / Ticket Style Transit Leg Connector */
   .v2-transit-ticket {
     --transit-accent: var(--sh-accent);

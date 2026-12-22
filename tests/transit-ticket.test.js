@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanCard, cleanTransit, migrateTripToV2, renderTransitTicketHtml, resolveCarrierAppLink } from '../src/trip-v2-core.js';
+import { cleanCard, cleanTransit, isFixedTransitTicket, migrateTripToV2, renderTransitTicketHtml, resolveCarrierAppLink } from '../src/trip-v2-core.js';
 import { validateTripInput } from '../src/draft-validation.js';
 import { escapeHtml } from '../src/viewer-ui.js';
 
@@ -250,5 +250,52 @@ describe('Between-spot Transit Ticket (TRAIN / AIRPLANE / BUS / FERRY)', () => {
     assert.match(html, /番号コピー/);
     assert.match(html, /チケット・予約確認/);
     assert.match(html, /ANAアプリ/);
+  });
+
+  it('renders unbooked everyday transit as a compact 1-line bar (mode, duration, gate, via) and reserves tickets for fixed bookings', () => {
+    const everydayBus = {
+      mode: 'BUS',
+      carrier: '函館帝産バス',
+      serviceName: '空港シャトルバス',
+      departure: '函館空港',
+      arrival: '五稜郭タワー',
+      gate: '3番のりば',
+      note: '約500円 / 直通 / 経由: 五稜郭',
+      bookingStatus: 'none',
+    };
+    assert.equal(isFixedTransitTicket(everydayBus), false);
+    const busHtml = renderTransitTicketHtml({ transit: everydayBus }, 1, 25, '09:55までに出発', '', escapeHtml);
+    assert.match(busHtml, /class="v2-travel-hint v2-transit-slim"/);
+    assert.doesNotMatch(busHtml, /v2-transit-ticket/);
+    assert.doesNotMatch(busHtml, /v2-transit-route/);
+    assert.match(busHtml, /バス/);
+    assert.match(busHtml, /約25分/);
+    assert.match(busHtml, /3番のりば/);
+    assert.match(busHtml, /経由: 五稜郭/);
+    assert.doesNotMatch(busHtml, /空港シャトルバス/);
+    assert.doesNotMatch(busHtml, /約500円/);
+    assert.doesNotMatch(busHtml, /までに出発/);
+
+    const driveHtml = renderTransitTicketHtml({ transit: { mode: 'DRIVE' } }, 2, 19, '11:31までに出発', '', escapeHtml);
+    assert.match(driveHtml, /v2-transit-slim/);
+    assert.match(driveHtml, /data-transit-mode="DRIVE"/);
+    assert.match(driveHtml, /車/);
+    assert.match(driveHtml, /約19分/);
+    assert.doesNotMatch(driveHtml, /までに出発/);
+
+    const walkHtml = renderTransitTicketHtml({ transit: { mode: 'WALK' } }, 3, 12, '13:05までに出発', '', escapeHtml);
+    assert.match(walkHtml, /v2-transit-slim/);
+    assert.match(walkHtml, /data-transit-mode="WALK"/);
+    assert.match(walkHtml, /徒歩/);
+    assert.match(walkHtml, /約12分/);
+
+    const bookedBus = { ...everydayBus, bookingStatus: 'booked', departureTime: '10:00', arrivalTime: '10:25' };
+    assert.equal(isFixedTransitTicket(bookedBus), true);
+    const bookedHtml = renderTransitTicketHtml({ transit: bookedBus }, 1, 25, '09:55までに出発', '', escapeHtml);
+    assert.match(bookedHtml, /v2-transit-ticket/);
+    assert.doesNotMatch(bookedHtml, /v2-transit-slim/);
+    assert.match(bookedHtml, /予約済/);
+    assert.match(bookedHtml, /10:00/);
+    assert.doesNotMatch(bookedHtml, /までに出発/);
   });
 });

@@ -86,12 +86,12 @@ function cleanReservation(value) {
 const VALID_TRANSIT_MODES = new Set(['TRAIN', 'AIRPLANE', 'BUS', 'FERRY', 'DRIVE', 'WALK']);
 const TRANSIT_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TRANSIT_TICKET_META = Object.freeze({
-  TRAIN: Object.freeze({ icon: '🚆', label: 'TRAIN', gate: 'ホーム', arrivalGate: '到着出口', seat: '号車・座席' }),
-  AIRPLANE: Object.freeze({ icon: '✈', label: 'AIRPLANE', gate: '出発ターミナル', arrivalGate: '到着ターミナル', seat: '座席' }),
-  BUS: Object.freeze({ icon: '🚌', label: 'BUS', gate: 'のりば', arrivalGate: '降車場所', seat: '座席' }),
-  FERRY: Object.freeze({ icon: '⛴', label: 'FERRY', gate: 'ターミナル/桟橋', arrivalGate: '到着桟橋', seat: '船室・席' }),
-  DRIVE: Object.freeze({ icon: '🚗', label: 'DRIVE', gate: '駐車場/IC', arrivalGate: '到着駐車場', seat: '車両・同乗' }),
-  WALK: Object.freeze({ icon: '🚶', label: 'WALK', gate: '出口/目印', arrivalGate: '到着目印', seat: '備考' })
+  TRAIN: Object.freeze({ icon: '🚆', label: 'TRAIN', slimLabel: '電車', gate: 'ホーム', arrivalGate: '到着出口', seat: '号車・座席' }),
+  AIRPLANE: Object.freeze({ icon: '✈', label: 'AIRPLANE', slimLabel: '飛行機', gate: '出発ターミナル', arrivalGate: '到着ターミナル', seat: '座席' }),
+  BUS: Object.freeze({ icon: '🚌', label: 'BUS', slimLabel: 'バス', gate: 'のりば', arrivalGate: '降車場所', seat: '座席' }),
+  FERRY: Object.freeze({ icon: '⛴', label: 'FERRY', slimLabel: '船', gate: 'ターミナル/桟橋', arrivalGate: '到着桟橋', seat: '船室・席' }),
+  DRIVE: Object.freeze({ icon: '🚗', label: 'DRIVE', slimLabel: '車', gate: '駐車場/IC', arrivalGate: '到着駐車場', seat: '車両・同乗' }),
+  WALK: Object.freeze({ icon: '🚶', label: 'WALK', slimLabel: '徒歩', gate: '出口/目印', arrivalGate: '到着目印', seat: '備考' })
 });
 
 function defaultEscapeHtml(value) {
@@ -172,6 +172,21 @@ if (typeof window !== 'undefined') {
   window.shioriCopyText = copyTransitText;
 }
 
+export function isFixedTransitTicket(transit) {
+  if (!transit || typeof transit !== 'object') return false;
+  if (transit.mode === 'AIRPLANE' || transit.mode === 'FERRY') return true;
+  const bStatus = transit.bookingStatus || (transit.bookingRef ? 'booked' : 'none');
+  if (bStatus === 'required' || bStatus === 'booked') return true;
+  return Boolean(transit.bookingRef || transit.bookingUrl || transit.departureTime || transit.arrivalTime);
+}
+
+function extractViaFromTransit(routeHint, note) {
+  const explicit = string(routeHint, 160);
+  if (explicit) return explicit;
+  const m = String(note || '').match(/経由[:：]\s*([^/／\n]+)/);
+  return m && m[1] ? m[1].trim().slice(0, 60) : '';
+}
+
 export function renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, routeHint, escapeHtml = defaultEscapeHtml) {
   const esc = typeof escapeHtml === 'function' ? escapeHtml : defaultEscapeHtml;
   const transit = cleanTransit(card?.transit);
@@ -182,6 +197,16 @@ export function renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, ro
       : '';
   }
   const meta = TRANSIT_TICKET_META[transit.mode];
+  if (!isFixedTransitTicket(transit)) {
+    const viaText = extractViaFromTransit(routeHint, transit.note);
+    const slimParts = [
+      `<span class="v2-transit-slim-mode">${meta.icon} ${esc(meta.slimLabel || meta.label)}</span>`,
+      travelMin ? `<strong>約${travelMin}分</strong>` : '',
+      transit.gate ? `<span class="v2-transit-slim-item">${esc(transit.gate)}</span>` : '',
+      viaText ? `<span class="v2-transit-slim-item">経由: ${esc(viaText)}</span>` : ''
+    ].filter(Boolean).join('');
+    return `<div class="v2-travel-hint v2-transit-slim" data-transit-mode="${transit.mode}">${slimParts}</div>`;
+  }
   const serviceLine = [transit.carrier, transit.serviceName].filter(Boolean).join(' ');
   const bStatus = transit.bookingStatus || (transit.bookingRef ? 'booked' : 'none');
   const bookingBadgeHtml = bStatus === 'required' || bStatus === 'booked'
@@ -189,7 +214,7 @@ export function renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, ro
     : '';
   const durParts = [];
   if (travelMin) durParts.push(`約${travelMin}分`);
-  if (depLabel) durParts.push(depLabel);
+  if (depLabel && !transit.departureTime && !transit.arrivalTime) durParts.push(depLabel);
   const durHtml = durParts.length ? `<span class="v2-transit-duration">${esc(durParts.join(' · '))}</span>` : '';
   const hasRoute = Boolean(transit.departure || transit.arrival || transit.departureTime || transit.arrivalTime);
   const routeHtml = hasRoute ? `<div class="v2-transit-route"><div class="v2-transit-leg is-dep">${transit.departureTime ? `<span class="v2-transit-time">${esc(transit.departureTime)}</span>` : ''}<span class="v2-transit-place">${esc(transit.departure || '出発')}</span></div><div class="v2-transit-arrow" aria-hidden="true"><span class="v2-transit-line"></span><span>${meta.icon}</span><span class="v2-transit-line"></span><span>→</span></div><div class="v2-transit-leg is-arr">${transit.arrivalTime ? `<span class="v2-transit-time">${esc(transit.arrivalTime)}</span>` : ''}<span class="v2-transit-place">${esc(transit.arrival || '到着')}</span></div></div>` : '';
