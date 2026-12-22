@@ -1077,7 +1077,7 @@ export function TransitLegConnector({
       {index > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <Clock className="h-3 w-3 shrink-0 text-slate-300" />
-          <label className="inline-flex items-center gap-1 rounded-full bg-slate-100/90 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200/70">
+          <label className="inline-flex items-center gap-0.5 rounded-full bg-slate-100/90 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200/70">
             <span>移動</span>
             <input
               type="number"
@@ -1090,7 +1090,7 @@ export function TransitLegConnector({
                 const raw = e.target.value;
                 onChangeTravel(raw === '' ? undefined : Math.max(0, Math.min(1440, Number(raw))));
               }}
-              className="w-9 bg-transparent text-center font-semibold text-slate-700 focus:outline-none"
+              className="tabular-time w-7 bg-transparent text-center font-semibold text-slate-700 [appearance:textfield] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
             <span>分</span>
           </label>

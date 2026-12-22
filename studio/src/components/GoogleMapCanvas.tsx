@@ -212,6 +212,7 @@ export function GoogleMapCanvas({
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [promptDismissed, setPromptDismissed] = useState(false);
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [mapStyle, setMapStyle] = useState<MapStyleMode>(
     () => session.studioPrefs?.mapStyle || 'pale'
@@ -314,6 +315,12 @@ export function GoogleMapCanvas({
       onGoogleReadyChange(false);
     });
   }, [onGoogleReadyChange]);
+
+  useEffect(() => {
+    if (errorText) {
+      setPromptDismissed(false);
+    }
+  }, [errorText]);
 
   // Load Google Maps SDK & initialize map
   useEffect(() => {
@@ -1074,6 +1081,7 @@ export function GoogleMapCanvas({
     setApiKey('');
     setReady(false);
     setErrorText(null);
+    setPromptDismissed(false);
     setKeyModalOpen(false);
     setSyncedWithCloud(false);
     if (session.mode === 'cloud') {
@@ -1096,20 +1104,31 @@ export function GoogleMapCanvas({
       <div ref={containerRef} className="h-full w-full" />
 
       {/* API Key Setup Overlay when no key or auth failure */}
-      {(!apiKey || errorText) && (
-        <div className="fixed inset-0 z-10 flex items-center justify-center p-6 md:pl-[400px]">
+      {(!apiKey || errorText) && !promptDismissed && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[2px] lg:pointer-events-none lg:z-10 lg:bg-transparent lg:p-6 lg:pl-[404px] lg:backdrop-blur-none">
           <form
             onSubmit={handleSaveKey}
-            className="glass-panel-strong w-full max-w-[440px] rounded-[28px] p-7 text-slate-900 animate-popover-in"
+            className="glass-panel-strong pointer-events-auto w-full max-w-[440px] rounded-[28px] p-7 text-slate-900 animate-popover-in"
           >
-            <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#6e7be2] text-white shadow-sm">
-                <KeyRound className="h-5 w-5" />
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#6e7be2] text-white shadow-sm">
+                  <KeyRound className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold">Google Maps API キーを設定</h2>
+                  <p className="text-xs text-slate-500">キーはブラウザ内にのみ安全に保存されます</p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-base font-extrabold">Google Maps API キーを設定</h2>
-                <p className="text-xs text-slate-500">キーはブラウザ内にのみ安全に保存されます</p>
-              </div>
+              <button
+                type="button"
+                onClick={() => setPromptDismissed(true)}
+                className="rounded-xl p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                aria-label="あとで設定する"
+                title="あとで設定する（右下のAPIキーからいつでも開けます）"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
             {errorText && (

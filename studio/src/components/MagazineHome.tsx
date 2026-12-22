@@ -145,8 +145,8 @@ export function MagazineHome({
 
       {/* Sticky Editorial Glass Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/82 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-3.5">
+          <div className="flex min-w-0 shrink-0 items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#6e7be2] text-white shadow-[0_6px_18px_rgba(110,123,226,0.28)]">
               <Sparkles className="h-5 w-5" />
             </div>
@@ -167,8 +167,8 @@ export function MagazineHome({
             </div>
           </div>
 
-          <div className="flex flex-1 items-center justify-end gap-2.5">
-            <div className="relative hidden w-64 sm:block">
+          <div className="flex shrink-0 items-center justify-end gap-2.5">
+            <div className="relative hidden w-52 lg:block xl:w-64">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="search"
@@ -222,6 +222,16 @@ export function MagazineHome({
 
       {/* Main Gallery */}
       <main className="mx-auto max-w-7xl px-6 py-8">
+        <div className="relative mb-4 lg:hidden">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="タイトル・日程で検索…"
+            className="h-10 w-full rounded-full bg-white pr-3.5 pl-9 text-sm text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200/80 transition focus:ring-2 focus:ring-slate-900 focus:outline-none"
+          />
+        </div>
         <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-2">
             {(
