@@ -5,6 +5,7 @@ import {
   buildFlightArcPath,
   fetchOsmRailPath,
   findRailPathFromOverpassElements,
+  type OverpassElement,
   type OverpassWayElement,
 } from '../multiModalRoutes';
 
@@ -84,9 +85,152 @@ describe('multiModalRoutes helpers', () => {
     expect(railPath!.some((p) => Math.abs(p.lat - 35.4618) < 0.0005)).toBe(true);
     expect(railPath!.some((p) => Math.abs(p.lat - 35.475) < 0.001)).toBe(false);
 
-    // Stations > 1.8km away return null
+    // Stations > 3.0km away return null
     const tooFar = findRailPathFromOverpassElements(ways, { lat: 36.0, lng: 140.0 }, dest);
     expect(tooFar).toBeNull();
+  });
+
+  it('bridges disconnected parallel or transfer railway components within 250m', () => {
+    // Disjoint JR line and Subway line meeting ~80m apart at a transfer station
+    const elements: OverpassElement[] = [
+      {
+        type: 'way',
+        id: 101,
+        nodes: [1, 2, 3],
+        geometry: [
+          { lat: 35.47, lon: 139.62 },
+          { lat: 35.4658, lon: 139.6223 },
+          { lat: 35.462, lon: 139.624 },
+        ],
+      },
+      {
+        type: 'way',
+        id: 202,
+        nodes: [11, 12, 13],
+        geometry: [
+          { lat: 35.4658, lon: 139.6231 }, // ~73m east of node 2
+          { lat: 35.461, lon: 139.628 },
+          { lat: 35.457, lon: 139.633 },
+        ],
+      },
+    ];
+
+    const path = findRailPathFromOverpassElements(
+      elements,
+      { lat: 35.47, lng: 139.62 },
+      { lat: 35.457, lng: 139.633 }
+    );
+    expect(path).not.toBeNull();
+    expect(path![0]).toEqual({ lat: 35.47, lng: 139.62 });
+    expect(path![path!.length - 1]).toEqual({ lat: 35.457, lng: 139.633 });
+    expect(path!.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('snaps endpoint to the nearest railway=station node instead of a closer tunnel segment', async () => {
+    // Railway runs past origin (~20m away), while the actual station node is ~220m north
+    const tunnelNode = { lat: 35.46, lon: 139.62 };
+    const stationTrackNode = { lat: 35.462, lon: 139.62 };
+    const destStationNode = { lat: 35.47, lon: 139.62 };
+
+    const elements: OverpassElement[] = [
+      {
+        type: 'way',
+        id: 1,
+        nodes: [1, 2, 3],
+        geometry: [tunnelNode, stationTrackNode, destStationNode],
+      },
+      {
+        type: 'node',
+        id: 500,
+        lat: 35.462,
+        lon: 139.6202,
+        tags: { railway: 'station', name: 'テスト駅' },
+      },
+      {
+        type: 'node',
+        id: 501,
+        lat: 35.47,
+        lon: 139.6201,
+        tags: { railway: 'station', name: '到着駅' },
+      },
+    ];
+
+    const originSpot = { lat: 35.46, lng: 139.6202 }; // ~18m from tunnel, ~222m from station
+    const destSpot = { lat: 35.47, lng: 139.62 };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ elements }),
+      })
+    );
+
+    const res = await fetchOsmRailPath(originSpot, destSpot);
+    expect(res.isRealTrack).toBe(true);
+    expect(res.railPath[0]).toEqual({ lat: stationTrackNode.lat, lng: stationTrackNode.lon });
+    expect(res.accessWalk).toEqual([
+      originSpot,
+      { lat: stationTrackNode.lat, lng: stationTrackNode.lon },
+    ]);
+  });
+
+  it('splits accessWalk and egressWalk when distance from snapped rail node is between 35m and 60m', async () => {
+    const railStart = { lat: 35.4658, lon: 139.6223 };
+    const railEnd = { lat: 35.4578, lon: 139.632 };
+    // ~45m north of railStart (~0.000405 deg lat) and ~45m south of railEnd
+    const spotOrigin = { lat: 35.4658 + 0.000405, lng: 139.6223 };
+    const spotDest = { lat: 35.4578 - 0.000405, lng: 139.632 };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          elements: [
+            {
+              type: 'way',
+              id: 1,
+              nodes: [1, 2],
+              geometry: [railStart, railEnd],
+            },
+          ],
+        }),
+      })
+    );
+
+    const res = await fetchOsmRailPath(spotOrigin, spotDest);
+    expect(res.isRealTrack).toBe(true);
+    expect(res.accessWalk).toEqual([spotOrigin, { lat: railStart.lat, lng: railStart.lon }]);
+    expect(res.egressWalk).toEqual([{ lat: railEnd.lat, lng: railEnd.lon }, spotDest]);
+  });
+
+  it('serializes distinct Overpass fetches so at most one request is in-flight at a time', async () => {
+    let active = 0;
+    let maxActive = 0;
+
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      active -= 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ elements: [] }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await Promise.all([
+      fetchOsmRailPath({ lat: 35.4658, lng: 139.6223 }, { lat: 35.4578, lng: 139.632 }),
+      fetchOsmRailPath({ lat: 35.354, lng: 139.5313 }, { lat: 35.4437, lng: 139.638 }),
+    ]);
+
+    expect(maxActive).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(4); // 2 legs x 2 mirrors, strictly serialized
   });
 
   it('fetchOsmRailPath splits walk access/egress from railPath, caches in localStorage, and falls back gracefully', async () => {

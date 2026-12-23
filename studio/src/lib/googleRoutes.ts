@@ -1068,6 +1068,25 @@ export async function computeAutoMultiModalRoutes(params: {
               rail.accessWalk ? fetchRoadLeg(rail.accessWalk[0], rail.accessWalk[1], 'WALK') : Promise.resolve(null),
               rail.egressWalk ? fetchRoadLeg(rail.egressWalk[0], rail.egressWalk[1], 'WALK') : Promise.resolve(null),
             ]);
+            const stitchWalkPath = (
+              raw: Array<{ lat: number; lng: number }>,
+              startAnchor: { lat: number; lng: number },
+              endAnchor: { lat: number; lng: number }
+            ) => {
+              const approxDistM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
+                Math.hypot(
+                  (a.lat - b.lat) * 111000,
+                  (a.lng - b.lng) * 111000 * Math.cos((a.lat * Math.PI) / 180)
+                );
+              const stitched = raw.slice();
+              if (approxDistM(stitched[0], startAnchor) > 5) {
+                stitched.unshift({ lat: startAnchor.lat, lng: startAnchor.lng });
+              }
+              if (approxDistM(stitched[stitched.length - 1], endAnchor) > 5) {
+                stitched.push({ lat: endAnchor.lat, lng: endAnchor.lng });
+              }
+              return stitched;
+            };
             const segments: RouteSegmentDisplay[] = [];
             if (walkIn && walkIn.path.length >= 2) {
               segments.push({
@@ -1075,7 +1094,7 @@ export async function computeAutoMultiModalRoutes(params: {
                 fromCardId: prev.card.cardId,
                 toCardId: curr.card.cardId,
                 transitMode: 'WALK',
-                path: walkIn.path,
+                path: stitchWalkPath(walkIn.path, prev.pt, rail.railPath[0]),
               });
             }
             segments.push({
@@ -1092,7 +1111,11 @@ export async function computeAutoMultiModalRoutes(params: {
                 fromCardId: prev.card.cardId,
                 toCardId: curr.card.cardId,
                 transitMode: 'WALK',
-                path: walkOut.path,
+                path: stitchWalkPath(
+                  walkOut.path,
+                  rail.railPath[rail.railPath.length - 1],
+                  curr.pt
+                ),
               });
             }
             return { segments, leg: null };

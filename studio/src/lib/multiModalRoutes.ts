@@ -11,6 +11,16 @@ export interface OverpassWayElement {
   tags?: Record<string, string>;
 }
 
+export interface OverpassNodeElement {
+  type: 'node';
+  id: number;
+  lat: number;
+  lon: number;
+  tags?: Record<string, string>;
+}
+
+export type OverpassElement = OverpassWayElement | OverpassNodeElement;
+
 export interface OsmRailResult {
   railPath: LatLngPoint[];
   accessWalk?: [LatLngPoint, LatLngPoint];
@@ -23,18 +33,41 @@ interface OsmRailCacheEntry {
   savedAt: number;
 }
 
-const OSM_RAIL_CACHE_KEY = 'shiori-osm-rail-cache-v2';
+const OSM_RAIL_CACHE_KEY = 'shiori-osm-rail-cache-v3';
 const OSM_RAIL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const OSM_RAIL_MAX_CACHE_ENTRIES = 60;
-const MAX_STATION_SNAP_METERS = 1800;
+const MAX_STATION_SNAP_METERS = 3000;
+const MIN_WALK_SPLIT_METERS = 35;
+const TRANSFER_BRIDGE_METERS = 250;
+const TRANSFER_BRIDGE_PENALTY_METERS = 600;
+const STATION_SNAP_SEARCH_RADIUS_METERS = 350;
+const STATION_PREFERENCE_MARGIN_METERS = 600;
 const MIN_RAIL_QUERY_KM = 0.15;
 const MAX_RAIL_QUERY_KM = 120;
-const OVERPASS_TIMEOUT_MS = 6000;
+const OVERPASS_TIMEOUT_MS = 9000;
+const OVERPASS_QUEUE_SPACING_MS = 50;
+const OVERPASS_RETRY_BACKOFF_MS = 300;
 
 const OVERPASS_MIRRORS = [
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass-api.de/api/interpreter',
 ];
+
+const inFlightRailRequests = new Map<string, Promise<OsmRailResult>>();
+let overpassQueue: Promise<void> = Promise.resolve();
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function enqueueOverpass<T>(task: () => Promise<T>): Promise<T> {
+  const run = overpassQueue.then(task, task);
+  overpassQueue = run.then(
+    () => delayMs(OVERPASS_QUEUE_SPACING_MS),
+    () => delayMs(OVERPASS_QUEUE_SPACING_MS)
+  );
+  return run;
+}
 
 function haversineMeters(a: LatLngPoint, b: LatLngPoint): number {
   const R = 6371000;
@@ -183,7 +216,7 @@ class MinHeap {
 }
 
 export function findRailPathFromOverpassElements(
-  elements: OverpassWayElement[],
+  elements: OverpassElement[],
   origin: LatLngPoint,
   destination: LatLngPoint
 ): LatLngPoint[] | null {
@@ -191,6 +224,7 @@ export function findRailPathFromOverpassElements(
 
   const nodeCoords = new Map<number, LatLngPoint>();
   const adjacency = new Map<number, Array<{ to: number; weight: number }>>();
+  const stations: LatLngPoint[] = [];
 
   const addEdge = (a: number, b: number, weight: number) => {
     let listA = adjacency.get(a);
@@ -202,7 +236,14 @@ export function findRailPathFromOverpassElements(
   };
 
   for (const el of elements) {
-    if (!el || el.type !== 'way' || !Array.isArray(el.nodes) || !Array.isArray(el.geometry)) {
+    if (!el) continue;
+    if (el.type === 'node') {
+      if (Number.isFinite(el.lat) && Number.isFinite(el.lon)) {
+        stations.push({ lat: el.lat, lng: el.lon });
+      }
+      continue;
+    }
+    if (el.type !== 'way' || !Array.isArray(el.nodes) || !Array.isArray(el.geometry)) {
       continue;
     }
     const len = Math.min(el.nodes.length, el.geometry.length);
@@ -231,35 +272,138 @@ export function findRailPathFromOverpassElements(
 
   if (nodeCoords.size < 2) return null;
 
-  let startNode: number | null = null;
-  let startDist = Infinity;
-  let endNode: number | null = null;
-  let endDist = Infinity;
+  const findClosestTrackNode = (
+    target: LatLngPoint,
+    maxDist: number
+  ): { nodeId: number | null; dist: number } => {
+    let bestNode: number | null = null;
+    let bestDist = Infinity;
+    for (const [nodeId, coord] of nodeCoords.entries()) {
+      const d = haversineMeters(target, coord);
+      if (d < bestDist) {
+        bestDist = d;
+        bestNode = nodeId;
+      }
+    }
+    if (bestNode === null || bestDist > maxDist) {
+      return { nodeId: null, dist: Infinity };
+    }
+    return { nodeId: bestNode, dist: bestDist };
+  };
 
-  for (const [nodeId, coord] of nodeCoords.entries()) {
-    const ds = haversineMeters(origin, coord);
-    if (ds < startDist) {
-      startDist = ds;
-      startNode = nodeId;
+  const pickEndpointTrackNode = (target: LatLngPoint): number | null => {
+    const direct = findClosestTrackNode(target, Infinity);
+    let nearestStation: LatLngPoint | null = null;
+    let nearestStationDist = Infinity;
+    for (const st of stations) {
+      const d = haversineMeters(target, st);
+      if (d < nearestStationDist) {
+        nearestStationDist = d;
+        nearestStation = st;
+      }
     }
-    const de = haversineMeters(destination, coord);
-    if (de < endDist) {
-      endDist = de;
-      endNode = nodeId;
+    if (
+      nearestStation &&
+      nearestStationDist <= Math.min(MAX_STATION_SNAP_METERS, direct.dist + STATION_PREFERENCE_MARGIN_METERS)
+    ) {
+      const nearStationTrack = findClosestTrackNode(nearestStation, STATION_SNAP_SEARCH_RADIUS_METERS);
+      if (nearStationTrack.nodeId !== null) {
+        return nearStationTrack.nodeId;
+      }
     }
+    return direct.nodeId;
+  };
+
+  const startNode = pickEndpointTrackNode(origin);
+  const endNode = pickEndpointTrackNode(destination);
+
+  if (startNode === null || endNode === null || startNode === endNode) {
+    return null;
   }
 
+  const startCoord = nodeCoords.get(startNode);
+  const endCoord = nodeCoords.get(endNode);
   if (
-    startNode === null ||
-    endNode === null ||
-    startDist > MAX_STATION_SNAP_METERS ||
-    endDist > MAX_STATION_SNAP_METERS
+    !startCoord ||
+    !endCoord ||
+    haversineMeters(origin, startCoord) > MAX_STATION_SNAP_METERS ||
+    haversineMeters(destination, endCoord) > MAX_STATION_SNAP_METERS
   ) {
     return null;
   }
 
-  if (startNode === endNode) {
-    return null;
+  // Compute connected components via BFS to bridge parallel tracks / transfer stations only when needed
+  const compOf = new Map<number, number>();
+  let nextCompId = 0;
+  for (const nodeId of nodeCoords.keys()) {
+    if (compOf.has(nodeId)) continue;
+    const compId = nextCompId++;
+    const queue: number[] = [nodeId];
+    compOf.set(nodeId, compId);
+    for (let qi = 0; qi < queue.length; qi += 1) {
+      const cur = queue[qi];
+      const neighbors = adjacency.get(cur);
+      if (!neighbors) continue;
+      for (const edge of neighbors) {
+        if (!compOf.has(edge.to)) {
+          compOf.set(edge.to, compId);
+          queue.push(edge.to);
+        }
+      }
+    }
+  }
+
+  if (compOf.get(startNode) !== compOf.get(endNode)) {
+    const cellSize = 0.0025; // ~250m grid cells
+    const grid = new Map<string, number[]>();
+    const cellKey = (latIdx: number, lngIdx: number) => `${latIdx}:${lngIdx}`;
+
+    for (const [nodeId, coord] of nodeCoords.entries()) {
+      const key = cellKey(Math.floor(coord.lat / cellSize), Math.floor(coord.lng / cellSize));
+      let bucket = grid.get(key);
+      if (!bucket) {
+        bucket = [];
+        grid.set(key, bucket);
+      }
+      bucket.push(nodeId);
+    }
+
+    const bestBridgeByCellPair = new Map<string, { u: number; v: number; dist: number }>();
+
+    for (const [u, cu] of nodeCoords.entries()) {
+      const cU = compOf.get(u);
+      if (cU === undefined) continue;
+      const baseLat = Math.floor(cu.lat / cellSize);
+      const baseLng = Math.floor(cu.lng / cellSize);
+
+      for (let dLat = -1; dLat <= 1; dLat += 1) {
+        for (let dLng = -1; dLng <= 1; dLng += 1) {
+          const bucket = grid.get(cellKey(baseLat + dLat, baseLng + dLng));
+          if (!bucket) continue;
+          for (const v of bucket) {
+            const cV = compOf.get(v);
+            if (cV === undefined || cU >= cV) continue;
+            const cv = nodeCoords.get(v);
+            if (!cv) continue;
+            const dist = haversineMeters(cu, cv);
+            if (dist > TRANSFER_BRIDGE_METERS) continue;
+            const midLat = Math.floor(((cu.lat + cv.lat) / 2) / cellSize);
+            const midLng = Math.floor(((cu.lng + cv.lng) / 2) / cellSize);
+            const bridgeKey = `${cU}:${cV}:${midLat}:${midLng}`;
+            const existing = bestBridgeByCellPair.get(bridgeKey);
+            if (!existing || dist < existing.dist) {
+              bestBridgeByCellPair.set(bridgeKey, { u, v, dist });
+            }
+          }
+        }
+      }
+    }
+
+    for (const bridge of bestBridgeByCellPair.values()) {
+      const weight = bridge.dist + TRANSFER_BRIDGE_PENALTY_METERS;
+      addEdge(bridge.u, bridge.v, weight);
+      addEdge(bridge.v, bridge.u, weight);
+    }
   }
 
   // Dijkstra's shortest path across railway graph
@@ -307,7 +451,12 @@ export function findRailPathFromOverpassElements(
   }
   simplified.push(rawNodes[rawNodes.length - 1]);
 
-  return simplified.length >= 2 ? simplified : null;
+  if (simplified.length < 2) return null;
+  let totalRailMeters = 0;
+  for (let i = 1; i < simplified.length; i += 1) {
+    totalRailMeters += haversineMeters(simplified[i - 1], simplified[i]);
+  }
+  return totalRailMeters >= 50 ? simplified : null;
 }
 
 function readOsmRailCache(): Record<string, OsmRailCacheEntry> {
@@ -343,11 +492,11 @@ function buildRailResultWithWalks(
   const firstRail = railPath[0];
   const lastRail = railPath[railPath.length - 1];
   const accessWalk: [LatLngPoint, LatLngPoint] | undefined =
-    haversineMeters(origin, firstRail) > 60
+    haversineMeters(origin, firstRail) > MIN_WALK_SPLIT_METERS
       ? [{ lat: origin.lat, lng: origin.lng }, { lat: firstRail.lat, lng: firstRail.lng }]
       : undefined;
   const egressWalk: [LatLngPoint, LatLngPoint] | undefined =
-    haversineMeters(lastRail, destination) > 60
+    haversineMeters(lastRail, destination) > MIN_WALK_SPLIT_METERS
       ? [{ lat: lastRail.lat, lng: lastRail.lng }, { lat: destination.lat, lng: destination.lng }]
       : undefined;
   return {
@@ -382,43 +531,65 @@ export async function fetchOsmRailPath(
     return buildRailResultWithWalks(origin, destination, cached.path);
   }
 
+  const existing = inFlightRailRequests.get(key);
+  if (existing) {
+    return existing;
+  }
+
   const chordDeg = Math.hypot(destination.lat - origin.lat, destination.lng - origin.lng);
   const pad = Math.max(0.015, chordDeg * 0.25);
   const south = (Math.min(origin.lat, destination.lat) - pad).toFixed(5);
   const west = (Math.min(origin.lng, destination.lng) - pad).toFixed(5);
   const north = (Math.max(origin.lat, destination.lat) + pad).toFixed(5);
   const east = (Math.max(origin.lng, destination.lng) + pad).toFixed(5);
-  const query = `[out:json][timeout:6];way["railway"~"^(rail|subway|light_rail|tram|monorail|narrow_gauge)$"]["service"!~"^(yard|siding|spur|crossover)$"](${south},${west},${north},${east});out body geom;`;
+  const query = `[out:json][timeout:8];(way["railway"~"^(rail|subway|light_rail|tram|monorail|narrow_gauge)$"]["service"!~"^(yard|siding|spur|crossover)$"](${south},${west},${north},${east});node["railway"~"^(station|halt|tram_stop)$"](${south},${west},${north},${east}););out body geom;`;
   const body = `data=${encodeURIComponent(query)}`;
 
-  for (const mirror of OVERPASS_MIRRORS) {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller
-      ? setTimeout(() => controller.abort(), OVERPASS_TIMEOUT_MS)
-      : null;
-    try {
-      const res = await fetch(mirror, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body,
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-      if (!res.ok) continue;
-      const data = (await res.json()) as { elements?: OverpassWayElement[] };
-      const railPath = findRailPathFromOverpassElements(data?.elements || [], origin, destination);
-      if (railPath && railPath.length >= 2) {
-        cache[key] = { path: railPath, savedAt: Date.now() };
-        writeOsmRailCache(cache);
-        return buildRailResultWithWalks(origin, destination, railPath);
+  const requestPromise = enqueueOverpass(async (): Promise<OsmRailResult> => {
+    for (let mi = 0; mi < OVERPASS_MIRRORS.length; mi += 1) {
+      const mirror = OVERPASS_MIRRORS[mi];
+      const maxAttempts = mi === OVERPASS_MIRRORS.length - 1 ? 2 : 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller
+          ? setTimeout(() => controller.abort(), OVERPASS_TIMEOUT_MS)
+          : null;
+        try {
+          const res = await fetch(mirror, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body,
+            ...(controller ? { signal: controller.signal } : {}),
+          });
+          if (res.status === 429 || res.status === 504) {
+            await delayMs(OVERPASS_RETRY_BACKOFF_MS);
+            continue;
+          }
+          if (!res.ok) break;
+          const data = (await res.json()) as { elements?: OverpassElement[] };
+          const railPath = findRailPathFromOverpassElements(data?.elements || [], origin, destination);
+          if (railPath && railPath.length >= 2) {
+            const latestCache = readOsmRailCache();
+            latestCache[key] = { path: railPath, savedAt: Date.now() };
+            writeOsmRailCache(latestCache);
+            return buildRailResultWithWalks(origin, destination, railPath);
+          }
+          break;
+        } catch {
+          // try next mirror or fall back gracefully
+          break;
+        } finally {
+          if (timer !== null) clearTimeout(timer);
+        }
       }
-    } catch {
-      // try next mirror or fall back gracefully
-    } finally {
-      if (timer !== null) clearTimeout(timer);
     }
-  }
+    return straightFallback;
+  }).finally(() => {
+    inFlightRailRequests.delete(key);
+  });
 
-  return straightFallback;
+  inFlightRailRequests.set(key, requestPromise);
+  return requestPromise;
 }

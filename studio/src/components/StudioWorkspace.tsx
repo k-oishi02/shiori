@@ -253,6 +253,14 @@ export function StudioWorkspace({
         setRouteLoading(false);
         return;
       }
+      if (!googleReady) {
+        setRouteLegsByToCardId({});
+        setRoutePath([]);
+        setRouteSegments([]);
+        setRouteError(null);
+        setRouteLoading(false);
+        return;
+      }
       if (travelMode === 'AUTO') {
         const hasEnoughPoints = activeCards.filter((c) => Boolean(geoByCardId[c.cardId])).length >= 2;
         if (!hasEnoughPoints) {
@@ -281,14 +289,6 @@ export function StudioWorkspace({
         } finally {
           if (!cancelled) setRouteLoading(false);
         }
-        return;
-      }
-      if (!googleReady) {
-        setRouteLegsByToCardId({});
-        setRoutePath([]);
-        setRouteSegments([]);
-        setRouteError(null);
-        setRouteLoading(false);
         return;
       }
       setRouteLoading(true);
