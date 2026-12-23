@@ -4,9 +4,11 @@ import {
   GEMINI_ACTIVE_MODELS,
   buildGoogleMapsTransitUrl,
   buildSafeTransitDepartureDate,
+  computeAutoMultiModalRoutes,
   computeDayRoutes,
   decodeEncodedPolyline,
   extractGeminiTextFromParts,
+  fetchTransitStepsWithGemini,
   formatRouteDistance,
   formatRouteDuration,
   parseGeminiTransitCandidates,
@@ -16,6 +18,7 @@ import {
   searchTransitWithGemini,
   toMapsJsTravelMode,
 } from '../googleRoutes';
+import * as multiModalRoutes from '../multiModalRoutes';
 
 const originalGoogle = (window as unknown as { google?: unknown }).google;
 
@@ -831,5 +834,177 @@ describe('googleRoutes helpers', () => {
     expect(c.transit.note).toContain('約500円');
     expect(c.transit.note).toContain('直通');
     expect(c.transit.note).toContain('五稜郭');
+  });
+
+  it('parses sequential route steps from Gemini transit candidates onto transit.routeSteps', () => {
+    const raw = JSON.stringify({
+      candidates: [
+        {
+          mode: 'TRAIN',
+          label: 'JR東海道線',
+          carrier: 'JR東日本',
+          durationMinutes: 20,
+          departure: '大船駅',
+          arrival: '横浜駅',
+          steps: [
+            { mode: 'WALK', fromName: '大船ルミネ', toName: '大船駅' },
+            { mode: 'TRAIN', fromName: '大船駅', toName: '横浜駅', lineName: 'JR東海道線' },
+            { mode: 'WALK', fromName: '横浜駅', toName: '横浜スカイビル' },
+          ],
+        },
+      ],
+    });
+    const parsed = parseGeminiTransitCandidates(raw, '大船ルミネ', '横浜スカイビル');
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].transit.routeSteps).toEqual([
+      { mode: 'WALK', fromName: '大船ルミネ', toName: '大船駅' },
+      { mode: 'TRAIN', fromName: '大船駅', toName: '横浜駅', lineName: 'JR東海道線' },
+      { mode: 'WALK', fromName: '横浜駅', toName: '横浜スカイビル' },
+    ]);
+  });
+
+  it('guides Overpass rail tracing strictly between geocoded station coordinates from routeSteps', async () => {
+    const ofunaStation = { lat: 35.3541, lng: 139.5313 };
+    const yokohamaStation = { lat: 35.4658, lng: 139.6223 };
+    const spotA = { lat: 35.3529, lng: 139.5315, source: 'seed' as const };
+    const spotB = { lat: 35.4645, lng: 139.6247, source: 'seed' as const };
+
+    const railSpy = vi.spyOn(multiModalRoutes, 'fetchOsmRailPath').mockResolvedValueOnce({
+      railPath: [ofunaStation, { lat: 35.41, lng: 139.57 }, yokohamaStation],
+      isRealTrack: true,
+    });
+
+    const result = await computeAutoMultiModalRoutes({
+      cards: [
+        {
+          cardId: 'c1',
+          title: 'Penno Penna',
+          time: '10:00-10:50',
+          badge: 'SHOP',
+          desc: '',
+        },
+        {
+          cardId: 'c2',
+          title: 'ポケモンセンターヨコハマ',
+          time: '11:10-12:00',
+          badge: 'SHOP',
+          desc: '',
+          transit: {
+            mode: 'TRAIN',
+            serviceName: 'JR東海道線',
+            routeSteps: [
+              { mode: 'WALK', fromName: 'Penno Penna', toName: '大船駅' },
+              { mode: 'TRAIN', fromName: '大船駅', toName: '横浜駅', lineName: 'JR東海道線' },
+              { mode: 'WALK', fromName: '横浜駅', toName: 'ポケモンセンターヨコハマ' },
+            ],
+          },
+        },
+      ],
+      geoByCardId: { c1: spotA, c2: spotB },
+    });
+
+    expect(railSpy).toHaveBeenCalledTimes(1);
+    expect(railSpy).toHaveBeenCalledWith(ofunaStation, yokohamaStation);
+    expect(result.segments.map((s) => s.transitMode)).toEqual(['WALK', 'TRAIN', 'WALK']);
+    expect(result.segments[1].isRealTrack).toBe(true);
+    expect(result.segments[0].path[0]).toEqual({ lat: spotA.lat, lng: spotA.lng });
+    expect(result.segments[2].path[result.segments[2].path.length - 1]).toEqual({
+      lat: spotB.lat,
+      lng: spotB.lng,
+    });
+  });
+
+  it('uses departure/arrival station names without Gemini calls to split WALK -> TRAIN -> WALK', async () => {
+    const ofunaStation = { lat: 35.3541, lng: 139.5313 };
+    const yokohamaStation = { lat: 35.4658, lng: 139.6223 };
+    const spotA = { lat: 35.3529, lng: 139.5315, source: 'seed' as const };
+    const spotB = { lat: 35.4645, lng: 139.6247, source: 'seed' as const };
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const railSpy = vi.spyOn(multiModalRoutes, 'fetchOsmRailPath').mockResolvedValueOnce({
+      railPath: [ofunaStation, yokohamaStation],
+      isRealTrack: true,
+    });
+
+    const result = await computeAutoMultiModalRoutes({
+      cards: [
+        {
+          cardId: 'd1',
+          title: 'Penno Penna',
+          time: '10:00-10:50',
+          badge: 'SHOP',
+          desc: '',
+        },
+        {
+          cardId: 'd2',
+          title: 'ポケモンセンターヨコハマ',
+          time: '11:10-12:00',
+          badge: 'SHOP',
+          desc: '',
+          transit: {
+            mode: 'TRAIN',
+            departure: '大船駅',
+            arrival: '横浜駅',
+          },
+        },
+      ],
+      geoByCardId: { d1: spotA, d2: spotB },
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(railSpy).toHaveBeenCalledTimes(1);
+    expect(railSpy).toHaveBeenCalledWith(ofunaStation, yokohamaStation);
+    expect(result.segments.map((s) => s.transitMode)).toEqual(['WALK', 'TRAIN', 'WALK']);
+    expect(result.segments[1].isRealTrack).toBe(true);
+  });
+
+  it('fetchTransitStepsWithGemini decomposes a leg via Gemini and caches steps in localStorage', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    steps: [
+                      { mode: 'WALK', fromName: '大船ルミネ', toName: '大船駅' },
+                      { mode: 'TRAIN', fromName: '大船駅', toName: '横浜駅', lineName: 'JR東海道線' },
+                      { mode: 'WALK', fromName: '横浜駅', toName: '横浜スカイビル' },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const params = {
+      originName: '大船ルミネ',
+      destinationName: '横浜スカイビル',
+      origin: { lat: 35.3529, lng: 139.5315, source: 'seed' as const },
+      destination: { lat: 35.4645, lng: 139.6247, source: 'seed' as const },
+      transit: { mode: 'TRAIN' as const },
+      apiKey: 'AQ.StepsTestKey',
+    };
+
+    const first = await fetchTransitStepsWithGemini(params);
+    expect(first).toEqual([
+      { mode: 'WALK', fromName: '大船ルミネ', toName: '大船駅' },
+      { mode: 'TRAIN', fromName: '大船駅', toName: '横浜駅', lineName: 'JR東海道線' },
+      { mode: 'WALK', fromName: '横浜駅', toName: '横浜スカイビル' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('shiori-ai-leg-steps-v1')).toContain('大船駅');
+
+    const second = await fetchTransitStepsWithGemini(params);
+    expect(second).toEqual(first);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

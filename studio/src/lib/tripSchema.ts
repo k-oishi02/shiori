@@ -137,7 +137,13 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
 
   const cleaned: CardTransit = { mode: modeRaw };
   const textFields: Array<
-    [Exclude<keyof CardTransit, 'mode' | 'departureTime' | 'arrivalTime' | 'bookingStatus' | 'bookingUrl'>, number]
+    [
+      Exclude<
+        keyof CardTransit,
+        'mode' | 'departureTime' | 'arrivalTime' | 'bookingStatus' | 'bookingUrl' | 'routeSteps'
+      >,
+      number,
+    ]
   > = [
     ['serviceName', 100],
     ['carrier', 60],
@@ -161,6 +167,55 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
   if (VALID_RESERVATION_STATUSES.has(bStatus)) cleaned.bookingStatus = bStatus;
   const bUrl = cleanHttpsUrl(t.bookingUrl);
   if (bUrl) cleaned.bookingUrl = bUrl;
+  if (Array.isArray(t.routeSteps)) {
+    const cleanedSteps: NonNullable<CardTransit['routeSteps']> = [];
+    for (const rawStep of t.routeSteps) {
+      if (cleanedSteps.length >= 8) break;
+      if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) continue;
+      const s = rawStep as Record<string, unknown>;
+      const stepMode = str(s.mode, 16).toUpperCase() as TransitMode;
+      if (!VALID_TRANSIT_MODES.has(stepMode)) continue;
+      const step: NonNullable<CardTransit['routeSteps']>[number] = { mode: stepMode };
+      const fromName = str(s.fromName, 80);
+      const toName = str(s.toName, 80);
+      const lineName = str(s.lineName, 80);
+      if (fromName) step.fromName = fromName;
+      if (toName) step.toName = toName;
+      if (lineName) step.lineName = lineName;
+      const fromLat = Number(s.fromLat);
+      const fromLng = Number(s.fromLng);
+      if (
+        s.fromLat !== undefined &&
+        s.fromLng !== undefined &&
+        Number.isFinite(fromLat) &&
+        Number.isFinite(fromLng) &&
+        fromLat >= -90 &&
+        fromLat <= 90 &&
+        fromLng >= -180 &&
+        fromLng <= 180
+      ) {
+        step.fromLat = fromLat;
+        step.fromLng = fromLng;
+      }
+      const toLat = Number(s.toLat);
+      const toLng = Number(s.toLng);
+      if (
+        s.toLat !== undefined &&
+        s.toLng !== undefined &&
+        Number.isFinite(toLat) &&
+        Number.isFinite(toLng) &&
+        toLat >= -90 &&
+        toLat <= 90 &&
+        toLng >= -180 &&
+        toLng <= 180
+      ) {
+        step.toLat = toLat;
+        step.toLng = toLng;
+      }
+      cleanedSteps.push(step);
+    }
+    if (cleanedSteps.length > 0) cleaned.routeSteps = cleanedSteps;
+  }
   return cleaned;
 }
 

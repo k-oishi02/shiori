@@ -148,6 +148,17 @@ export interface CardLink {
 
 export type TransitMode = 'TRAIN' | 'AIRPLANE' | 'BUS' | 'FERRY' | 'DRIVE' | 'WALK';
 
+export interface TransitRouteStep {
+  mode: TransitMode;
+  fromName?: string;
+  toName?: string;
+  fromLat?: number;
+  fromLng?: number;
+  toLat?: number;
+  toLng?: number;
+  lineName?: string;
+}
+
 export interface CardTransit {
   mode: TransitMode;
   serviceName?: string;
@@ -163,6 +174,7 @@ export interface CardTransit {
   bookingUrl?: string;
   bookingStatus?: ReservationStatus;
   note?: string;
+  routeSteps?: TransitRouteStep[];
 }
 
 export interface TransitModeMeta {

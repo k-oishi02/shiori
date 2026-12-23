@@ -323,7 +323,7 @@ export function StudioWorkspace({
     activeCards
       .map(
         (c) =>
-          `${c.cardId}:${c.transit?.mode || ''}:${geoByCardId[c.cardId]?.lat ?? ''},${geoByCardId[c.cardId]?.lng ?? ''}`
+          `${c.cardId}:${c.transit?.mode || ''}:${c.transit?.departure || ''}>${c.transit?.arrival || ''}:${c.transit?.routeSteps?.length || 0}:${geoByCardId[c.cardId]?.lat ?? ''},${geoByCardId[c.cardId]?.lng ?? ''}`
       )
       .join('|'),
   ]);

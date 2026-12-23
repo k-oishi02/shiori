@@ -1,4 +1,6 @@
-import type { CardTransit, GeoPoint, TransitMode, TripCard } from '../types/trip';
+import type { CardTransit, GeoPoint, TransitMode, TransitRouteStep, TripCard } from '../types/trip';
+import { matchSeedLandmark } from './geocoder';
+import { GEMINI_API_KEY_STORAGE } from './smartExtract';
 import {
   buildFerryCurvePath,
   buildFlightArcPath,
@@ -152,6 +154,22 @@ interface RoutesLibraryLike {
 interface GoogleMapsWithRoutesLike {
   importLibrary?: (name: string) => Promise<unknown>;
   routes?: RoutesLibraryLike;
+  Geocoder?: new () => {
+    geocode: (request: {
+      address: string;
+      region?: string;
+      bounds?: { south: number; west: number; north: number; east: number };
+    }) => Promise<{
+      results?: Array<{
+        geometry?: {
+          location?: {
+            lat?: number | (() => number);
+            lng?: number | (() => number);
+          };
+        };
+      }>;
+    }>;
+  };
   DirectionsService?: new () => {
     route: (request: {
       origin: { lat: number; lng: number };
@@ -165,14 +183,18 @@ interface GoogleMapsWithRoutesLike {
 }
 
 const ROUTES_CACHE_KEY = 'shiori_studio_routes_v2';
+const STATION_GEO_CACHE_KEY = 'shiori-station-geo-v1';
+const AI_LEG_STEPS_CACHE_KEY = 'shiori-ai-leg-steps-v1';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MIN_IMPLICIT_WALK_METERS = 35;
 
 const legSearchCache = new Map<string, { savedAt: number; result: { candidates: LegRouteCandidate[]; error: string | null } }>();
 const LEG_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
 const aiTransitCache = new Map<string, { savedAt: number; result: { candidates: LegRouteCandidate[]; error: string | null } }>();
 const AI_TRANSIT_CACHE_TTL_MS = 30 * 60 * 1000;
+const inFlightStepRequests = new Map<string, Promise<TransitRouteStep[] | null>>();
 
 export function toMapsJsTravelMode(mode: Exclude<TravelMode, 'STRAIGHT' | 'AUTO'>): MapsJsTravelMode {
   switch (mode) {
@@ -904,6 +926,138 @@ export async function computeDayRoutes(params: {
   return { legs, fullPath: fullPath.length >= 2 ? fullPath : straightPath, routeError: null };
 }
 
+function approxDistMeters(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number }
+): number {
+  return Math.hypot(
+    (a.lat - b.lat) * 111000,
+    (a.lng - b.lng) * 111000 * Math.cos((a.lat * Math.PI) / 180)
+  );
+}
+
+function stitchWalkPath(
+  raw: Array<{ lat: number; lng: number }>,
+  startAnchor: { lat: number; lng: number },
+  endAnchor: { lat: number; lng: number }
+): Array<{ lat: number; lng: number }> {
+  const stitched = raw.slice();
+  if (stitched.length === 0) {
+    return [
+      { lat: startAnchor.lat, lng: startAnchor.lng },
+      { lat: endAnchor.lat, lng: endAnchor.lng },
+    ];
+  }
+  if (approxDistMeters(stitched[0], startAnchor) > 5) {
+    stitched.unshift({ lat: startAnchor.lat, lng: startAnchor.lng });
+  }
+  if (approxDistMeters(stitched[stitched.length - 1], endAnchor) > 5) {
+    stitched.push({ lat: endAnchor.lat, lng: endAnchor.lng });
+  }
+  return stitched;
+}
+
+function isInRegionBbox(
+  pt: { lat: number; lng: number },
+  origin: { lat: number; lng: number },
+  destination: { lat: number; lng: number }
+): boolean {
+  const pad = Math.max(0.25, Math.hypot(destination.lat - origin.lat, destination.lng - origin.lng) * 1.5);
+  const minLat = Math.min(origin.lat, destination.lat) - pad;
+  const maxLat = Math.max(origin.lat, destination.lat) + pad;
+  const minLng = Math.min(origin.lng, destination.lng) - pad;
+  const maxLng = Math.max(origin.lng, destination.lng) + pad;
+  return pt.lat >= minLat && pt.lat <= maxLat && pt.lng >= minLng && pt.lng <= maxLng;
+}
+
+interface StationGeoCacheEntry {
+  lat: number;
+  lng: number;
+  savedAt: number;
+}
+
+function readStationGeoCache(): Record<string, StationGeoCacheEntry> {
+  try {
+    const raw = localStorage.getItem(STATION_GEO_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, StationGeoCacheEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStationGeoCache(cache: Record<string, StationGeoCacheEntry>): void {
+  try {
+    const now = Date.now();
+    const fresh = Object.entries(cache)
+      .filter(([, entry]) => entry && now - entry.savedAt < CACHE_TTL_MS)
+      .slice(-200);
+    localStorage.setItem(STATION_GEO_CACHE_KEY, JSON.stringify(Object.fromEntries(fresh)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function resolveTransitWaypoint(
+  name: string | undefined,
+  origin: GeoPoint,
+  destination: GeoPoint,
+  mapsApi?: GoogleMapsWithRoutesLike
+): Promise<{ lat: number; lng: number } | null> {
+  const clean = String(name || '').trim();
+  if (!clean) return null;
+
+  const cacheKey = `${clean.toLowerCase()}|${origin.lat.toFixed(2)},${origin.lng.toFixed(2)}|${destination.lat.toFixed(2)},${destination.lng.toFixed(2)}`;
+  const cache = readStationGeoCache();
+  const cached = cache[cacheKey];
+  if (
+    cached &&
+    Date.now() - cached.savedAt < CACHE_TTL_MS &&
+    isInRegionBbox(cached, origin, destination)
+  ) {
+    return { lat: cached.lat, lng: cached.lng };
+  }
+
+  const seed = matchSeedLandmark(clean);
+  if (seed && isInRegionBbox(seed, origin, destination)) {
+    return { lat: seed.lat, lng: seed.lng };
+  }
+
+  if (mapsApi?.Geocoder) {
+    const pad = Math.max(0.25, Math.hypot(destination.lat - origin.lat, destination.lng - origin.lng) * 1.5);
+    const bounds = {
+      south: Math.min(origin.lat, destination.lat) - pad,
+      west: Math.min(origin.lng, destination.lng) - pad,
+      north: Math.max(origin.lat, destination.lat) + pad,
+      east: Math.max(origin.lng, destination.lng) + pad,
+    };
+    try {
+      const geocoder = new mapsApi.Geocoder();
+      const res = await geocoder.geocode({ address: clean, region: 'jp', bounds });
+      for (const item of res?.results || []) {
+        const loc = item?.geometry?.location;
+        if (!loc) continue;
+        const lat = typeof loc.lat === 'function' ? loc.lat() : loc.lat;
+        const lng = typeof loc.lng === 'function' ? loc.lng() : loc.lng;
+        if (
+          typeof lat === 'number' &&
+          typeof lng === 'number' &&
+          Number.isFinite(lat) &&
+          Number.isFinite(lng) &&
+          isInRegionBbox({ lat, lng }, origin, destination)
+        ) {
+          cache[cacheKey] = { lat, lng, savedAt: Date.now() };
+          writeStationGeoCache(cache);
+          return { lat, lng };
+        }
+      }
+    } catch {
+      // Ignore geocoder failure and fall back cleanly
+    }
+  }
+
+  return null;
+}
+
 export async function computeAutoMultiModalRoutes(params: {
   cards: TripCard[];
   geoByCardId: Record<string, GeoPoint>;
@@ -1005,12 +1159,193 @@ export async function computeAutoMultiModalRoutes(params: {
     return fallback;
   };
 
+  const renderMultiStepLeg = async (
+    steps: TransitRouteStep[],
+    prev: { card: TripCard; pt: GeoPoint },
+    curr: { card: TripCard; pt: GeoPoint },
+    id: string
+  ): Promise<RouteSegmentDisplay[] | null> => {
+    const validSteps = steps.filter((s) => s && s.mode);
+    if (validSteps.length === 0) return null;
+
+    const resolveCoord = async (
+      name: string | undefined,
+      fallbackLat: number | undefined,
+      fallbackLng: number | undefined
+    ): Promise<{ lat: number; lng: number } | null> => {
+      const fromName = await resolveTransitWaypoint(name, prev.pt, curr.pt, mapsApi);
+      if (fromName) return fromName;
+      if (
+        typeof fallbackLat === 'number' &&
+        typeof fallbackLng === 'number' &&
+        Number.isFinite(fallbackLat) &&
+        Number.isFinite(fallbackLng) &&
+        isInRegionBbox({ lat: fallbackLat, lng: fallbackLng }, prev.pt, curr.pt)
+      ) {
+        return { lat: fallbackLat, lng: fallbackLng };
+      }
+      return null;
+    };
+
+    const subLegs: Array<{
+      mode: TransitMode;
+      from: { lat: number; lng: number };
+      to: { lat: number; lng: number };
+    }> = [];
+
+    const nodes: Array<{ lat: number; lng: number }> = new Array(validSteps.length + 1);
+    const firstStep = validSteps[0];
+    if (firstStep.mode !== 'WALK' && (firstStep.fromName || firstStep.fromLat != null)) {
+      const startStation = await resolveCoord(firstStep.fromName, firstStep.fromLat, firstStep.fromLng);
+      if (!startStation) return null;
+      nodes[0] = startStation;
+      if (approxDistMeters(prev.pt, startStation) > MIN_IMPLICIT_WALK_METERS) {
+        subLegs.push({ mode: 'WALK', from: { lat: prev.pt.lat, lng: prev.pt.lng }, to: startStation });
+      }
+    } else {
+      nodes[0] = { lat: prev.pt.lat, lng: prev.pt.lng };
+    }
+
+    const lastIdx = validSteps.length - 1;
+    const lastStep = validSteps[lastIdx];
+    let trailingWalk: { mode: TransitMode; from: { lat: number; lng: number }; to: { lat: number; lng: number } } | null = null;
+    if (lastStep.mode !== 'WALK' && (lastStep.toName || lastStep.toLat != null)) {
+      const endStation = await resolveCoord(lastStep.toName, lastStep.toLat, lastStep.toLng);
+      if (!endStation) return null;
+      nodes[validSteps.length] = endStation;
+      if (approxDistMeters(endStation, curr.pt) > MIN_IMPLICIT_WALK_METERS) {
+        trailingWalk = { mode: 'WALK', from: endStation, to: { lat: curr.pt.lat, lng: curr.pt.lng } };
+      }
+    } else {
+      nodes[validSteps.length] = { lat: curr.pt.lat, lng: curr.pt.lng };
+    }
+
+    for (let bi = 1; bi < validSteps.length; bi += 1) {
+      const left = validSteps[bi - 1];
+      const right = validSteps[bi];
+      const wpName = left.toName || right.fromName;
+      const wp = await resolveCoord(
+        wpName,
+        left.toLat ?? right.fromLat,
+        left.toLng ?? right.fromLng
+      );
+      if (!wp) return null;
+      nodes[bi] = wp;
+    }
+
+    for (let si = 0; si < validSteps.length; si += 1) {
+      subLegs.push({
+        mode: validSteps[si].mode,
+        from: nodes[si],
+        to: nodes[si + 1],
+      });
+    }
+    if (trailingWalk) {
+      subLegs.push(trailingWalk);
+    }
+
+    const out: RouteSegmentDisplay[] = [];
+    for (let li = 0; li < subLegs.length; li += 1) {
+      const sub = subLegs[li];
+      if (approxDistMeters(sub.from, sub.to) < 10) continue;
+      const segId = `${id}-step-${li}`;
+      if (sub.mode === 'WALK') {
+        const walk = await fetchRoadLeg(sub.from, sub.to, 'WALK');
+        out.push({
+          id: segId,
+          fromCardId: prev.card.cardId,
+          toCardId: curr.card.cardId,
+          transitMode: 'WALK',
+          path: stitchWalkPath(walk.path, sub.from, sub.to),
+        });
+      } else if (sub.mode === 'BUS' || sub.mode === 'DRIVE') {
+        const road = await fetchRoadLeg(sub.from, sub.to, 'DRIVE');
+        out.push({
+          id: segId,
+          fromCardId: prev.card.cardId,
+          toCardId: curr.card.cardId,
+          transitMode: sub.mode,
+          path: road.path,
+        });
+      } else if (sub.mode === 'TRAIN') {
+        const rail = await fetchOsmRailPath(sub.from, sub.to);
+        if (rail.isRealTrack) {
+          const [walkIn, walkOut] = await Promise.all([
+            rail.accessWalk ? fetchRoadLeg(rail.accessWalk[0], rail.accessWalk[1], 'WALK') : Promise.resolve(null),
+            rail.egressWalk ? fetchRoadLeg(rail.egressWalk[0], rail.egressWalk[1], 'WALK') : Promise.resolve(null),
+          ]);
+          if (walkIn && walkIn.path.length >= 2) {
+            out.push({
+              id: `${segId}-walk-in`,
+              fromCardId: prev.card.cardId,
+              toCardId: curr.card.cardId,
+              transitMode: 'WALK',
+              path: stitchWalkPath(walkIn.path, sub.from, rail.railPath[0]),
+            });
+          }
+          out.push({
+            id: `${segId}-rail`,
+            fromCardId: prev.card.cardId,
+            toCardId: curr.card.cardId,
+            transitMode: 'TRAIN',
+            path: rail.railPath,
+            isRealTrack: true,
+          });
+          if (walkOut && walkOut.path.length >= 2) {
+            out.push({
+              id: `${segId}-walk-out`,
+              fromCardId: prev.card.cardId,
+              toCardId: curr.card.cardId,
+              transitMode: 'WALK',
+              path: stitchWalkPath(walkOut.path, rail.railPath[rail.railPath.length - 1], sub.to),
+            });
+          }
+        } else {
+          out.push({
+            id: segId,
+            fromCardId: prev.card.cardId,
+            toCardId: curr.card.cardId,
+            transitMode: 'TRAIN',
+            path: rail.railPath,
+            isRealTrack: false,
+          });
+        }
+      } else if (sub.mode === 'FERRY') {
+        out.push({
+          id: segId,
+          fromCardId: prev.card.cardId,
+          toCardId: curr.card.cardId,
+          transitMode: 'FERRY',
+          path: buildFerryCurvePath(sub.from, sub.to),
+        });
+      } else if (sub.mode === 'AIRPLANE') {
+        out.push({
+          id: segId,
+          fromCardId: prev.card.cardId,
+          toCardId: curr.card.cardId,
+          transitMode: 'AIRPLANE',
+          path: buildFlightArcPath(sub.from, sub.to),
+        });
+      }
+    }
+    return out.length > 0 ? out : null;
+  };
+
   const pairs = mapped.slice(1).map((curr, idx) => ({ prev: mapped[idx], curr, idx }));
   const resolvedPairs: Array<{ segments: RouteSegmentDisplay[]; leg: RouteLegResult | null }> =
     await Promise.all(
       pairs.map(async ({ prev, curr, idx }): Promise<{ segments: RouteSegmentDisplay[]; leg: RouteLegResult | null }> => {
         const mode: TransitMode | 'STRAIGHT' = curr.card.transit?.mode || 'STRAIGHT';
         const id = `${prev.card.cardId}->${curr.card.cardId}-${idx}`;
+
+        // Priority 1: Use saved routeSteps (from Gemini route search or manual definition)
+        if (curr.card.transit?.routeSteps && curr.card.transit.routeSteps.length >= 2) {
+          const guided = await renderMultiStepLeg(curr.card.transit.routeSteps, prev, curr, id);
+          if (guided && guided.length > 0) {
+            return { segments: guided, leg: null };
+          }
+        }
+
         if (mode === 'DRIVE' || mode === 'BUS') {
           const road = await fetchRoadLeg(prev.pt, curr.pt, 'DRIVE');
           return {
@@ -1062,31 +1397,52 @@ export async function computeAutoMultiModalRoutes(params: {
           };
         }
         if (mode === 'TRAIN') {
+          // Priority 2: Use card.transit.departure / arrival station names (zero Gemini calls)
+          const depStation = curr.card.transit?.departure?.trim();
+          const arrStation = curr.card.transit?.arrival?.trim();
+          if (depStation && arrStation) {
+            const guidedByStations = await renderMultiStepLeg(
+              [{ mode: 'TRAIN', fromName: depStation, toName: arrStation }],
+              prev,
+              curr,
+              id
+            );
+            if (guidedByStations && guidedByStations.length > 0) {
+              return { segments: guidedByStations, leg: null };
+            }
+          }
+
+          // Priority 3: Ask Gemini to decompose the TRAIN leg (cached 7 days in localStorage)
+          let geminiKey = '';
+          try {
+            geminiKey = localStorage.getItem(GEMINI_API_KEY_STORAGE)?.trim() || '';
+          } catch {
+            geminiKey = '';
+          }
+          if (geminiKey) {
+            const aiSteps = await fetchTransitStepsWithGemini({
+              originName: prev.card.title || '',
+              destinationName: curr.card.title || '',
+              origin: prev.pt,
+              destination: curr.pt,
+              transit: curr.card.transit,
+              apiKey: geminiKey,
+            });
+            if (aiSteps && aiSteps.length > 0) {
+              const guidedByAi = await renderMultiStepLeg(aiSteps, prev, curr, id);
+              if (guidedByAi && guidedByAi.length > 0) {
+                return { segments: guidedByAi, leg: null };
+              }
+            }
+          }
+
+          // Priority 4: Fall back to direct Overpass rail path with station-aware snapping
           const rail = await fetchOsmRailPath(prev.pt, curr.pt);
           if (rail.isRealTrack) {
             const [walkIn, walkOut] = await Promise.all([
               rail.accessWalk ? fetchRoadLeg(rail.accessWalk[0], rail.accessWalk[1], 'WALK') : Promise.resolve(null),
               rail.egressWalk ? fetchRoadLeg(rail.egressWalk[0], rail.egressWalk[1], 'WALK') : Promise.resolve(null),
             ]);
-            const stitchWalkPath = (
-              raw: Array<{ lat: number; lng: number }>,
-              startAnchor: { lat: number; lng: number },
-              endAnchor: { lat: number; lng: number }
-            ) => {
-              const approxDistM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
-                Math.hypot(
-                  (a.lat - b.lat) * 111000,
-                  (a.lng - b.lng) * 111000 * Math.cos((a.lat * Math.PI) / 180)
-                );
-              const stitched = raw.slice();
-              if (approxDistM(stitched[0], startAnchor) > 5) {
-                stitched.unshift({ lat: startAnchor.lat, lng: startAnchor.lng });
-              }
-              if (approxDistM(stitched[stitched.length - 1], endAnchor) > 5) {
-                stitched.push({ lat: endAnchor.lat, lng: endAnchor.lng });
-              }
-              return stitched;
-            };
             const segments: RouteSegmentDisplay[] = [];
             if (walkIn && walkIn.path.length >= 2) {
               segments.push({
@@ -1208,6 +1564,33 @@ export function buildGoogleMapsTransitUrl(params: {
     query.set('destination', `${params.destination.lat},${params.destination.lng}`);
   }
   return `https://www.google.com/maps/dir/?${query.toString()}`;
+}
+
+function normalizeStepMode(raw: unknown): TransitMode {
+  const v = String(raw || '').trim().toUpperCase();
+  if (['WALK', 'WALKING', 'ON_FOOT', 'FOOT'].includes(v)) return 'WALK';
+  if (['DRIVE', 'DRIVING', 'CAR', 'TAXI'].includes(v)) return 'DRIVE';
+  if (['AIRPLANE', 'FLIGHT', 'PLANE'].includes(v)) return 'AIRPLANE';
+  return normalizeAiTransitMode(v);
+}
+
+function parseRouteSteps(rawSteps: unknown): TransitRouteStep[] {
+  if (!Array.isArray(rawSteps)) return [];
+  const steps: TransitRouteStep[] = [];
+  for (const raw of rawSteps) {
+    if (steps.length >= 8) break;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const s = raw as Record<string, unknown>;
+    const step: TransitRouteStep = { mode: normalizeStepMode(s.mode) };
+    const fromName = String(s.fromName || s.from || '').trim().slice(0, 80);
+    const toName = String(s.toName || s.to || '').trim().slice(0, 80);
+    const lineName = String(s.lineName || s.line || '').trim().slice(0, 80);
+    if (fromName) step.fromName = fromName;
+    if (toName) step.toName = toName;
+    if (lineName) step.lineName = lineName;
+    steps.push(step);
+  }
+  return steps;
 }
 
 function normalizeAiTransitMode(raw: unknown): 'TRAIN' | 'BUS' | 'FERRY' {
@@ -1378,6 +1761,8 @@ export function parseGeminiTransitCandidates(
     }
     const mergedNote = noteParts.length > 0 ? noteParts.join(' / ').slice(0, 200) : undefined;
 
+    const routeSteps = parseRouteSteps(obj.steps);
+
     const transit: CardTransit = {
       mode,
       serviceName: label,
@@ -1386,6 +1771,7 @@ export function parseGeminiTransitCandidates(
       ...(arrival ? { arrival } : {}),
       ...(gate ? { gate } : {}),
       ...(mergedNote ? { note: mergedNote } : {}),
+      ...(routeSteps.length > 0 ? { routeSteps } : {}),
       bookingStatus: 'none',
     };
 
@@ -1493,7 +1879,6 @@ export async function searchTransitWithGemini(params: {
     return cached.result;
   }
 
-  const providers = resolveGeminiProviders();
   const coordHint = oCoord || dCoord
     ? `\n参考座標: 出発(${oCoord || '不明'}) → 到着(${dCoord || '不明'}) ※同名施設を取り違えないよう座標の地域を優先してください。`
     : '';
@@ -1502,79 +1887,28 @@ export async function searchTransitWithGemini(params: {
 到着地: ${dName}${coordHint}
 制約:
 - ダイヤ改正や曜日差でズレるため、具体的な発着時刻（HH:MM）は書かず「おおよその所要時間（durationMinutes）」「運賃目安（fareYen / fareText）」「乗換回数（transferCount）」「主な経由地（viaStops: 座標付き最大3件）」を返してください。
+- steps には出発地から到着地までの移動手順を順番に配列で入れ、駅名・バス停名は正式名称（例: 大船駅、横浜駅）を使ってください。
 - 説明文やコードブロックは不要で、次のJSON形式のみ出力してください:
-{"candidates":[{"mode":"BUS|TRAIN|FERRY","label":"路線・手段名","carrier":"運行会社","durationMinutes":25,"fareYen":500,"fareText":"約500円","transferCount":0,"viaStops":[{"name":"経由駅・バス停名","lat":41.7737,"lng":140.7264}],"highlight":"乗換なし直通(12文字以内)","departure":"乗車地/駅/バス停","arrival":"降車地/駅/バス停","gate":"のりば等(任意)","note":"補足(任意)"}]}`;
-
-  const invoke = async (endpoint: string, isVertex: boolean, useSearchTool: boolean) =>
-    fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        ...(useSearchTool
-          ? { tools: [isVertex ? { googleSearch: {} } : { google_search: {} }] }
-          : { generationConfig: { responseMimeType: 'application/json' } }),
-      }),
-    });
+{"candidates":[{"mode":"BUS|TRAIN|FERRY","label":"路線・手段名","carrier":"運行会社","durationMinutes":25,"fareYen":500,"fareText":"約500円","transferCount":0,"viaStops":[{"name":"経由駅・バス停名","lat":41.7737,"lng":140.7264}],"highlight":"乗換なし直通(12文字以内)","departure":"乗車地/駅/バス停","arrival":"降車地/駅/バス停","gate":"のりば等(任意)","note":"補足(任意)","steps":[{"mode":"WALK|TRAIN|BUS|FERRY|DRIVE|AIRPLANE","fromName":"出発地または乗車駅/バス停","toName":"降車駅/バス停または到着地","lineName":"路線名(任意)"}]}]}`;
 
   try {
-    let lastStatus = 0;
-    let lastDetail = '';
-    let stopAll = false;
-
-    for (const provider of providers) {
-      if (stopAll) break;
-      let saw429OnProvider = false;
-      for (const model of GEMINI_ACTIVE_MODELS) {
-        const endpoint = `${provider.baseUrl}/${model}:generateContent`;
-        let res = await invoke(endpoint, provider.isVertex, true);
-        if (res.status === 400 || res.status === 403 || res.status === 429) {
-          res = await invoke(endpoint, provider.isVertex, false);
-        }
-        if (res.ok) {
-          const data = await res.json();
-          const text = extractGeminiTextFromParts(data?.candidates?.[0]?.content?.parts);
-          const candidates = parseGeminiTransitCandidates(
-            text,
-            oName,
-            dName,
-            params.origin,
-            params.destination
-          );
-          const result = {
-            candidates,
-            error: candidates.length === 0 ? 'AIから公共交通ルート候補を取得できませんでした。' : null,
-          };
-          if (candidates.length > 0) {
-            aiTransitCache.set(cacheKey, { savedAt: Date.now(), result });
-          }
-          return result;
-        }
-        if (res.status === 429) {
-          lastStatus = 429;
-          lastDetail = await readGeminiErrorDetail(res);
-          saw429OnProvider = true;
-          continue;
-        }
-        if (!saw429OnProvider) {
-          lastStatus = res.status;
-          lastDetail = await readGeminiErrorDetail(res);
-        }
-        if (res.status === 404) {
-          continue;
-        }
-        if (res.status === 401 || res.status === 403) {
-          break;
-        }
-        stopAll = true;
-        break;
+    const { text, lastStatus, lastDetail } = await callGeminiWithFallback(prompt, key);
+    if (text !== null) {
+      const candidates = parseGeminiTransitCandidates(
+        text,
+        oName,
+        dName,
+        params.origin,
+        params.destination
+      );
+      const result = {
+        candidates,
+        error: candidates.length === 0 ? 'AIから公共交通ルート候補を取得できませんでした。' : null,
+      };
+      if (candidates.length > 0) {
+        aiTransitCache.set(cacheKey, { savedAt: Date.now(), result });
       }
-      if (saw429OnProvider) {
-        break;
-      }
+      return result;
     }
 
     if (lastStatus === 0) {
@@ -1601,4 +1935,166 @@ export async function searchTransitWithGemini(params: {
   } catch {
     return { candidates: [], error: '通信エラーによりAI経路検索を実行できませんでした。' };
   }
+}
+
+interface AiLegStepsCacheEntry {
+  steps: TransitRouteStep[];
+  savedAt: number;
+}
+
+function readAiLegStepsCache(): Record<string, AiLegStepsCacheEntry> {
+  try {
+    const raw = localStorage.getItem(AI_LEG_STEPS_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, AiLegStepsCacheEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeAiLegStepsCache(cache: Record<string, AiLegStepsCacheEntry>): void {
+  try {
+    const now = Date.now();
+    const fresh = Object.entries(cache)
+      .filter(([, entry]) => entry && Array.isArray(entry.steps) && now - entry.savedAt < CACHE_TTL_MS)
+      .slice(-120);
+    localStorage.setItem(AI_LEG_STEPS_CACHE_KEY, JSON.stringify(Object.fromEntries(fresh)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function callGeminiWithFallback(
+  prompt: string,
+  key: string
+): Promise<{ text: string | null; lastStatus: number; lastDetail: string }> {
+  const providers = resolveGeminiProviders();
+  const invoke = async (endpoint: string, isVertex: boolean, useSearchTool: boolean) =>
+    fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': key,
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        ...(useSearchTool
+          ? { tools: [isVertex ? { googleSearch: {} } : { google_search: {} }] }
+          : { generationConfig: { responseMimeType: 'application/json' } }),
+      }),
+    });
+
+  let lastStatus = 0;
+  let lastDetail = '';
+  let stopAll = false;
+
+  for (const provider of providers) {
+    if (stopAll) break;
+    let saw429OnProvider = false;
+    for (const model of GEMINI_ACTIVE_MODELS) {
+      const endpoint = `${provider.baseUrl}/${model}:generateContent`;
+      let res = await invoke(endpoint, provider.isVertex, true);
+      if (res.status === 400 || res.status === 403 || res.status === 429) {
+        res = await invoke(endpoint, provider.isVertex, false);
+      }
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          text: extractGeminiTextFromParts(data?.candidates?.[0]?.content?.parts),
+          lastStatus: 200,
+          lastDetail: '',
+        };
+      }
+      if (res.status === 429) {
+        lastStatus = 429;
+        lastDetail = await readGeminiErrorDetail(res);
+        saw429OnProvider = true;
+        continue;
+      }
+      if (!saw429OnProvider) {
+        lastStatus = res.status;
+        lastDetail = await readGeminiErrorDetail(res);
+      }
+      if (res.status === 404) {
+        continue;
+      }
+      if (res.status === 401 || res.status === 403) {
+        break;
+      }
+      stopAll = true;
+      break;
+    }
+    if (saw429OnProvider) {
+      break;
+    }
+  }
+
+  return { text: null, lastStatus, lastDetail };
+}
+
+export async function fetchTransitStepsWithGemini(params: {
+  originName: string;
+  destinationName: string;
+  origin: GeoPoint;
+  destination: GeoPoint;
+  transit?: CardTransit;
+  apiKey: string;
+}): Promise<TransitRouteStep[] | null> {
+  const key = String(params.apiKey || '').trim();
+  if (!key) return null;
+
+  const { origin, destination, transit } = params;
+  const cacheKey = `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}|${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}|${transit?.mode || ''}|${transit?.departure || ''}|${transit?.arrival || ''}|${transit?.serviceName || ''}`;
+  const cache = readAiLegStepsCache();
+  const cached = cache[cacheKey];
+  if (cached && Date.now() - cached.savedAt < CACHE_TTL_MS && cached.steps.length > 0) {
+    return cached.steps;
+  }
+
+  const inflight = inFlightStepRequests.get(cacheKey);
+  if (inflight) return inflight;
+
+  const hints: string[] = [];
+  if (transit?.departure) hints.push(`乗車: ${transit.departure}`);
+  if (transit?.arrival) hints.push(`降車: ${transit.arrival}`);
+  if (transit?.serviceName) hints.push(`路線/便名: ${transit.serviceName}`);
+  if (transit?.note) hints.push(`メモ: ${transit.note}`);
+  const hintLine = hints.length > 0 ? `\n補足情報: ${hints.join(' / ')}` : '';
+
+  const prompt = `出発地から到着地までの実際の移動手順を、徒歩・電車・バス・フェリー等の区間ステップに分解してJSONのみで返してください。
+出発地: ${params.originName || '出発地'} (${origin.lat.toFixed(4)},${origin.lng.toFixed(4)})
+到着地: ${params.destinationName || '到着地'} (${destination.lat.toFixed(4)},${destination.lng.toFixed(4)})${hintLine}
+制約:
+- 駅名・バス停名は日本の正式名称（例: 大船駅、横浜駅、みなとみらい駅）で記述し、座標は不要です。
+- 説明文やコードブロックは不要で、次のJSON形式のみ出力してください:
+{"steps":[{"mode":"WALK|TRAIN|BUS|FERRY|DRIVE|AIRPLANE","fromName":"出発地または乗車駅/バス停","toName":"降車駅/バス停または到着地","lineName":"路線名(任意)"}]}`;
+
+  const reqPromise = (async (): Promise<TransitRouteStep[] | null> => {
+    try {
+      const { text } = await callGeminiWithFallback(prompt, key);
+      if (!text) return null;
+      const jsonText = extractJsonText(text);
+      if (!jsonText) return null;
+      const parsed = JSON.parse(jsonText) as unknown;
+      const rawSteps = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { steps?: unknown }).steps)
+          ? (parsed as { steps: unknown[] }).steps
+          : [];
+      const steps = parseRouteSteps(rawSteps);
+      if (steps.length > 0) {
+        const latest = readAiLegStepsCache();
+        latest[cacheKey] = { steps, savedAt: Date.now() };
+        writeAiLegStepsCache(latest);
+        return steps;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    inFlightStepRequests.delete(cacheKey);
+  });
+
+  inFlightStepRequests.set(cacheKey, reqPromise);
+  return reqPromise;
 }
