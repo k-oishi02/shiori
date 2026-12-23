@@ -4,7 +4,6 @@ import { GEMINI_API_KEY_STORAGE } from './smartExtract';
 import {
   buildFerryCurvePath,
   buildFlightArcPath,
-  fetchOsmRailPath,
 } from './multiModalRoutes';
 
 export type TravelMode = 'AUTO' | 'STRAIGHT' | 'DRIVE' | 'WALK' | 'TRANSIT';
@@ -1268,48 +1267,16 @@ export async function computeAutoMultiModalRoutes(params: {
           path: road.path,
         });
       } else if (sub.mode === 'TRAIN') {
-        const rail = await fetchOsmRailPath(sub.from, sub.to);
-        if (rail.isRealTrack) {
-          const [walkIn, walkOut] = await Promise.all([
-            rail.accessWalk ? fetchRoadLeg(rail.accessWalk[0], rail.accessWalk[1], 'WALK') : Promise.resolve(null),
-            rail.egressWalk ? fetchRoadLeg(rail.egressWalk[0], rail.egressWalk[1], 'WALK') : Promise.resolve(null),
-          ]);
-          if (walkIn && walkIn.path.length >= 2) {
-            out.push({
-              id: `${segId}-walk-in`,
-              fromCardId: prev.card.cardId,
-              toCardId: curr.card.cardId,
-              transitMode: 'WALK',
-              path: stitchWalkPath(walkIn.path, sub.from, rail.railPath[0]),
-            });
-          }
-          out.push({
-            id: `${segId}-rail`,
-            fromCardId: prev.card.cardId,
-            toCardId: curr.card.cardId,
-            transitMode: 'TRAIN',
-            path: rail.railPath,
-            isRealTrack: true,
-          });
-          if (walkOut && walkOut.path.length >= 2) {
-            out.push({
-              id: `${segId}-walk-out`,
-              fromCardId: prev.card.cardId,
-              toCardId: curr.card.cardId,
-              transitMode: 'WALK',
-              path: stitchWalkPath(walkOut.path, rail.railPath[rail.railPath.length - 1], sub.to),
-            });
-          }
-        } else {
-          out.push({
-            id: segId,
-            fromCardId: prev.card.cardId,
-            toCardId: curr.card.cardId,
-            transitMode: 'TRAIN',
-            path: rail.railPath,
-            isRealTrack: false,
-          });
-        }
+        out.push({
+          id: segId,
+          fromCardId: prev.card.cardId,
+          toCardId: curr.card.cardId,
+          transitMode: 'TRAIN',
+          path: [
+            { lat: sub.from.lat, lng: sub.from.lng },
+            { lat: sub.to.lat, lng: sub.to.lng },
+          ],
+        });
       } else if (sub.mode === 'FERRY') {
         out.push({
           id: segId,
@@ -1436,46 +1403,7 @@ export async function computeAutoMultiModalRoutes(params: {
             }
           }
 
-          // Priority 4: Fall back to direct Overpass rail path with station-aware snapping
-          const rail = await fetchOsmRailPath(prev.pt, curr.pt);
-          if (rail.isRealTrack) {
-            const [walkIn, walkOut] = await Promise.all([
-              rail.accessWalk ? fetchRoadLeg(rail.accessWalk[0], rail.accessWalk[1], 'WALK') : Promise.resolve(null),
-              rail.egressWalk ? fetchRoadLeg(rail.egressWalk[0], rail.egressWalk[1], 'WALK') : Promise.resolve(null),
-            ]);
-            const segments: RouteSegmentDisplay[] = [];
-            if (walkIn && walkIn.path.length >= 2) {
-              segments.push({
-                id: `${id}-walk-in`,
-                fromCardId: prev.card.cardId,
-                toCardId: curr.card.cardId,
-                transitMode: 'WALK',
-                path: stitchWalkPath(walkIn.path, prev.pt, rail.railPath[0]),
-              });
-            }
-            segments.push({
-              id: `${id}-rail`,
-              fromCardId: prev.card.cardId,
-              toCardId: curr.card.cardId,
-              transitMode: 'TRAIN',
-              path: rail.railPath,
-              isRealTrack: true,
-            });
-            if (walkOut && walkOut.path.length >= 2) {
-              segments.push({
-                id: `${id}-walk-out`,
-                fromCardId: prev.card.cardId,
-                toCardId: curr.card.cardId,
-                transitMode: 'WALK',
-                path: stitchWalkPath(
-                  walkOut.path,
-                  rail.railPath[rail.railPath.length - 1],
-                  curr.pt
-                ),
-              });
-            }
-            return { segments, leg: null };
-          }
+          // Priority 4: Connect spots directly with TRAIN styling (no Overpass dependency)
           return {
             segments: [
               {
@@ -1483,8 +1411,10 @@ export async function computeAutoMultiModalRoutes(params: {
                 fromCardId: prev.card.cardId,
                 toCardId: curr.card.cardId,
                 transitMode: 'TRAIN',
-                path: rail.railPath,
-                isRealTrack: false,
+                path: [
+                  { lat: prev.pt.lat, lng: prev.pt.lng },
+                  { lat: curr.pt.lat, lng: curr.pt.lng },
+                ],
               },
             ],
             leg: null,

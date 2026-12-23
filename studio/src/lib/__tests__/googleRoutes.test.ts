@@ -18,7 +18,6 @@ import {
   searchTransitWithGemini,
   toMapsJsTravelMode,
 } from '../googleRoutes';
-import * as multiModalRoutes from '../multiModalRoutes';
 
 const originalGoogle = (window as unknown as { google?: unknown }).google;
 
@@ -863,16 +862,14 @@ describe('googleRoutes helpers', () => {
     ]);
   });
 
-  it('guides Overpass rail tracing strictly between geocoded station coordinates from routeSteps', async () => {
+  it('connects geocoded station coordinates directly with WALK -> TRAIN -> WALK from routeSteps (no Overpass calls)', async () => {
     const ofunaStation = { lat: 35.3541, lng: 139.5313 };
     const yokohamaStation = { lat: 35.4658, lng: 139.6223 };
     const spotA = { lat: 35.3529, lng: 139.5315, source: 'seed' as const };
     const spotB = { lat: 35.4645, lng: 139.6247, source: 'seed' as const };
 
-    const railSpy = vi.spyOn(multiModalRoutes, 'fetchOsmRailPath').mockResolvedValueOnce({
-      railPath: [ofunaStation, { lat: 35.41, lng: 139.57 }, yokohamaStation],
-      isRealTrack: true,
-    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
 
     const result = await computeAutoMultiModalRoutes({
       cards: [
@@ -903,10 +900,9 @@ describe('googleRoutes helpers', () => {
       geoByCardId: { c1: spotA, c2: spotB },
     });
 
-    expect(railSpy).toHaveBeenCalledTimes(1);
-    expect(railSpy).toHaveBeenCalledWith(ofunaStation, yokohamaStation);
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(result.segments.map((s) => s.transitMode)).toEqual(['WALK', 'TRAIN', 'WALK']);
-    expect(result.segments[1].isRealTrack).toBe(true);
+    expect(result.segments[1].path).toEqual([ofunaStation, yokohamaStation]);
     expect(result.segments[0].path[0]).toEqual({ lat: spotA.lat, lng: spotA.lng });
     expect(result.segments[2].path[result.segments[2].path.length - 1]).toEqual({
       lat: spotB.lat,
@@ -914,7 +910,7 @@ describe('googleRoutes helpers', () => {
     });
   });
 
-  it('uses departure/arrival station names without Gemini calls to split WALK -> TRAIN -> WALK', async () => {
+  it('uses departure/arrival station names without Gemini or Overpass calls to split WALK -> TRAIN -> WALK', async () => {
     const ofunaStation = { lat: 35.3541, lng: 139.5313 };
     const yokohamaStation = { lat: 35.4658, lng: 139.6223 };
     const spotA = { lat: 35.3529, lng: 139.5315, source: 'seed' as const };
@@ -922,10 +918,6 @@ describe('googleRoutes helpers', () => {
 
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    const railSpy = vi.spyOn(multiModalRoutes, 'fetchOsmRailPath').mockResolvedValueOnce({
-      railPath: [ofunaStation, yokohamaStation],
-      isRealTrack: true,
-    });
 
     const result = await computeAutoMultiModalRoutes({
       cards: [
@@ -953,10 +945,8 @@ describe('googleRoutes helpers', () => {
     });
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(railSpy).toHaveBeenCalledTimes(1);
-    expect(railSpy).toHaveBeenCalledWith(ofunaStation, yokohamaStation);
     expect(result.segments.map((s) => s.transitMode)).toEqual(['WALK', 'TRAIN', 'WALK']);
-    expect(result.segments[1].isRealTrack).toBe(true);
+    expect(result.segments[1].path).toEqual([ofunaStation, yokohamaStation]);
   });
 
   it('fetchTransitStepsWithGemini decomposes a leg via Gemini and caches steps in localStorage', async () => {
