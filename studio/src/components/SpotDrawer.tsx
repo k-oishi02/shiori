@@ -156,7 +156,7 @@ export function SpotDrawer({
             type="button"
             disabled={!geoPoint}
             onClick={onFocusMap}
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30"
             title="地図でフォーカス"
             aria-label="地図でフォーカス"
           >
@@ -165,7 +165,7 @@ export function SpotDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
             aria-label="閉じる"
           >
             <X className="h-4 w-4" />

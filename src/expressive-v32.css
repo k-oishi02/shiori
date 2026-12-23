@@ -250,6 +250,7 @@
     margin-left: -20px;
     margin-right: -20px;
     padding: 12px 20px;
+    padding-top: max(12px, env(safe-area-inset-top, 0px));
     margin-bottom: 20px;
     width: calc(100% + 40px);
     box-sizing: border-box;
@@ -268,7 +269,7 @@
     }
   }
   .j-tab-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 16px;
     border: 1px solid transparent;
     border-radius: 999px;
@@ -538,8 +539,8 @@
     border: 1px solid var(--sh-line);
     border-radius: 16px;
     box-shadow: 0 2px 12px rgba(20, 32, 30, .035);
-    margin: 0 0 16px 22px;
-    padding: 15px 16px 14px;
+    margin: 0 0 16px 24px;
+    padding: 16px;
     transition: border-color .16s ease;
   }
   .j-card:not(.checklist-card):not(.expense-card):hover {
@@ -548,7 +549,7 @@
   .j-card:not(.checklist-card):not(.expense-card)::before {
     content: "";
     position: absolute;
-    left: -17px;
+    left: -19px;
     top: 20px;
     width: 8px;
     height: 8px;
@@ -560,9 +561,9 @@
   .j-card:not(.checklist-card):not(.expense-card)::after {
     content: "";
     position: absolute;
-    left: -14px;
+    left: -16px;
     top: 28px;
-    bottom: -17px;
+    bottom: -16px;
     width: 2px;
     background: var(--sh-line);
     z-index: 1;
@@ -574,8 +575,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px 8px;
-    margin-bottom: 7px;
+    gap: 4px 8px;
+    margin-bottom: 8px;
   }
   .j-card-time-row .j-card-time {
     margin: 0;
@@ -587,7 +588,7 @@
   .j-constraint-pill {
     display: inline-flex;
     align-items: center;
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: 999px;
     background: var(--sh-tertiary-container);
     color: var(--sh-on-tertiary-container);
@@ -601,7 +602,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
-    margin: 0 0 7px;
+    margin: 0 0 8px;
     font-size: 1.05rem;
     font-weight: 700;
     line-height: 1.38;
@@ -612,8 +613,8 @@
   .j-tag-badge {
     display: inline-flex;
     align-items: center;
-    padding: 2px 7px;
-    border-radius: 5px;
+    padding: 2px 8px;
+    border-radius: 6px;
     background: var(--sh-surface-soft);
     border: 1px solid color-mix(in srgb, var(--sh-accent) 24%, var(--sh-line));
     color: var(--sh-accent);
@@ -639,8 +640,8 @@
     height: auto;
     max-height: 240px;
     object-fit: cover;
-    margin: 11px 0 0;
-    border-radius: 11px;
+    margin: 12px 0 0;
+    border-radius: 12px;
     border: 1px solid var(--sh-line);
   }
 
@@ -650,9 +651,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 3px 8px;
-    margin: -3px 0 13px 22px;
-    padding: 6px 11px;
+    gap: 4px 8px;
+    margin: -4px 0 12px 24px;
+    padding: 8px 12px;
     border-radius: 8px;
     background: color-mix(in srgb, var(--sh-surface-soft) 72%, transparent);
     border: 0;
@@ -665,9 +666,9 @@
     display: block;
     content: "";
     position: absolute;
-    left: -16px;
+    left: -18px;
     top: 0;
-    bottom: -14px;
+    bottom: -12px;
     width: 2px;
     height: auto;
     background: var(--sh-line);
@@ -691,20 +692,20 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
-    margin-top: 11px;
-    padding-top: 10px;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
     border-top: 1px solid color-mix(in srgb, var(--sh-line) 65%, transparent);
   }
   .j-btn:not([hidden]) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    min-height: 36px;
-    padding: 0 8px;
+    gap: 4px;
+    min-height: 44px;
+    padding: 0 12px;
     border: 1px solid var(--sh-line);
-    border-radius: 9px;
+    border-radius: 12px;
     background: var(--sh-surface);
     color: var(--sh-ink);
     font: 600 .69rem/1 var(--sh-font);
@@ -2319,8 +2320,8 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
-    margin: 0 0 22px 36px;
-    padding: 10px 16px;
+    margin: 0 0 16px 36px;
+    padding: 12px 16px;
     border-radius: 12px;
     background: var(--sh-surface-glass-soft);
     backdrop-filter: blur(10px);
@@ -2367,9 +2368,9 @@
 
   /* Compact 1-line everyday unbooked transit bar (mode, duration, gate, via) */
   .v2-transit-slim {
-    padding: 7px 12px;
-    gap: 4px 10px;
-    border-radius: 10px;
+    padding: 8px 12px;
+    gap: 4px 8px;
+    border-radius: 12px;
     font-size: .72rem;
     line-height: 1.35;
   }
@@ -2394,8 +2395,8 @@
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
-    padding: 12px 14px;
-    border-radius: 14px;
+    padding: 12px 16px;
+    border-radius: 16px;
     background: color-mix(in srgb, var(--transit-tint) 68%, var(--sh-surface-glass));
     border: 1px solid color-mix(in srgb, var(--transit-accent) 28%, var(--sh-line));
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.03);
@@ -2411,7 +2412,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 8px;
+    gap: 4px 8px;
   }
   .v2-transit-badge {
     display: inline-flex;
@@ -2576,7 +2577,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    margin-top: 14px;
+    margin-top: 16px;
   }
   .j-btn,
   .j-btn-row .j-btn {
@@ -2584,8 +2585,8 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    min-height: 35px;
-    padding: 0 13px;
+    min-height: 44px;
+    padding: 0 12px;
     border-radius: 8px; /* Architecturally crisp corner radius instead of pill capsule! */
     font-size: 0.74rem;
     font-weight: 600;

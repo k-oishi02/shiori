@@ -174,8 +174,8 @@ export function MapSearchBar({
   return (
     <div
       ref={wrapperRef}
-      className={`pointer-events-auto fixed top-4 z-30 hidden transition-all duration-200 md:block ${
-        rightOffset ? 'left-[404px] right-[420px]' : 'left-[404px] right-[320px]'
+      className={`pointer-events-auto fixed top-4 z-30 hidden transition-all duration-200 ${
+        rightOffset ? 'xl:block left-[404px] right-[420px]' : 'lg:block left-[404px] right-[280px]'
       } mx-auto max-w-[500px]`}
     >
       <form

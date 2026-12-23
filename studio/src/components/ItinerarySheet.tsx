@@ -311,7 +311,7 @@ export function ItinerarySheet({
   };
 
   return (
-    <aside className="glass-panel fixed top-4 bottom-4 left-4 z-30 flex w-[calc(100vw-2rem)] max-w-[372px] flex-col overflow-hidden rounded-[24px]">
+    <aside className="glass-panel fixed top-4 bottom-4 left-4 z-20 flex w-[calc(100vw-2rem)] max-w-[372px] flex-col overflow-hidden rounded-[24px]">
       {/* Soft Pastel Cover Header */}
       <div
         className="relative shrink-0 p-4 border-b"
@@ -321,7 +321,7 @@ export function ItinerarySheet({
           <button
             type="button"
             onClick={onBackHome}
-            className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold backdrop-blur-md transition hover:brightness-95"
+            className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold backdrop-blur-md transition hover:brightness-95"
             style={{ background: atmosphere.coverBadgeBg, color: atmosphere.coverInk }}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -339,7 +339,7 @@ export function ItinerarySheet({
             <button
               type="button"
               onClick={() => setPaletteOpen((v) => !v)}
-              className="flex h-7 w-7 items-center justify-center rounded-full backdrop-blur-md transition hover:brightness-95"
+              className="flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md transition hover:brightness-95"
               style={{ background: atmosphere.coverBadgeBg, color: atmosphere.coverInk }}
               title="表紙テーマを変更"
               aria-label="表紙テーマを変更"
