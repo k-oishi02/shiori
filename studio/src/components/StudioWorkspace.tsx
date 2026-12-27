@@ -105,12 +105,19 @@ export function StudioWorkspace({
   const [version, setVersion] = useState(initialRecord.version);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const tripRef = useRef(trip);
+  tripRef.current = trip;
+  const planningRef = useRef(planning);
+  planningRef.current = planning;
+  const editSeqRef = useRef(0);
 
   const dayKeys = useMemo(
     () => Object.keys(trip.days || {}).sort((a, b) => Number(a.slice(3)) - Number(b.slice(3))),
     [trip.days]
   );
   const [activeDayKey, setActiveDayKey] = useState(dayKeys[0] || 'day1');
+  const activeDayKeyRef = useRef(activeDayKey);
+  activeDayKeyRef.current = activeDayKey;
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [addMode, setAddMode] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
@@ -194,11 +201,16 @@ export function StudioWorkspace({
   const selectedCard = selectedIndex >= 0 ? activeCards[selectedIndex] : null;
 
   const commitChange = useCallback(
-    (nextTrip: Trip, nextPlanning: Planning = planning, pushUndo = true) => {
+    (nextTrip: Trip, nextPlanning: Planning = planningRef.current, pushUndo = true) => {
+      const prevTrip = tripRef.current;
+      const prevPlanning = planningRef.current;
       if (pushUndo) {
-        setUndoStack((prev) => [...prev.slice(-29), { trip, planning }]);
+        setUndoStack((prev) => [...prev.slice(-29), { trip: prevTrip, planning: prevPlanning }]);
         setRedoStack([]);
       }
+      editSeqRef.current += 1;
+      tripRef.current = nextTrip;
+      planningRef.current = nextPlanning;
       setTrip(nextTrip);
       setPlanning(nextPlanning);
       setDirty(true);
@@ -213,7 +225,27 @@ export function StudioWorkspace({
         });
       }
     },
-    [trip, planning, session.mode, published, onRecordUpdated]
+    [session.mode, published, onRecordUpdated]
+  );
+
+  const patchCardById = useCallback(
+    (dayKey: string, cardId: string, updater: (latest: TripCard) => TripCard, pushUndo = true) => {
+      const latestTrip = tripRef.current;
+      const dayCards = latestTrip.days[dayKey] || [];
+      if (!dayCards.some((c) => c.cardId === cardId)) return;
+      commitChange(
+        {
+          ...latestTrip,
+          days: {
+            ...latestTrip.days,
+            [dayKey]: dayCards.map((c) => (c.cardId === cardId ? updater(c) : c)),
+          },
+        },
+        planningRef.current,
+        pushUndo
+      );
+    },
+    [commitChange]
   );
 
   // Auto-geocode cards on active day (and upgrade offline seed pins once Google Maps finishes loading)
@@ -383,14 +415,17 @@ export function StudioWorkspace({
     onNotify(`${legKeys.length}区間の実測移動時間を日程に反映しました！`, 'success');
   };
 
-  const buildAddedCard = (overrides: Partial<TripCard> = {}) => {
-    const prevCard = activeCards[activeCards.length - 1];
+  const buildAddedCard = (overrides: Partial<TripCard> = {}, dayKeyOverride?: string) => {
+    const latestTrip = tripRef.current;
+    const targetDayKey = dayKeyOverride || activeDayKeyRef.current;
+    const dayCards = latestTrip.days[targetDayKey] || [];
+    const prevCard = dayCards[dayCards.length - 1];
     const defaultTime =
       overrides.time ??
       suggestNextCardTime(prevCard, {
-        dayDepartureTime: trip.daySettings[activeDayKey]?.departureTime,
+        dayDepartureTime: latestTrip.daySettings[targetDayKey]?.departureTime,
       });
-    const draft = createBlankCard(activeDayKey, activeCards.length, {
+    const draft = createBlankCard(targetDayKey, dayCards.length, {
       ...overrides,
       time: defaultTime,
     });
@@ -473,10 +508,13 @@ export function StudioWorkspace({
         return;
       }
       setSaving(true);
+      const seqAtStart = editSeqRef.current;
+      const tripSnapshot = tripRef.current;
+      const planningSnapshot = planningRef.current;
       try {
         const res = await saveOrPublishTrip({
-          trip,
-          planning,
+          trip: tripSnapshot,
+          planning: planningSnapshot,
           expectedVersion: version,
           alreadyPublished: published,
           publish,
@@ -484,10 +522,14 @@ export function StudioWorkspace({
           adminEmail: session.email,
           adminName: session.name,
         });
-        setTrip(res.trip);
-        setPlanning(res.planning);
         setVersion(res.version);
-        setDirty(false);
+        if (editSeqRef.current === seqAtStart) {
+          tripRef.current = res.trip;
+          planningRef.current = res.planning;
+          setTrip(res.trip);
+          setPlanning(res.planning);
+          setDirty(false);
+        }
         onRecordUpdated({
           trip: res.trip,
           planning: res.planning,
@@ -511,7 +553,7 @@ export function StudioWorkspace({
         setSaving(false);
       }
     },
-    [session, trip, planning, version, published, onRecordUpdated, onNotify]
+    [session, version, published, onRecordUpdated, onNotify]
   );
 
   const handleUndo = useCallback(() => {
@@ -579,14 +621,18 @@ export function StudioWorkspace({
 
   const handleAddSpotFromPlace = (place: PlaceSearchResult | GooglePlaceDetail) => {
     const rich = place as GooglePlaceDetail;
-    const { card, inferredTransit } = buildAddedCard({
-      title: place.name,
-      badge: rich.badge || 'SPOT',
-      mapQuery: place.address || place.name,
-      mapUrl: buildCanonicalGoogleMapsUrl(place.lat, place.lng, rich.placeId),
-      ...(rich.website ? { official: rich.website } : {}),
-      ...(rich.phone ? { reservation: { phone: rich.phone } } : {}),
-    });
+    const targetDayKey = activeDayKeyRef.current;
+    const { card, inferredTransit } = buildAddedCard(
+      {
+        title: place.name,
+        badge: rich.badge || 'SPOT',
+        mapQuery: place.address || place.name,
+        mapUrl: buildCanonicalGoogleMapsUrl(place.lat, place.lng, rich.placeId),
+        ...(rich.website ? { official: rich.website } : {}),
+        ...(rich.phone ? { reservation: { phone: rich.phone } } : {}),
+      },
+      targetDayKey
+    );
     const pt: GeoPoint = {
       lat: place.lat,
       lng: place.lng,
@@ -595,7 +641,11 @@ export function StudioWorkspace({
     };
     saveManualGeoPoint(card.mapQuery || card.title || '', pt);
     setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
-    updateActiveDayCards([...activeCards, card]);
+    const latestTrip = tripRef.current;
+    commitChange({
+      ...latestTrip,
+      days: { ...latestTrip.days, [targetDayKey]: [...(latestTrip.days[targetDayKey] || []), card] },
+    });
     setSelectedCardId(card.cardId);
     onNotify(
       inferredTransit
@@ -629,26 +679,36 @@ export function StudioWorkspace({
       ...(rich.website ? { official: rich.website } : {}),
     });
     if (!cand) return;
+    const latestTrip = tripRef.current;
+    const latestPlanning = planningRef.current;
     const nextPlanning = cleanPlanning({
-      ...planning,
-      candidates: [...planning.candidates, cand],
+      ...latestPlanning,
+      candidates: [...latestPlanning.candidates, cand],
       lastSavedAt: new Date().toISOString(),
     });
-    commitChange(trip, nextPlanning);
+    commitChange(latestTrip, nextPlanning);
     onNotify(`候補メモに「${place.name}」を保存しました。`, 'success');
   };
 
   const handleMapClickAdd = async (lat: number, lng: number) => {
+    const targetDayKey = activeDayKeyRef.current;
     setAddMode(false);
     const info = await reverseGeocode(lat, lng);
-    const { card, inferredTransit } = buildAddedCard({
-      title: info.name,
-      mapQuery: info.address || info.name,
-      mapUrl: buildCanonicalGoogleMapsUrl(lat, lng),
-    });
+    const { card, inferredTransit } = buildAddedCard(
+      {
+        title: info.name,
+        mapQuery: info.address || info.name,
+        mapUrl: buildCanonicalGoogleMapsUrl(lat, lng),
+      },
+      targetDayKey
+    );
     const pt: GeoPoint = { lat, lng, displayName: info.address, source: 'manual' };
     setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
-    updateActiveDayCards([...activeCards, card]);
+    const latestTrip = tripRef.current;
+    commitChange({
+      ...latestTrip,
+      days: { ...latestTrip.days, [targetDayKey]: [...(latestTrip.days[targetDayKey] || []), card] },
+    });
     setSelectedCardId(card.cardId);
     onNotify(
       inferredTransit
@@ -671,18 +731,15 @@ export function StudioWorkspace({
   };
 
   const handleReGeocodeCard = async (card: TripCard) => {
+    const targetDayKey = activeDayKeyRef.current;
     setGeocodingCardId(card.cardId);
     try {
       const pt = await geocodeCard({ ...card, mapUrl: card.mapUrl }, { forceRefresh: true });
       if (pt) {
         setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
-        // Permanently lock verified coordinates in mapUrl when none were embedded yet
         if (!extractCoordsFromMapUrl(card.mapUrl)) {
           const canonicalUrl = buildCanonicalGoogleMapsUrl(pt.lat, pt.lng);
-          updateActiveDayCards(
-            activeCards.map((c) => (c.cardId === card.cardId ? { ...c, mapUrl: canonicalUrl } : c)),
-            false
-          );
+          patchCardById(targetDayKey, card.cardId, (latest) => ({ ...latest, mapUrl: canonicalUrl }), false);
         }
         onNotify(`ピン位置を更新して固定しました (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`, 'success');
       } else {
@@ -815,6 +872,7 @@ export function StudioWorkspace({
         onGoogleReadyChange={setGoogleReady}
         onViewportChange={setViewport}
         focusTrigger={focusTrigger}
+        dirty={dirty}
       />
 
       {/* Floating Left Frosted-Glass Magazine Sheet */}
@@ -1017,9 +1075,10 @@ export function StudioWorkspace({
           geoPoint={geoByCardId[selectedCard.cardId]}
           geocoding={geocodingCardId === selectedCard.cardId}
           onUpdate={(nextCard) => {
-            updateActiveDayCards(
-              activeCards.map((c) => (c.cardId === nextCard.cardId ? nextCard : c))
-            );
+            patchCardById(activeDayKeyRef.current, nextCard.cardId, () => nextCard);
+          }}
+          onPatchCard={(cardId, updater) => {
+            patchCardById(activeDayKeyRef.current, cardId, updater);
           }}
           onReGeocode={() => void handleReGeocodeCard(selectedCard)}
           onFocusMap={() => setFocusTrigger((v) => v + 1)}

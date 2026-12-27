@@ -348,7 +348,8 @@ function expenseForCurrentRoom(expense) {
         .filter((id, index, values) => memberIds.includes(id) && values.indexOf(id) === index);
     if (cleaned.splitMode !== 'equal' && !cleaned.participantIds.length) cleaned.splitMode = 'equal';
     const { pendingSync, ...payload } = cleaned;
-    return { ...payload, creatorUid: cleaned.creatorUid || syncContext?.uid || '' };
+    const isPendingUpload = Boolean(pendingSync || cleaned.syncStatus === 'pending' || !cleaned.creatorUid || cleaned.creatorUid === 'local-user');
+    return { ...payload, creatorUid: isPendingUpload ? (syncContext?.uid || '') : cleaned.creatorUid };
 }
 
 function validExpenseForSync(expense) {
@@ -401,7 +402,8 @@ async function persistAction(action, queueWhenUnavailable = true) {
     }
     if (action.type === 'upsert' && action.expense) {
         const localExpense = cleanExpense(action.expense);
-        if (localExpense.creatorUid && localExpense.creatorUid !== uid) return true;
+        const isPendingLocal = Boolean(localExpense.pendingSync || localExpense.syncStatus === 'pending' || localExpense.creatorUid === 'local-user');
+        if (localExpense.creatorUid && localExpense.creatorUid !== uid && !isPendingLocal) return true;
         const expense = expenseForCurrentRoom(action.expense);
         if (!localExpense.creatorUid && !localExpense.pendingSync && expense.payer !== uid) return true;
         if (!validExpenseForSync(expense)) return true;
@@ -514,7 +516,11 @@ export async function redeemAccessId(value, passcodeInput = '') {
     try {
         grantSnapshot = await withTimeout(getDoc(doc(db, 'accessGrants', grantId)), 10000, 'access/timeout');
     } catch (error) {
-        if (String(error?.code || '').includes('permission-denied')) throw accessError('access/revoked', 'Access ID revoked');
+        if (String(error?.code || '').includes('permission-denied')) {
+            throw effectivePasscode
+                ? accessError('access/passcode-invalid', 'Invalid passcode')
+                : accessError('access/invalid', 'Access ID not found or revoked');
+        }
         throw error;
     }
     if (!grantSnapshot.exists()) {
@@ -1078,6 +1084,7 @@ async function pushLocalShelfToCloud(db, user, isAdmin = false) {
             if (inboxId) {
                 await withTimeout(setDoc(doc(db, 'accessGrants', inboxId), {
                     kind: 'memberInbox',
+                    targetUid: user.uid,
                     status: 'active',
                     items,
                     updatedAt: serverTimestamp()

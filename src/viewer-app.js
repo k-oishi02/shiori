@@ -14,7 +14,7 @@ import { buildShioriUI, setupDaySwipe, resetDaySwipe } from './viewer-ui.js';
 import { initWeatherService, refreshWeather, resetWeather, WEATHER_REFRESH_MS } from './weather-service.js';
 import { initPwaUpdateManager } from './pwa-manager.js';
 import { initErrorBoundary, reportAppError } from './error-boundary.js';
-
+import './offline-expense-queue.js';
 export const tripStore = createTripStore();
 initErrorBoundary({ containerId: 'error-boundary-root', fallbackMessage: 'しおりの表示中に予期せぬエラーが発生しました。' });
 

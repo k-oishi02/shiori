@@ -658,20 +658,24 @@
     };
 
     function removeExpense(id) {
-        if (!expenseIsUnlocked()) return;
         const current = safeLoad(EXPENSE_KEY, []);
         const target = current.find(expense => expense.id === id);
         if (!target) return;
-        if (!canRemoveExpense(target)) {
+        const isPendingLocal = Boolean(target.pendingSync || target.syncStatus === 'pending');
+        if (!expenseIsUnlocked() && !isPendingLocal) return;
+        if (!isPendingLocal && !canRemoveExpense(target)) {
             window.alert('\u3053\u306e\u652f\u51fa\u306f\u767b\u9332\u8005\u307e\u305f\u306f\u7ba1\u7406\u8005\u3060\u3051\u304c\u524a\u9664\u3067\u304d\u307e\u3059\u3002');
             return;
         }
         const label = target.note || target.category || 'この支出';
-        if (!window.confirm(`${label}（${formatYen(target.amount)}）を共有台帳から削除しますか？`)) return;
+        if (!window.confirm(`${label}（${formatYen(target.amount)}）を${isPendingLocal ? '未送信リスト' : '共有台帳'}から削除しますか？`)) return;
         const expenses = current.filter(expense => expense.id !== id);
         safeSave(EXPENSE_KEY, expenses);
+        if (isPendingLocal && typeof window.shioriReadRawOfflineQueue === 'function' && typeof window.shioriWriteRawOfflineQueue === 'function') {
+            window.shioriWriteRawOfflineQueue(window.shioriReadRawOfflineQueue().filter(item => item?.id !== id));
+        }
         renderExpenses();
-        notifyExpenseAction({ type: 'remove', id });
+        if (!isPendingLocal) notifyExpenseAction({ type: 'remove', id });
     }
 
     function syncSelectOptionsWithMembers(deviceOwner, payer) {
@@ -750,7 +754,7 @@
                     category: document.getElementById('expense-category')?.value || 'その他',
                     note: String(document.getElementById('expense-note')?.value || '').trim().slice(0, 120),
                     createdAt: new Date().toISOString(),
-                    creatorUid: access.uid || safeLoad(deviceOwnerStorageKey(), '') || 'local-user',
+                    creatorUid: isPending ? '' : (access.uid || ''),
                     splitMode,
                     participantIds,
                     syncStatus: isPending ? 'pending' : 'synced',
@@ -780,8 +784,11 @@
             remoteExpensesBound = true;
             window.addEventListener('shiori-expenses-remote', event => {
                 if (!expenseIsUnlocked()) return;
-                const expenses = Array.isArray(event.detail) ? event.detail : [];
-                safeSave(EXPENSE_KEY, expenses);
+                const incoming = Array.isArray(event.detail) ? event.detail : [];
+                const merged = typeof window.shioriMergeWithOfflineQueue === 'function'
+                    ? window.shioriMergeWithOfflineQueue(incoming, window.currentTripId)
+                    : incoming;
+                safeSave(EXPENSE_KEY, merged);
                 renderExpenses();
             });
             window.addEventListener('shiori-members-changed', () => {

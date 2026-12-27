@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   X,
   Crosshair,
@@ -35,6 +35,7 @@ interface SpotDrawerProps {
   geoPoint?: GeoPoint;
   geocoding: boolean;
   onUpdate: (nextCard: TripCard) => void;
+  onPatchCard?: (cardId: string, updater: (latest: TripCard) => TripCard) => void;
   onReGeocode: () => void;
   onFocusMap: () => void;
   onDuplicate: () => void;
@@ -53,6 +54,7 @@ export function SpotDrawer({
   geoPoint,
   geocoding,
   onUpdate,
+  onPatchCard,
   onReGeocode,
   onFocusMap,
   onDuplicate,
@@ -67,6 +69,13 @@ export function SpotDrawer({
   const [openSmart, setOpenSmart] = useState(false);
   const [smartText, setSmartText] = useState('');
   const [smartBusy, setSmartBusy] = useState(false);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const [geminiKey, setGeminiKey] = useState(() => {
     try {
       return localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
@@ -114,26 +123,40 @@ export function SpotDrawer({
 
   const handleSmartExtract = async () => {
     if (!smartText.trim()) return;
+    const targetCardId = card.cardId;
+    const inputText = smartText;
+    const keySnapshot = geminiKey.trim();
     setSmartBusy(true);
     try {
-      const extracted = geminiKey.trim()
-        ? await extractWithGemini(smartText, geminiKey)
-        : parseSmartCardInput(smartText);
-      const next = applySmartExtractToCard(card, extracted);
-      onUpdate(next);
-      setOpenRes(Boolean(next.reservation && Object.keys(next.reservation).length));
+      const extracted = keySnapshot
+        ? await extractWithGemini(inputText, keySnapshot)
+        : parseSmartCardInput(inputText);
+      if (!isMountedRef.current) return;
+      if (onPatchCard) {
+        onPatchCard(targetCardId, (latest) => applySmartExtractToCard(latest, extracted));
+      } else {
+        onUpdate(applySmartExtractToCard(card, extracted));
+      }
+      if (extracted.reservation && Object.keys(extracted.reservation).length) {
+        setOpenRes(true);
+      }
       setSmartText('');
       setOpenSmart(false);
       onNotify(
-        geminiKey.trim() ? 'Geminiで情報を抽出して反映しました。' : 'テキストから情報を抽出して反映しました。',
+        keySnapshot ? 'Geminiで情報を抽出して反映しました。' : 'テキストから情報を抽出して反映しました。',
         'success'
       );
     } catch (err) {
-      const fallback = parseSmartCardInput(smartText);
-      onUpdate(applySmartExtractToCard(card, fallback));
+      if (!isMountedRef.current) return;
+      const fallback = parseSmartCardInput(inputText);
+      if (onPatchCard) {
+        onPatchCard(targetCardId, (latest) => applySmartExtractToCard(latest, fallback));
+      } else {
+        onUpdate(applySmartExtractToCard(card, fallback));
+      }
       onNotify(`Gemini抽出に失敗したためローカル抽出を適用しました: ${(err as Error).message}`, 'info');
     } finally {
-      setSmartBusy(false);
+      if (isMountedRef.current) setSmartBusy(false);
     }
   };
 

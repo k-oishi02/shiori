@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -471,13 +472,19 @@ export async function saveOrPublishTrip(params: {
     }
 
     if (publish) {
-      const seenGrants = new Set<string>();
-      for (const dist of activeDists) {
-        const distSnap = await tx.get(doc(db, 'adminDistributions', dist.id));
+      const distSnaps = await Promise.all(
+        activeDists.map((dist) => tx.get(doc(db, 'adminDistributions', dist.id)))
+      );
+      activeDists.forEach((dist, idx) => {
+        const distSnap = distSnaps[idx];
         const actual = distSnap.exists() ? (distSnap.data() as Record<string, unknown>) : null;
         if (!actual || actual.tripId !== tripId || actual.status !== 'active' || actual.grantId !== dist.grantId) {
           throw new Error('公開対象の共有ルームが変更されました。もう一度お試しください。');
         }
+      });
+
+      const seenGrants = new Set<string>();
+      for (const dist of activeDists) {
         if (seenGrants.has(dist.grantId)) continue;
         seenGrants.add(dist.grantId);
         tx.set(
@@ -810,6 +817,19 @@ export async function pushDistributionToEmails(params: {
       ...(distData.sharedEmails || {}),
     } as Record<string, { nickname: string; sharedAt: string }>;
 
+    // Never write plaintext passcodes or grantId into enumerable legacy accessGrants/{emailHash}.
+    const legacyPayload: Record<string, unknown> = {
+      tripId,
+      roomId: distribution.roomId,
+      ledgerToken,
+      accessId: bareAccessId,
+      grantId: '',
+      label,
+      sharedAt: nowIso,
+      ...(itemTitle ? { title: itemTitle } : {}),
+      ...(passcode ? { requiresPasscode: true } : {}),
+    };
+
     targets.forEach((t, idx) => {
       sharedEmails[t.email] = { nickname: t.nickname, sharedAt: nowIso };
       const prev = inboxSnaps[idx].exists() ? (inboxSnaps[idx].data() || {}) : {};
@@ -820,7 +840,7 @@ export async function pushDistributionToEmails(params: {
         status: 'active',
         items: {
           ...prevItems,
-          [distribution.roomId]: mirrorPayload,
+          [distribution.roomId]: legacyPayload,
         },
         updatedAt: serverTimestamp(),
         updatedBy: adminUid,
@@ -1080,6 +1100,15 @@ export async function loadDiscoveredGoogleContacts(
 // Option 3: Sync Studio preferences (Google Maps API Key & Map Style) per admin account
 export async function loadAdminStudioPrefs(uid: string): Promise<AdminStudioPrefs | null> {
   try {
+    const privateSnap = await getDoc(doc(db, 'admins', uid, 'private', 'studioPrefs'));
+    if (privateSnap.exists()) {
+      const raw = privateSnap.data();
+      if (raw && typeof raw === 'object') return raw as AdminStudioPrefs;
+    }
+  } catch {
+    // Fall back to legacy admins/{uid}.studioPrefs if private subcollection rule is not deployed yet
+  }
+  try {
     const snap = await getDoc(doc(db, 'admins', uid));
     if (!snap.exists()) return null;
     const raw = snap.data()?.studioPrefs;
@@ -1095,10 +1124,26 @@ export async function saveAdminStudioPrefs(
   prefs: Partial<AdminStudioPrefs>
 ): Promise<boolean> {
   try {
-    const snap = await getDoc(doc(db, 'admins', uid));
-    const prev = (snap.exists() && snap.data()?.studioPrefs && typeof snap.data()?.studioPrefs === 'object'
-      ? snap.data()?.studioPrefs
-      : {}) as Record<string, unknown>;
+    const privateRef = doc(db, 'admins', uid, 'private', 'studioPrefs');
+    let prev: Record<string, unknown> = {};
+    try {
+      const privateSnap = await getDoc(privateRef);
+      if (privateSnap.exists() && privateSnap.data() && typeof privateSnap.data() === 'object') {
+        prev = privateSnap.data() as Record<string, unknown>;
+      }
+    } catch {
+      // ignore read failure and fall back below
+    }
+    if (Object.keys(prev).length === 0) {
+      try {
+        const legacySnap = await getDoc(doc(db, 'admins', uid));
+        if (legacySnap.exists() && legacySnap.data()?.studioPrefs && typeof legacySnap.data()?.studioPrefs === 'object') {
+          prev = legacySnap.data()?.studioPrefs as Record<string, unknown>;
+        }
+      } catch {
+        // ignore
+      }
+    }
     const merged: Record<string, unknown> = {
       ...prev,
       ...prefs,
@@ -1106,12 +1151,28 @@ export async function saveAdminStudioPrefs(
     };
     if (merged.googleMapsApiKey === undefined) delete merged.googleMapsApiKey;
     if (merged.mapStyle === undefined) delete merged.mapStyle;
-    await setDoc(
-      doc(db, 'admins', uid),
-      { studioPrefs: merged, updatedAt: serverTimestamp() },
-      { merge: true }
-    );
-    return true;
+    try {
+      await setDoc(privateRef, merged, { merge: true });
+      // Remove legacy plaintext API key from shared admins/{uid} doc on best-effort basis
+      try {
+        await setDoc(
+          doc(db, 'admins', uid),
+          { studioPrefs: deleteField(), updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+      } catch {
+        // non-fatal cleanup
+      }
+      return true;
+    } catch {
+      // Fallback only if private subcollection rule hasn't been deployed yet
+      await setDoc(
+        doc(db, 'admins', uid),
+        { studioPrefs: merged, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      return true;
+    }
   } catch {
     return false;
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { UserCheck, X } from 'lucide-react';
 import type {
   AdminSession,
@@ -20,6 +20,7 @@ import {
   markAdminInviteAccepted,
   saveAdminRole,
   saveLocalTripsMap,
+  saveOrPublishTrip,
   subscribeAdminTrips,
   subscribeDistributions,
   subscribePublishedTrips,
@@ -70,6 +71,8 @@ export function App() {
   const [knownMembers, setKnownMembers] = useState<KnownMember[]>([]);
 
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
+  const activeTripIdRef = useRef<string | null>(null);
+  activeTripIdRef.current = activeTripId;
   const [rolesOpen, setRolesOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -136,7 +139,16 @@ export function App() {
   useEffect(() => {
     if (!session || session.mode !== 'cloud') return;
     const unsubTrips = subscribeAdminTrips(
-      (next) => setRecords(next),
+      (next) =>
+        setRecords((prev) => {
+          const openId = activeTripIdRef.current;
+          if (openId && !next.has(openId) && prev.has(openId)) {
+            const merged = new Map(next);
+            merged.set(openId, prev.get(openId)!);
+            return merged;
+          }
+          return next;
+        }),
       (err) => notify(`しおり一覧を取得できませんでした: ${err.message}`, 'error')
     );
     const unsubPub = subscribePublishedTrips(
@@ -229,27 +241,64 @@ export function App() {
     setPublishedIds(new Set());
   };
 
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
+
   const handleRecordUpdated = useCallback((updated: TripRecord) => {
-    setRecords((prev) => {
-      const next = new Map(prev);
-      next.set(updated.trip.tripId, updated);
-      if (updated.source === 'local') {
-        saveLocalTripsMap(next);
-      }
-      return next;
-    });
+    const next = new Map(recordsRef.current);
+    next.set(updated.trip.tripId, updated);
+    recordsRef.current = next;
+    setRecords(next);
+    if (updated.source === 'local') {
+      saveLocalTripsMap(next);
+    }
     if (updated.published) {
       setPublishedIds((prev) => {
-        const next = new Set(prev);
-        next.add(updated.trip.tripId);
-        return next;
+        const nextIds = new Set(prev);
+        nextIds.add(updated.trip.tripId);
+        return nextIds;
       });
     }
   }, []);
 
+  const persistCloudDraft = useCallback(
+    async (rec: TripRecord, label: string): Promise<TripRecord | null> => {
+      if (!session || session.mode !== 'cloud') return rec;
+      try {
+        const res = await saveOrPublishTrip({
+          trip: rec.trip,
+          planning: rec.planning,
+          expectedVersion: rec.version,
+          alreadyPublished: rec.published || publishedIds.has(rec.trip.tripId),
+          publish: false,
+          adminUid: session.uid,
+          adminEmail: session.email,
+          adminName: session.name,
+        });
+        const saved: TripRecord = {
+          ...rec,
+          trip: res.trip,
+          planning: res.planning,
+          version: res.version,
+          source: 'cloud',
+          updatedAt: new Date(),
+        };
+        handleRecordUpdated(saved);
+        return saved;
+      } catch (err) {
+        notify(`${label}の保存に失敗しました: ${(err as Error).message}`, 'error');
+        return null;
+      }
+    },
+    [session, publishedIds, handleRecordUpdated, notify]
+  );
+
   const handleCreateTrip = (rec: TripRecord) => {
     handleRecordUpdated(rec);
     setActiveTripId(rec.trip.tripId);
+    if (session?.mode === 'cloud') {
+      void persistCloudDraft(rec, '新規しおり');
+    }
     notify(`「${rec.trip.title}」を作成しました。`, 'success');
   };
 
@@ -272,6 +321,9 @@ export function App() {
       };
       handleRecordUpdated(rec);
       setActiveTripId(rec.trip.tripId);
+      if (session?.mode === 'cloud') {
+        void persistCloudDraft(rec, 'インポートしおり');
+      }
       notify(`「${rec.trip.title}」を読み込みました。`, 'success');
     } catch (err) {
       notify(`JSONを読み込めませんでした: ${(err as Error).message}`, 'error');
@@ -288,23 +340,41 @@ export function App() {
       title: `${src.trip.title}（コピー）`,
       archived: false,
     };
-    handleRecordUpdated({
+    const copyRec: TripRecord = {
       trip: copyTrip,
       planning: JSON.parse(JSON.stringify(src.planning)),
       version: '',
       source: session?.mode || 'local',
       published: false,
       updatedAt: new Date(),
-    });
-    notify('しおりを複製しました。', 'success');
+    };
+    handleRecordUpdated(copyRec);
+    if (session?.mode === 'cloud') {
+      void persistCloudDraft(copyRec, '複製しおり').then((saved) => {
+        if (saved) notify('しおりを複製して保存しました。', 'success');
+      });
+    } else {
+      notify('しおりを複製しました。', 'success');
+    }
   };
 
   const handleToggleArchive = (tripId: string) => {
     const src = records.get(tripId);
     if (!src) return;
     const nextTrip = { ...src.trip, archived: !src.trip.archived };
-    handleRecordUpdated({ ...src, trip: nextTrip });
-    notify(nextTrip.archived ? 'アーカイブしました。' : 'アーカイブを解除しました。', 'info');
+    const nextRec: TripRecord = { ...src, trip: nextTrip };
+    handleRecordUpdated(nextRec);
+    if (session?.mode === 'cloud') {
+      void persistCloudDraft(nextRec, 'アーカイブ変更').then((saved) => {
+        if (!saved) {
+          handleRecordUpdated(src);
+        } else {
+          notify(nextTrip.archived ? 'アーカイブしました。' : 'アーカイブを解除しました。', 'info');
+        }
+      });
+    } else {
+      notify(nextTrip.archived ? 'アーカイブしました。' : 'アーカイブを解除しました。', 'info');
+    }
   };
 
   const activeRecord = activeTripId ? records.get(activeTripId) : undefined;

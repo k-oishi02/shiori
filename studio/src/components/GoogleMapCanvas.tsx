@@ -80,6 +80,7 @@ interface GoogleMapCanvasProps {
   onGoogleReadyChange: (ready: boolean) => void;
   onViewportChange?: (viewport: MapViewport) => void;
   focusTrigger: number;
+  dirty?: boolean;
 }
 
 type MapStyleMode = 'pale' | 'roadmap' | 'hybrid';
@@ -183,6 +184,7 @@ export function GoogleMapCanvas({
   onGoogleReadyChange,
   onViewportChange,
   focusTrigger,
+  dirty = false,
 }: GoogleMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
@@ -213,6 +215,7 @@ export function GoogleMapCanvas({
   const [ready, setReady] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [promptDismissed, setPromptDismissed] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [mapStyle, setMapStyle] = useState<MapStyleMode>(
     () => session.studioPrefs?.mapStyle || 'pale'
@@ -1055,23 +1058,37 @@ export function GoogleMapCanvas({
     if ((map.getZoom() || 0) < 14) map.setZoom(14);
   }, [selectedCardId, ready]);
 
-  const handleSaveKey = (e: React.FormEvent) => {
+  const handleSaveKey = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingKey) return;
     const cleaned = draftKey.trim();
-    saveGoogleMapsApiKey(cleaned);
-    setApiKey(cleaned);
-    setKeyModalOpen(false);
-    if (session.mode === 'cloud') {
-      void saveAdminStudioPrefs(session.uid, { googleMapsApiKey: cleaned }).then((ok) => {
-        setSyncedWithCloud(ok && Boolean(cleaned));
-      });
+    const shouldReload = Boolean(cleaned && apiKey && cleaned !== apiKey);
+    if (
+      shouldReload &&
+      dirty &&
+      typeof window !== 'undefined' &&
+      !window.confirm('未保存の変更があります。APIキーを切り替えてページを再読み込みしますか？')
+    ) {
+      return;
     }
-    if (!cleaned) {
-      setReady(false);
-      onGoogleReadyChange(false);
-    } else if (apiKey && cleaned !== apiKey) {
-      // Reload page cleanly when switching an already initialized Google Maps key
-      window.location.reload();
+    setSavingKey(true);
+    try {
+      saveGoogleMapsApiKey(cleaned);
+      if (session.mode === 'cloud') {
+        const ok = await saveAdminStudioPrefs(session.uid, { googleMapsApiKey: cleaned });
+        setSyncedWithCloud(ok && Boolean(cleaned));
+      }
+      setApiKey(cleaned);
+      setKeyModalOpen(false);
+      if (!cleaned) {
+        setReady(false);
+        onGoogleReadyChange(false);
+      } else if (shouldReload) {
+        // Reload only after cloud preferences have finished persisting
+        window.location.reload();
+      }
+    } finally {
+      setSavingKey(false);
     }
   };
 
@@ -1149,11 +1166,11 @@ export function GoogleMapCanvas({
 
             <button
               type="submit"
-              disabled={!draftKey.trim()}
+              disabled={!draftKey.trim() || savingKey}
               className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#6e7be2] text-sm font-semibold text-white transition hover:bg-[#5c6ad8] disabled:opacity-45"
             >
               <Check className="h-4 w-4" />
-              保存して Google マップを表示
+              {savingKey ? '保存中…' : '保存して Google マップを表示'}
             </button>
 
             <details className="mt-5 rounded-2xl bg-slate-50/90 p-3.5 text-[11px] leading-relaxed text-slate-600 ring-1 ring-slate-200/70">

@@ -19,6 +19,11 @@ rules_version = '2';
 //   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
 //   - updatedBy: string (optional, 1..128 chars)
 //
+// Subcollection: admins/{uid}/private/studioPrefs
+//   - googleMapsApiKey: string (optional, <= 200 chars) - personal API key (owner admin only)
+//   - mapStyle: string 'pale' | 'roadmap' | 'hybrid' (optional)
+//   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
+//
 // Collection: adminTrips/{tripId}
 //   - tripId: string (required, matches doc ID, 1..80 chars, immutable)
 //   - title: string (required, 1..120 chars)
@@ -29,7 +34,7 @@ rules_version = '2';
 //   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
 //   - updatedBy: string (optional, 1..128 chars)
 //
-// Collection: publishedTrips/{tripId}
+// Collection: publishedTrips/{tripId} (admin-only)
 //   - tripId: string (required, matches doc ID, 1..80 chars, immutable)
 //   - title: string (required, 1..120 chars)
 //   - published: bool (required)
@@ -67,17 +72,21 @@ rules_version = '2';
 //     - admin_known_members_v1 (kind == 'knownMembersDirectory', status == 'directory', members map <= 500)
 //     - admin_member_groups_v1 (kind == 'memberGroupsDirectory', status == 'directory', groups list <= 100)
 //     - admin_pending_invites_v1 (kind == 'pendingAdminInvitesDirectory', status == 'directory', items map <= 200)
-//   Hashed/unguessable docs (get allowed for signed-in users, list/write admin-only):
-//     - Trip grant (no 'kind'): tripId, roomId, ledgerToken, status ('active'|'revoked'),
-//       title (opt <= 120), payloadJson (1..750000), publishedRevision (opt), createdAt (opt), updatedAt (opt), createdBy (opt)
-//     - participantInbox / memberInbox: kind, status ('active'|'revoked'), items map <= 200,
-//       targetUid (opt 1..128), updatedAt (opt), updatedBy (opt)
-//     - emailInbox (legacy hashed fallback): kind, targetEmailHash (1..128), status ('active'|'revoked'),
+//   Kind-aware get access (list/write admin-only; nonexistent docs denied for non-admins):
+//     - Trip grant (no 'kind', status == 'active'): signed-in non-directory get; tripId, roomId,
+//       ledgerToken, status ('active'|'revoked'), title (opt <= 120), payloadJson (1..750000),
+//       publishedRevision (opt), createdAt (opt), updatedAt (opt), createdBy (opt)
+//     - participantInbox / memberInbox (status == 'active'): signed-in non-directory get only when
+//       targetUid == request.auth.uid; kind, status ('active'|'revoked'), items map <= 200,
+//       targetUid (opt 1..128 in schema; required for non-admin get), updatedAt (opt), updatedBy (opt)
+//     - emailInbox (legacy hashed fallback): admin-only get (verified Google clients read
+//       userEmailInboxes/{email}); kind, targetEmailHash (1..128), status ('active'|'revoked'),
 //       items map <= 200, updatedAt (opt), updatedBy (opt)
-//     - adminInvite: kind, emailHash (1..128), email (valid email), name (0..80),
-//       role ('owner'|'editor'), status ('pending'|'accepted'|'revoked'), invitedBy (opt), invitedAt (opt), updatedAt (opt)
-//   NOTE: Client writes to trip/inbox docs rely on SHA-256 doc ID entropy for non-directory get access.
-//         Prefer migrating email inbox reads exclusively to userEmailInboxes/{email} over time.
+//     - adminInvite: verified Google get only when token.email.lower() == email; kind, emailHash (1..128),
+//       email (valid lowercase email), name (0..80), role ('owner'|'editor'),
+//       status ('pending'|'accepted'|'revoked'), invitedBy (opt), invitedAt (opt), updatedAt (opt)
+//     - Any other/unknown kind: admin-only get.
+//   NOTE: Client writes to trip/inbox docs rely on SHA-256 doc ID entropy for non-directory trip grant get.
 //
 // Collection: userEmailInboxes/{email}
 //   - kind: string 'verifiedEmailInbox' (required)
@@ -119,7 +128,7 @@ rules_version = '2';
 //   - note: string (optional, 0..120 chars)
 //   - comment: string (optional, 0..120 chars, legacy compatibility)
 //   - createdAt: timestamp | ISO 8601 string (required, immutable)
-//   - creatorUid: string (required, 1..128 chars, == auth.uid on member create, immutable for members)
+//   - creatorUid: string (required, 1..128 chars, == auth.uid on member create/update/delete, immutable for members)
 //   - splitMode: string 'equal' | 'selected' (optional)
 //   - participantIds: list (optional, size <= 50)
 //
@@ -503,6 +512,39 @@ service cloud.firestore {
         );
     }
 
+    function canGetAccessGrant(grantId) {
+      return isSignedIn() &&
+        !isInternalDirectoryDoc(grantId) &&
+        resource != null &&
+        (
+          (
+            !('kind' in resource.data) &&
+            'status' in resource.data &&
+            resource.data.status == 'active'
+          ) ||
+          (
+            'kind' in resource.data &&
+            resource.data.kind in ['participantInbox', 'memberInbox'] &&
+            'status' in resource.data &&
+            resource.data.status == 'active' &&
+            'targetUid' in resource.data &&
+            resource.data.targetUid is string &&
+            resource.data.targetUid == request.auth.uid
+          ) ||
+          (
+            'kind' in resource.data &&
+            resource.data.kind == 'adminInvite' &&
+            isGoogleUser() &&
+            request.auth.token.email_verified == true &&
+            'email' in request.auth.token &&
+            request.auth.token.email is string &&
+            'email' in resource.data &&
+            resource.data.email is string &&
+            request.auth.token.email.lower() == resource.data.email
+          )
+        );
+    }
+
     function isValidUserEmailInbox(data, email) {
       return hasRequiredFields(['kind', 'email', 'status', 'items']) &&
         hasOnlyAllowedFields(['kind', 'email', 'status', 'items', 'updatedAt', 'updatedBy']) &&
@@ -677,6 +719,16 @@ service cloud.firestore {
       allow update: if (isOwner() && isValidAdminProfile(request.resource.data)) ||
         (isActiveAdmin() && request.auth.uid == uid && isValidAdminStudioPrefsUpdate());
       allow delete: if isOwner();
+
+      // Private per-admin settings (e.g. studioPrefs with googleMapsApiKey)
+      match /private/{docId} {
+        allow read: if isActiveAdmin() && request.auth.uid == uid;
+        allow create, update: if isActiveAdmin() &&
+          request.auth.uid == uid &&
+          docId == 'studioPrefs' &&
+          isValidStudioPrefs(request.resource.data);
+        allow delete: if isActiveAdmin() && request.auth.uid == uid && docId == 'studioPrefs';
+      }
     }
 
     // Private admin drafts & planning notes
@@ -689,10 +741,9 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
 
-    // Published trips snapshot
+    // Published trips snapshot (admin-only; participants read via secret-hashed accessGrants)
     match /publishedTrips/{tripId} {
-      allow get: if isActiveAdmin() || (isSignedIn() && resource.data.published == true);
-      allow list: if isActiveAdmin();
+      allow read: if isActiveAdmin();
       allow create: if isActiveAdmin() && isValidPublishedTrip(request.resource.data, tripId);
       allow update: if isActiveAdmin() &&
         isValidPublishedTrip(request.resource.data, tripId) &&
@@ -720,9 +771,9 @@ service cloud.firestore {
       allow delete: if isActiveAdmin();
     }
 
-    // Access grants & internal admin directories (block non-admin access to directory docs)
+    // Access grants & internal admin directories (kind-aware get; admin-only list/write)
     match /accessGrants/{grantId} {
-      allow get: if isActiveAdmin() || (isSignedIn() && !isInternalDirectoryDoc(grantId));
+      allow get: if isActiveAdmin() || canGetAccessGrant(grantId);
       allow list: if isActiveAdmin();
       allow create: if isActiveAdmin() && isValidAccessGrant(request.resource.data, grantId);
       allow update: if isActiveAdmin() &&
@@ -731,6 +782,7 @@ service cloud.firestore {
         isImmutableIfPresent('tripId') &&
         isImmutableIfPresent('roomId') &&
         isImmutableIfPresent('ledgerToken') &&
+        isImmutableIfPresent('targetUid') &&
         isImmutableIfPresent('createdAt') &&
         isImmutableIfPresent('createdBy');
       allow delete: if isActiveAdmin();
@@ -800,12 +852,18 @@ service cloud.firestore {
           isActiveAdmin() ||
           (
             isActiveRoomMember(roomId) &&
+            'creatorUid' in resource.data &&
+            resource.data.creatorUid == request.auth.uid &&
             isImmutableIfPresent('id') &&
             isImmutableIfPresent('createdAt') &&
             request.resource.data.creatorUid == resource.data.creatorUid
           )
         );
-        allow delete: if isActiveAdmin() || isActiveRoomMember(roomId);
+        allow delete: if isActiveAdmin() || (
+          isActiveRoomMember(roomId) &&
+          'creatorUid' in resource.data &&
+          resource.data.creatorUid == request.auth.uid
+        );
       }
 
       // Participant spot suggestions

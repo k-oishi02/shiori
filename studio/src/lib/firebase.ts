@@ -68,7 +68,19 @@ export async function checkAdminAccess(user: User): Promise<AdminAccessCheck> {
   if (snap.exists() && snap.data()?.active === true) {
     const data = snap.data() || {};
     const role: 'owner' | 'editor' = data.role === 'owner' ? 'owner' : 'editor';
-    const rawPrefs = data.studioPrefs && typeof data.studioPrefs === 'object' ? data.studioPrefs : null;
+    let rawPrefs: Record<string, unknown> | null = null;
+    try {
+      const privateSnap = await getDoc(doc(db, 'admins', user.uid, 'private', 'studioPrefs'));
+      if (privateSnap.exists()) {
+        const pd = privateSnap.data();
+        if (pd && typeof pd === 'object') rawPrefs = pd as Record<string, unknown>;
+      }
+    } catch {
+      // Fall back to legacy admins/{uid}.studioPrefs if private subcollection rule is not deployed yet
+    }
+    if (!rawPrefs && data.studioPrefs && typeof data.studioPrefs === 'object') {
+      rawPrefs = data.studioPrefs as Record<string, unknown>;
+    }
     const studioPrefs: AdminStudioPrefs | null = rawPrefs
       ? {
           googleMapsApiKey:

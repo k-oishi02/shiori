@@ -1,5 +1,30 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const fsMocks = vi.hoisted(() => ({
+  getDocs: vi.fn(),
+  runTransaction: vi.fn(),
+}));
+
+vi.mock('../firebase', () => ({ db: { __mock: true } }));
+vi.mock('firebase/firestore', () => ({
+  collection: (_db: unknown, ...segs: string[]) => ({ path: segs.join('/') }),
+  deleteField: () => ({ __delete: true }),
+  doc: (base: unknown, ...segs: string[]) => ({
+    path: typeof base === 'object' && base && 'path' in base ? `${(base as { path: string }).path}/${segs.join('/') || 'auto'}` : segs.join('/'),
+  }),
+  getDoc: vi.fn(),
+  getDocs: fsMocks.getDocs,
+  limit: vi.fn(),
+  onSnapshot: vi.fn(),
+  orderBy: vi.fn(),
+  query: vi.fn(),
+  runTransaction: fsMocks.runTransaction,
+  serverTimestamp: () => 'SERVER_TS',
+  setDoc: vi.fn(),
+  writeBatch: vi.fn(),
+}));
+
 import {
   buildAccessSecret,
   buildContactPasscodeMessage,
@@ -17,6 +42,7 @@ import {
   participantJoinUrl,
   randomToken,
   resolveParticipantBaseUrl,
+  saveOrPublishTrip,
   splitAccessSecret,
 } from '../firestoreAdmin';
 
@@ -202,5 +228,68 @@ describe('firestoreAdmin helpers', () => {
 
     const emptyTo = new URL(buildGmailComposeUrl({ to: [], subject: '件名', body: '本文' }));
     expect(emptyTo.searchParams.has('to')).toBe(false);
+  });
+
+  it('saveOrPublishTrip executes all tx.get reads before any tx.set writes when republishing with 2+ active rooms', async () => {
+    const ops: string[] = [];
+    const distRows = [
+      { id: 'room-1', data: () => ({ tripId: 'trip-multi', status: 'active', grantId: 'grant-1', accessId: 'ABCD2345EFGH', ledgerToken: 'A'.repeat(43), label: 'Room 1' }) },
+      { id: 'room-2', data: () => ({ tripId: 'trip-multi', status: 'active', grantId: 'grant-2', accessId: 'WXYZ23456789', ledgerToken: 'B'.repeat(43), label: 'Room 2' }) },
+    ];
+    fsMocks.getDocs.mockResolvedValueOnce({
+      forEach: (cb: (d: (typeof distRows)[number]) => void) => distRows.forEach(cb),
+    });
+    fsMocks.runTransaction.mockImplementationOnce(async (_db: unknown, fn: (tx: unknown) => Promise<void>) => {
+      let wrote = false;
+      const tx = {
+        get: async (ref: { path: string }) => {
+          ops.push(`get:${ref.path}`);
+          if (wrote) throw new Error('Firestore transactions require all reads to be executed before all writes');
+          if (ref.path === 'adminDistributions/room-1') {
+            return { exists: () => true, data: () => ({ tripId: 'trip-multi', status: 'active', grantId: 'grant-1' }) };
+          }
+          if (ref.path === 'adminDistributions/room-2') {
+            return { exists: () => true, data: () => ({ tripId: 'trip-multi', status: 'active', grantId: 'grant-2' }) };
+          }
+          return { exists: () => false, data: () => undefined };
+        },
+        set: (ref: { path: string }) => {
+          wrote = true;
+          ops.push(`set:${ref.path}`);
+        },
+      };
+      await fn(tx);
+    });
+
+    await saveOrPublishTrip({
+      trip: {
+        schemaVersion: 2,
+        tripId: 'trip-multi',
+        title: 'マルチルーム再公開テスト',
+        subtitle: '',
+        catchphrase: '',
+        startDate: '2026-12-27',
+        endDate: '2026-12-27',
+        theme: { mode: 'auto', accent: '#6e7be2', atmosphere: 'ocean' },
+        features: { nowMode: true, expenses: true, notifications: true },
+        dayLabels: { day1: 'DAY 1' },
+        daySettings: { day1: {} },
+        days: { day1: [] },
+        checklist: [],
+        weatherLocations: {},
+        archived: false,
+      },
+      planning: { schemaVersion: 3, candidates: [], notes: '', lastSavedAt: '2026-12-27T00:00:00Z' },
+      expectedVersion: '',
+      alreadyPublished: true,
+      publish: true,
+      adminUid: 'admin-owner-1234',
+    });
+
+    const firstSetIdx = ops.findIndex((op) => op.startsWith('set:'));
+    const lastGetIdx = ops.map((op, i) => (op.startsWith('get:') ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+    expect(firstSetIdx).toBeGreaterThan(lastGetIdx);
+    expect(ops.slice(0, firstSetIdx)).toContain('get:adminDistributions/room-1');
+    expect(ops.slice(0, firstSetIdx)).toContain('get:adminDistributions/room-2');
   });
 });

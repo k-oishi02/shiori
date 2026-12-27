@@ -193,3 +193,7 @@ export async function drainOfflineExpenseQueue({ tripId, syncHandler, onProgress
     isSyncDraining = false;
   }
 }
+
+if (typeof window !== 'undefined') {
+  Object.assign(window, { shioriEnqueueOfflineExpense: enqueueOfflineExpense, shioriGetPendingExpenses: getPendingExpenses, shioriIsExpensePendingSync: isExpensePendingSync, shioriGetPendingQueueCount: getPendingQueueCount, shioriMergeWithOfflineQueue: mergeWithOfflineQueue, shioriReadRawOfflineQueue: readRawQueue, shioriWriteRawOfflineQueue: writeRawQueue });
+}

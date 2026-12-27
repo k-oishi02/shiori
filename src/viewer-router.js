@@ -109,6 +109,7 @@ export async function fetchTripConfig(tripId) {
 
 export function accessRegistrationErrorMessage(error) {
   const code = String(error?.code || '');
+  if (code.includes('access/not-ready')) return '招待確認サービスを準備しています。数秒後に再度お試しください。';
   if (code.includes('access/full')) return 'この共有ルームは定員に達しています。管理者へ連絡してください。';
   if (code.includes('access/passcode-invalid')) return 'パスコードが正しくありません。管理者から届いたパスコードを確認してください。';
   if (code.includes('access/timeout') || code.includes('access/unavailable')) return '通信がタイムアウトしました。電波状況を確認してもう一度お試しください。';
@@ -116,7 +117,7 @@ export function accessRegistrationErrorMessage(error) {
 }
 
 export async function redeemAndStoreAccess(accessId, passcode = '') {
-  if (typeof window === 'undefined' || typeof window._redeemAccessId !== 'function') throw new Error('招待確認サービスを準備しています。少し待って再度お試しください。');
+  if (typeof window === 'undefined' || typeof window._redeemAccessId !== 'function') throw Object.assign(new Error('招待確認サービスを準備しています。少し待って再度お試しください。'), { code: 'access/not-ready' });
   const result = await window._redeemAccessId(accessId, passcode);
   saveTripAccess(result.tripId, { ledger: result.ledgerToken, accessId, passcode: result.passcode || passcode, grantId: result.grantId });
   if (typeof localStorage !== 'undefined') localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${result.tripId}:${result.grantId}`, JSON.stringify(result.trip));
@@ -145,8 +146,11 @@ export async function beginAutomaticAccessRegistration(rawPending) {
     if (typeof history !== 'undefined') history.replaceState(null, '', buildTripHref(result.tripId));
     initAppRouter();
   } catch (error) {
-    sessionStorage.removeItem(PENDING_ACCESS_ID_KEY); automaticAccessId = '';
-    if (typeof history !== 'undefined') history.replaceState(null, '', './');
+    automaticAccessId = '';
+    if (!String(error?.code || '').includes('access/not-ready')) {
+      sessionStorage.removeItem(PENDING_ACCESS_ID_KEY);
+      if (typeof history !== 'undefined') history.replaceState(null, '', './');
+    }
     setAddTripPrompt(accessId, accessRegistrationErrorMessage(error));
   }
 }
