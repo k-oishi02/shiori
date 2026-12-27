@@ -18,9 +18,7 @@ import './offline-expense-queue.js';
 export const tripStore = createTripStore();
 initErrorBoundary({ containerId: 'error-boundary-root', fallbackMessage: 'しおりの表示中に予期せぬエラーが発生しました。' });
 
-let participantV2Runtime = null;
-let weatherRefreshInterval = null;
-let tripLoadRunId = 0;
+let participantV2Runtime = null, weatherRefreshInterval = null, tripLoadRunId = 0, storyObservers = [];
 
 export async function loadShioriData(tripId) {
   const currentLoadId = ++tripLoadRunId;
@@ -64,7 +62,7 @@ export async function loadShioriData(tripId) {
     initScrollStorytelling();
   } catch (error) {
     if (currentLoadId !== tripLoadRunId || (typeof window !== 'undefined' && window.currentTripId !== tripId)) return;
-    reportAppError(error, { action: 'loadShioriData', tripId });
+    if (!String(error?.code || '').startsWith('access/') && !(typeof navigator !== 'undefined' && navigator.onLine === false)) reportAppError(error, { action: 'loadShioriData', tripId });
     handleTripLoadFailure(error);
   }
 }
@@ -74,6 +72,7 @@ export function handlePauseTrip() {
   participantV2Runtime?.deactivateParticipantV2?.();
   participantV2Runtime = null;
   resetDaySwipe();
+  storyObservers.forEach(o => o.disconnect()); storyObservers = [];
   if (weatherRefreshInterval && typeof window !== 'undefined') {
     window.clearInterval(weatherRefreshInterval);
     weatherRefreshInterval = null;
@@ -100,7 +99,8 @@ if (typeof window !== 'undefined') {
 
 export function initScrollStorytelling() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const cards = document.querySelectorAll('.j-card');
+  storyObservers.forEach(o => o.disconnect()); storyObservers = [];
+  const cards = document.querySelectorAll('#day-panels-container .j-card[data-card-id]');
   if (!cards.length) return;
   if ('IntersectionObserver' in window) {
     const viewObs = new IntersectionObserver(ents => ents.forEach(e => { if (e.isIntersecting) e.target.classList.add('is-in-view'); }), { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
@@ -113,10 +113,11 @@ export function initScrollStorytelling() {
       } else { e.target.classList.remove('is-spot-active'); }
     }), { rootMargin: '-18% 0px -55% 0px', threshold: 0 });
     cards.forEach(c => actObs.observe(c));
+    storyObservers.push(viewObs, actObs);
   } else { cards.forEach(c => c.classList.add('is-in-view')); }
   cards.forEach(c => {
     c.onclick = e => {
-      if (e.target.closest('a, button, details, input')) return;
+      if (e.target.closest('a, button, details, input, select, textarea, label')) return;
       c.classList.toggle('is-expanded');
       c.setAttribute('aria-expanded', String(c.classList.contains('is-expanded')));
     };

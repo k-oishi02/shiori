@@ -79,7 +79,7 @@ export function normalizeEmail(email: string): string {
 
 export function isValidEmail(email: string): boolean {
   const clean = normalizeEmail(email);
-  return clean.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+  return clean.length >= 5 && clean.length <= 160 && /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(clean);
 }
 
 // Exact 43-char base64url token matching SHIORI_app/src/admin-ui.js & src/firebase-sync.js validator
@@ -244,7 +244,7 @@ function decodeCloudDraft(tripId: string, data: Record<string, unknown>, publish
   } else if (data.payload && typeof data.payload === 'object') {
     tripRaw = data.payload;
   }
-  if (typeof data.planningJson === 'string') {
+  if (typeof data.planningJson === 'string' && data.planningJson.trim()) {
     planningRaw = JSON.parse(data.planningJson);
   }
   const trip = migrateTripToV2(tripRaw, tripId);
@@ -583,15 +583,22 @@ export async function createDistributionRoom(params: {
   selectedMembers?: KnownMember[];
 }): Promise<DistributionRecord> {
   const { trip, adminUid } = params;
-  const label = params.label.trim() || 'メンバー共有';
+  const label = (params.label.trim() || 'メンバー共有').slice(0, 80);
   const capacity = Math.min(50, Math.max(1, Math.round(params.capacity || 10)));
-  const cleanPasscode = params.passcode ? normalizePasscode(params.passcode) : '';
-  if (cleanPasscode && !isValidPasscode(cleanPasscode)) {
+  const rawPasscode = params.passcode ?? '';
+  const hasRawPasscode = String(rawPasscode).length > 0;
+  const cleanPasscode = hasRawPasscode ? normalizePasscode(rawPasscode) : '';
+  if (hasRawPasscode && !isValidPasscode(cleanPasscode)) {
     throw new Error('パスコードは4〜16文字（コロン・空白除く）で入力してください。');
   }
+  const cleanTrip = stripPlanningForPublication(trip);
+  const title = cleanTrip.title.trim().slice(0, 120) || '旅行しおり';
   const ledgerToken = randomToken();
-  const roomId = `${trip.tripId}_${ledgerToken}`;
-  const payloadJson = JSON.stringify(stripPlanningForPublication(trip));
+  const roomId = `${cleanTrip.tripId}_${ledgerToken}`;
+  const payloadJson = JSON.stringify(cleanTrip);
+  if (utf8Bytes(payloadJson) > MAX_PAYLOAD_BYTES) {
+    throw new Error('旅程データがサイズ上限（700KB）を超えています。');
+  }
 
   let accessId = '';
   let accessSecret = '';
@@ -609,7 +616,7 @@ export async function createDistributionRoom(params: {
   const batch = writeBatch(db);
   batch.set(doc(db, 'rooms', roomId), {
     schemaVersion: 2,
-    tripId: trip.tripId,
+    tripId: cleanTrip.tripId,
     label,
     status: 'active',
     capacity,
@@ -621,7 +628,7 @@ export async function createDistributionRoom(params: {
   });
   batch.set(doc(db, 'adminDistributions', roomId), {
     roomId,
-    tripId: trip.tripId,
+    tripId: cleanTrip.tripId,
     label,
     ledgerToken,
     accessId: accessSecret,
@@ -632,11 +639,11 @@ export async function createDistributionRoom(params: {
     createdBy: adminUid,
   });
   batch.set(doc(db, 'accessGrants', grantId), {
-    tripId: trip.tripId,
+    tripId: cleanTrip.tripId,
     roomId,
     ledgerToken,
     status: 'active',
-    title: trip.title,
+    title,
     payloadJson,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),

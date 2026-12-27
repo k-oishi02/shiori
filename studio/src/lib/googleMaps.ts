@@ -123,6 +123,7 @@ export function inferBadgeFromGoogleTypes(types: string[] = [], placeName = ''):
   if (set.has('bus_station') || set.has('bus_stop')) return 'BUS';
   if (set.has('train_station') || set.has('subway_station') || set.has('light_rail_station')) return 'TRAIN';
 
+  if (set.has('lodging') || set.has('hotel') || set.has('resort_hotel')) return 'HOTEL';
   if (set.has('cafe') || set.has('bakery') || set.has('coffee_shop')) return 'CAFE';
   if (
     set.has('restaurant') ||
@@ -135,7 +136,6 @@ export function inferBadgeFromGoogleTypes(types: string[] = [], placeName = ''):
   ) {
     return 'GOURMET';
   }
-  if (set.has('lodging') || set.has('hotel') || set.has('resort_hotel')) return 'HOTEL';
   if (set.has('parking') || set.has('gas_station') || set.has('car_rental')) return 'DRIVE';
 
   if (set.has('transit_station')) {
@@ -175,6 +175,9 @@ export function loadGoogleMapsApi(apiKey: string): Promise<typeof google> {
   }
 
   window.gm_authFailure = () => {
+    loadPromise = null;
+    loadedKey = '';
+    document.getElementById('shiori-google-maps-sdk')?.remove();
     authFailureListeners.forEach((fn) => fn());
   };
 
@@ -206,15 +209,19 @@ export function loadGoogleMapsApi(apiKey: string): Promise<typeof google> {
     script.defer = true;
     script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(cleanKey)}&libraries=places&language=ja&region=JP&v=weekly`;
     script.onload = () => {
+      if (loadedKey !== cleanKey) return;
       if (window.google?.maps) {
         resolve(window.google);
       } else {
         loadPromise = null;
+        loadedKey = '';
         reject(new Error('Google Maps SDK の初期化に失敗しました。'));
       }
     };
     script.onerror = () => {
+      if (loadedKey !== cleanKey) return;
       loadPromise = null;
+      loadedKey = '';
       script.remove();
       reject(new Error('Google Maps SDK を読み込めませんでした。ネットワークまたはAPIキー設定を確認してください。'));
     };

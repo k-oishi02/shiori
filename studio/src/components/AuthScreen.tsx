@@ -24,14 +24,36 @@ export function AuthScreen({
   const [copied, setCopied] = useState(false);
   const [inviteCopied, setInviteCopied] = useState(false);
 
+  const copyWithFallback = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fall through to execCommand fallback
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
   const handleCopyUid = async () => {
     if (!unauthorizedUid) return;
-    try {
-      await navigator.clipboard.writeText(unauthorizedUid);
+    if (await copyWithFallback(unauthorizedUid)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Fallback ignored
     }
   };
 
@@ -44,12 +66,9 @@ export function AuthScreen({
     url.searchParams.set('approveEmail', pendingInvite.email);
     url.searchParams.set('approveName', pendingInvite.name);
     url.searchParams.set('approveRole', pendingInvite.role);
-    try {
-      await navigator.clipboard.writeText(url.toString());
+    if (await copyWithFallback(url.toString())) {
       setInviteCopied(true);
       setTimeout(() => setInviteCopied(false), 2000);
-    } catch {
-      // ignore
     }
   };
 

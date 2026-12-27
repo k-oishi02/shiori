@@ -24,13 +24,24 @@ export interface SmartExtractResult {
 
 function safeHttpsUrl(raw: string): string {
   const s = String(raw || '').trim();
-  if (!s || s.length > 2000) return '';
+  if (!s || s.length > 2000 || /[\x00-\x20\x7f\\]/.test(s)) return '';
   try {
     const u = new URL(s);
-    return u.protocol === 'https:' && !u.username && !u.password ? u.href : '';
+    return u.protocol === 'https:' && !u.username && !u.password && (!u.port || u.port === '443') ? u.href : '';
   } catch {
     return '';
   }
+}
+
+function extractJsonObjectText(raw: string): string {
+  const trimmed = String(raw || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const firstObj = trimmed.indexOf('{');
+  const lastObj = trimmed.lastIndexOf('}');
+  return firstObj >= 0 && lastObj > firstObj ? trimmed.slice(firstObj, lastObj + 1) : trimmed;
 }
 
 function padTime(hour: string | number, minute: string | number): string {
@@ -94,15 +105,16 @@ export function parseSmartCardInput(rawText: string): SmartExtractResult {
       !mapUrl &&
       (host === 'maps.app.goo.gl' ||
         (host === 'goo.gl' && pathName.startsWith('/maps/')) ||
-        (host.includes('google.') && pathName.startsWith('/maps')) ||
-        host.startsWith('maps.google.'))
+        (/(?:^|\.)google\.(?:com|co\.jp)$/.test(host) && (pathName === '/maps' || pathName.startsWith('/maps/'))) ||
+        host === 'maps.google.com' ||
+        host === 'maps.google.co.jp')
     ) {
       mapUrl = cleaned;
-    } else if (!tabelog && host.includes('tabelog.com')) {
+    } else if (!tabelog && (host === 'tabelog.com' || host.endsWith('.tabelog.com'))) {
       tabelog = cleaned;
-    } else if (!jalan && host.includes('jalan.net')) {
+    } else if (!jalan && (host === 'jalan.net' || host.endsWith('.jalan.net'))) {
       jalan = cleaned;
-    } else if (!asoview && host.includes('asoview.com')) {
+    } else if (!asoview && (host === 'asoview.com' || host.endsWith('.asoview.com'))) {
       asoview = cleaned;
     } else if (!official) {
       official = cleaned;
@@ -190,6 +202,7 @@ export function applySmartExtractToCard(card: TripCard, extracted: SmartExtractR
 
 export async function extractWithGemini(rawText: string, apiKey: string): Promise<SmartExtractResult> {
   const key = apiKey.trim();
+  if (!key) throw new Error('Gemini APIキーが設定されていません。');
   const providers = resolveGeminiProviders();
   const prompt = `次の旅行予約メールやメモからスポット情報をJSONのみで抽出してください。存在しない項目は空文字にしてください。
 キー: title, time (HH:MM - HH:MM), badge (SPOT|GOURMET|CAFE|HOTEL|TRAIN|DRIVE), desc (75文字以内), mapQuery, reservationNumber, phone, deadline, reservationName, note
@@ -225,7 +238,7 @@ export async function extractWithGemini(rawText: string, apiKey: string): Promis
       if (!saw429OnProvider) {
         lastRes = res;
       }
-      if (res.status === 404) {
+      if (res.status === 404 || res.status >= 500) {
         continue;
       }
       if (res.status === 401 || res.status === 403) {
@@ -241,8 +254,12 @@ export async function extractWithGemini(rawText: string, apiKey: string): Promis
   if (!lastRes || !lastRes.ok) throw new Error(`Gemini API HTTP ${lastRes?.status ?? 'error'}`);
   const data = await lastRes.json();
   const rawOutput = extractGeminiTextFromParts(data?.candidates?.[0]?.content?.parts) || '{}';
-  const cleaned = rawOutput.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim() || '{}';
-  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+  const cleaned = extractJsonObjectText(rawOutput) || '{}';
+  const rawParsed = JSON.parse(cleaned);
+  const parsed =
+    rawParsed && typeof rawParsed === 'object' && !Array.isArray(rawParsed)
+      ? (rawParsed as Record<string, unknown>)
+      : {};
   const fallback = parseSmartCardInput(rawText);
   return {
     title: String(parsed.title || fallback.title || '').slice(0, 120),
@@ -304,16 +321,16 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
 
   let carrier = '';
   const carrierChecks: Array<[RegExp, string]> = [
-    [/ジェットスター|Jetstar|\bGK\d+/i, 'Jetstar'],
-    [/ピーチ|Peach|\bMM\d+/i, 'Peach'],
-    [/エアドゥ|エア・ドゥ|AIR\s*DO|\bHD\d+/i, 'AIRDO'],
-    [/スカイマーク|Skymark|\bBC\d+/i, 'Skymark'],
-    [/スターフライヤー|Star\s*Flyer|\b7G\d+/i, 'StarFlyer'],
-    [/ソラシド|Solaseed|\b6J\d+/i, 'Solaseed Air'],
-    [/春秋|Spring|\bIJ\d+/i, 'Spring Japan'],
-    [/ZIPAIR|\bZG\d+/i, 'ZIPAIR'],
-    [/日本航空|\bJAL\b|\bJL\d+/i, 'JAL'],
-    [/全日空|\bANA\b|\bNH\d+/i, 'ANA'],
+    [/ジェットスター|Jetstar|\bGK\s*\d+/i, 'Jetstar'],
+    [/ピーチ|Peach|\bMM\s*\d+/i, 'Peach'],
+    [/エアドゥ|エア・ドゥ|AIR\s*DO|\bHD\s*\d+/i, 'AIRDO'],
+    [/スカイマーク|Skymark|\bBC\s*\d+/i, 'Skymark'],
+    [/スターフライヤー|Star\s*Flyer|\b7G\s*\d+/i, 'StarFlyer'],
+    [/ソラシド|Solaseed|\b6J\s*\d+/i, 'Solaseed Air'],
+    [/春秋|Spring|\bIJ\s*\d+/i, 'Spring Japan'],
+    [/ZIPAIR|\bZG\s*\d+/i, 'ZIPAIR'],
+    [/日本航空|\bJAL\b|\bJL\s*\d+/i, 'JAL'],
+    [/全日空|\bANA\b|\bNH\s*\d+/i, 'ANA'],
     [/JR北海道/, 'JR北海道'],
     [/JR東日本/, 'JR東日本'],
     [/JR東海/, 'JR東海'],

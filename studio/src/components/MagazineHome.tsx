@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Upload,
@@ -40,6 +40,11 @@ interface MagazineHomeProps {
 
 type StatusFilter = 'all' | 'published' | 'draft' | 'archived';
 
+function todayLocalDateStr(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 export function MagazineHome({
   session,
   records,
@@ -57,10 +62,22 @@ export function MagazineHome({
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [newSheetOpen, setNewSheetOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
-  const [newStart, setNewStart] = useState(new Date().toISOString().slice(0, 10));
-  const [newEnd, setNewEnd] = useState(new Date().toISOString().slice(0, 10));
+  const [newStart, setNewStart] = useState(todayLocalDateStr);
+  const [newEnd, setNewEnd] = useState(todayLocalDateStr);
   const [newAtmosphere, setNewAtmosphere] = useState<AtmosphereId>('ocean');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!newSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setNewSheetOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [newSheetOpen]);
 
   const distCountByTrip = useMemo(() => {
     const map = new Map<string, number>();
@@ -396,7 +413,7 @@ export function MagazineHome({
                     </div>
 
                     <div
-                      className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100"
+                      className="flex items-center gap-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -428,7 +445,12 @@ export function MagazineHome({
 
       {/* Non-blocking Slide-Over New Trip Drawer */}
       {newSheetOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/18 backdrop-blur-[2px]">
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/18 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNewSheetOpen(false);
+          }}
+        >
           <form
             onSubmit={handleCreateSubmit}
             className="glass-panel-strong flex h-full w-full max-w-[400px] flex-col p-6 animate-drawer-in"

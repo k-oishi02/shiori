@@ -596,7 +596,14 @@ function bindReceiptSmartFill() {
       if (res.data.category && catEl) catEl.value = res.data.category;
       if (res.data.note && noteEl) noteEl.value = res.data.note;
       updateExpenseSplitPreview();
-      if (status) status.textContent = res.source === 'gemini' ? '✨ Gemini OCRで抽出しました。内容を確認して登録してください。' : '✨ テキストから自動抽出しました。内容を確認して登録してください。';
+      if (status) {
+        status.textContent =
+          file && res.source !== 'gemini' && !rawText.trim()
+            ? '⚠️ レシート写真の読み取りに失敗しました。APIキーや通信状態を確認して再度お試しください。'
+            : res.source === 'gemini'
+              ? '✨ Gemini OCRで抽出しました。内容を確認して登録してください。'
+              : '✨ テキストから自動抽出しました。内容を確認して登録してください。';
+      }
     } finally {
       applyBtn.disabled = false;
       applyBtn.textContent = prevText;

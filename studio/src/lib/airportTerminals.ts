@@ -206,7 +206,7 @@ export interface CarrierAppLink {
 
 const CARRIER_APP_RULES: Array<{ re: RegExp; link: CarrierAppLink }> = [
   {
-    re: /全日空|\bANA\b|\bNH\d+/i,
+    re: /全日空|\bANA\b|\bNH\s*\d+/i,
     link: {
       id: 'ana',
       label: 'ANAアプリ',
@@ -217,11 +217,11 @@ const CARRIER_APP_RULES: Array<{ re: RegExp; link: CarrierAppLink }> = [
     },
   },
   {
-    re: /日本航空|\bJAL\b|\bJL\d+/i,
+    re: /日本航空|\bJAL\b|\bJL\s*\d+/i,
     link: { id: 'jal', label: 'JALを開く', webUrl: 'https://www.jal.co.jp/jp/ja/' },
   },
   {
-    re: /ジェットスター|jetstar|\bGK\d+/i,
+    re: /ジェットスター|jetstar|\bGK\s*\d+/i,
     link: {
       id: 'jetstar',
       label: 'Jetstar 予約管理',
@@ -229,31 +229,31 @@ const CARRIER_APP_RULES: Array<{ re: RegExp; link: CarrierAppLink }> = [
     },
   },
   {
-    re: /ピーチ|peach|\bMM\d+/i,
+    re: /ピーチ|peach|\bMM\s*\d+/i,
     link: { id: 'peach', label: 'Peach 予約確認', webUrl: 'https://www.flypeach.com/um/trips' },
   },
   {
-    re: /エアドゥ|エア・ドゥ|air\s*do|\bHD\d+/i,
+    re: /エアドゥ|エア・ドゥ|air\s*do|\bHD\s*\d+/i,
     link: { id: 'airdo', label: 'AIRDO', webUrl: 'https://www.airdo.jp/' },
   },
   {
-    re: /スカイマーク|skymark|\bBC\d+/i,
+    re: /スカイマーク|skymark|\bBC\s*\d+/i,
     link: { id: 'skymark', label: 'スカイマーク', webUrl: 'https://www.skymark.co.jp/ja/' },
   },
   {
-    re: /スターフライヤー|star\s*flyer|\b7G\d+/i,
+    re: /スターフライヤー|star\s*flyer|\b7G\s*\d+/i,
     link: { id: 'starflyer', label: 'スターフライヤー', webUrl: 'https://www.starflyer.jp/' },
   },
   {
-    re: /ソラシド|solaseed|\b6J\d+/i,
+    re: /ソラシド|solaseed|\b6J\s*\d+/i,
     link: { id: 'solaseed', label: 'ソラシドエア', webUrl: 'https://www.solaseedair.jp/' },
   },
   {
-    re: /春秋|spring|\bIJ\d+/i,
+    re: /春秋|spring|\bIJ\s*\d+/i,
     link: { id: 'spring', label: 'Spring Japan', webUrl: 'https://jp.ch.com/' },
   },
   {
-    re: /zipair|ジップエア|\bZG\d+/i,
+    re: /zipair|ジップエア|\bZG\s*\d+/i,
     link: { id: 'zipair', label: 'ZIPAIR', webUrl: 'https://www.zipair.net/ja' },
   },
   {

@@ -205,8 +205,10 @@ export function buildShioriUI(data) {
   dayKeys.forEach((key, idx) => {
     const dayNum = idx + 1, label = data.dayLabels?.[key] || `${dayNum}日目`;
     const dayCards = Array.isArray(data.days[key]) ? data.days[key] : [];
+    const dm = String(data.startDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const dayDateStr = dm ? new Date(Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]) + idx)).toISOString().slice(0, 10) : '';
     let activeCardIndex = 0;
-    if (data.startDate === todayStr && dayCards.length > 0) {
+    if (dayDateStr === todayStr && dayCards.length > 0) {
       dayCards.forEach((c, i) => {
         const m = String(c.time || '').match(/(\d{2}):(\d{2})/);
         if (m && (Number(m[1]) * 60 + Number(m[2])) <= nowMin) activeCardIndex = i;
@@ -222,7 +224,7 @@ export function buildShioriUI(data) {
       const travelMin = Math.max(0, Math.round(Number(card.travelMinutesFromPrevious) || 0));
       const sMatch = String(card.time || '').match(/^(\d{2}):(\d{2})/);
       const sMin = sMatch ? Number(sMatch[1]) * 60 + Number(sMatch[2]) : null;
-      const depMin = sMin == null ? null : sMin - travelMin;
+      const depMin = travelMin > 0 && sMin != null ? sMin - travelMin : null;
       const depLabel = depMin == null ? '' : `${String(Math.floor((depMin + 1440) % 1440 / 60)).padStart(2, '0')}:${String((depMin + 1440) % 60).padStart(2, '0')}までに出発`;
       const routeHint = String(card?.routeHint || '').trim(), waypoints = String(card?.waypoints || '').trim();
       const travelHintHtml = renderTransitTicketHtml(card, cardIndex, travelMin, depLabel, routeHint, escapeHtml);
@@ -292,7 +294,7 @@ export function buildShioriUI(data) {
     let journeyStripHtml = '';
     if (dayCards.length > 2) {
       const steps = dayCards.map((c, i) => `<button type="button" class="journey-chip${i === activeCardIndex ? ' active' : ''}" data-jump-card="${escapeHtml(c.cardId || '')}" aria-label="${escapeHtml(c.title || '')}"><span class="chip-num">${String(i + 1).padStart(2, '0')}</span><span class="chip-title">${escapeHtml(c.title || '')}</span></button>`).join('<span class="journey-arrow" aria-hidden="true">→</span>');
-      const statusLabel = data.startDate === todayStr ? `NOW · ${escapeHtml(dayCards[activeCardIndex]?.title || '')}` : `全${dayCards.length}スポットの旅路`;
+      const statusLabel = dayDateStr === todayStr ? `NOW · ${escapeHtml(dayCards[activeCardIndex]?.title || '')}` : `全${dayCards.length}スポットの旅路`;
       journeyStripHtml = `<div class="journey-strip" aria-label="本日のルート"><div class="journey-strip-head"><span class="journey-strip-badge">JOURNEY ROUTE</span><span class="journey-strip-summary">${statusLabel}</span></div><div class="journey-strip-track">${steps}</div></div>`;
     }
 
@@ -355,20 +357,21 @@ export function switchTab(panelId, btnEl) {
   }
 }
 
-let daySwipeInitialized = false;
+let daySwipeAbort = null;
 
 export function setupDaySwipe(getTripDataFn) {
-  if (daySwipeInitialized || typeof document === 'undefined') return;
+  if (daySwipeAbort || typeof document === 'undefined') return;
   const surface = document.getElementById('day-panels-container');
   if (!surface) return;
-  daySwipeInitialized = true;
+  daySwipeAbort = new AbortController();
+  const opt = { passive: true, signal: daySwipeAbort.signal };
   let startX = 0, startY = 0, startTime = 0, tracking = false;
 
   surface.addEventListener('touchstart', (event) => {
     tracking = !event.target.closest('a, button, input, select, textarea, label');
     if (!tracking) return;
     startX = event.touches[0].clientX; startY = event.touches[0].clientY; startTime = Date.now();
-  }, { passive: true });
+  }, opt);
 
   surface.addEventListener('touchend', (event) => {
     if (!tracking) return;
@@ -386,9 +389,9 @@ export function setupDaySwipe(getTripDataFn) {
     const nextButton = document.querySelector(`[aria-controls="${nextPanelId}"]`);
     switchTab(nextPanelId, nextButton);
     nextButton?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-  }, { passive: true });
+  }, opt);
 }
 
-export function resetDaySwipe() { daySwipeInitialized = false; }
+export function resetDaySwipe() { daySwipeAbort?.abort(); daySwipeAbort = null; }
 
 if (typeof window !== 'undefined') { window.switchTab = switchTab; }

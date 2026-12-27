@@ -127,6 +127,7 @@ export function SharePopover({
   const [groupFormOpen, setGroupFormOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupEmails, setNewGroupEmails] = useState('');
+  const [savingGroup, setSavingGroup] = useState(false);
 
   // Tab 2: Guest Invite Links (passcode-protected)
   const [guestLabel, setGuestLabel] = useState('');
@@ -210,7 +211,11 @@ export function SharePopover({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setOpen(false);
+      }
     };
     let cancelled = false;
     if (open) {
@@ -256,7 +261,7 @@ export function SharePopover({
   const handleLoadHistory = async () => {
     const next = !historyOpen;
     setHistoryOpen(next);
-    if (next && session.mode === 'cloud' && !history.length) {
+    if (next && session.mode === 'cloud') {
       setLoadingHistory(true);
       try {
         setHistory(await loadPublishHistory(trip.tripId));
@@ -363,6 +368,7 @@ export function SharePopover({
 
   const handleSaveGroup = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingGroup) return;
     const emails = parseEmailList(newGroupEmails);
     if (!newGroupName.trim() || !emails.length) {
       onNotify('グループ名と有効なメールアドレスを入力してください。', 'info');
@@ -380,6 +386,7 @@ export function SharePopover({
         })),
       },
     ];
+    setSavingGroup(true);
     try {
       await saveMemberGroups(next, session.uid);
       setGroups(next);
@@ -389,22 +396,32 @@ export function SharePopover({
       onNotify(`グループ「${newGroupName.trim()}」を保存しました。`, 'success');
     } catch (err) {
       onNotify(`保存できませんでした: ${(err as Error).message}`, 'error');
+    } finally {
+      setSavingGroup(false);
     }
   };
 
   const handleDeleteGroup = async (id: string) => {
+    if (savingGroup) return;
     const next = groups.filter((g) => g.id !== id);
+    setSavingGroup(true);
     try {
       await saveMemberGroups(next, session.uid);
       setGroups(next);
     } catch (err) {
       onNotify(`削除できませんでした: ${(err as Error).message}`, 'error');
+    } finally {
+      setSavingGroup(false);
     }
   };
 
   const handleCreateGuestLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (session.mode !== 'cloud' || !published) return;
+    if (validationErrors.length > 0) {
+      onNotify('公開前の検証エラーを解消してから招待リンクを作成してください。', 'error');
+      return;
+    }
     const cleanPin = normalizePasscode(guestPasscode);
     if (!isValidPasscode(cleanPin)) {
       onNotify('パスコードは4〜16文字（コロン・空白除く）で入力してください。', 'info');
@@ -904,9 +921,10 @@ export function SharePopover({
                           />
                           <button
                             type="submit"
-                            className="w-full rounded-lg bg-[#6e7be2] py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
+                            disabled={savingGroup}
+                            className="w-full rounded-lg bg-[#6e7be2] py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
                           >
-                            グループを保存
+                            {savingGroup ? '保存中…' : 'グループを保存'}
                           </button>
                         </form>
                       )}
@@ -1046,12 +1064,17 @@ export function SharePopover({
                       </div>
                       <button
                         type="submit"
-                        disabled={creatingRoom}
+                        disabled={creatingRoom || validationErrors.length > 0}
                         className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[#6e7be2] text-xs font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         {creatingRoom ? '作成中…' : 'パスコード付きリンクを作成'}
                       </button>
+                      {validationErrors.length > 0 && (
+                        <p className="text-[10px] font-semibold text-rose-600">
+                          ※ 公開前の検証エラーがあるためリンクを作成できません。
+                        </p>
+                      )}
                       <p className="text-[10px] leading-relaxed text-slate-500">
                         URLにパスコードは含まれません。リンクとは別にパスコードを相手へ伝えてください。
                       </p>

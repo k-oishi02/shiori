@@ -27,6 +27,7 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
   const [newName, setNewName] = useState('');
   const [newRole, setNewRole] = useState<'editor' | 'owner'>('editor');
   const [saving, setSaving] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const isOwner = session.role === 'owner' && session.mode === 'cloud';
 
@@ -49,6 +50,18 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
       void fetchRoles();
     }
   }, [open, session.mode]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -91,16 +104,22 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
   };
 
   const handleRevokeInvite = async (emailHash: string) => {
+    if (busyKey) return;
+    setBusyKey(`inv:${emailHash}`);
     try {
       await revokeAdminInvite(emailHash);
       onNotify('招待を取り消しました。', 'info');
       await fetchRoles();
     } catch (err) {
       onNotify(`取り消しできませんでした: ${(err as Error).message}`, 'error');
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleToggleActive = async (item: AdminRoleRecord) => {
+    if (busyKey) return;
+    setBusyKey(`role:${item.uid}`);
     try {
       await saveAdminRole({
         uid: item.uid,
@@ -112,11 +131,18 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
       await fetchRoles();
     } catch (err) {
       onNotify(`更新できませんでした: ${(err as Error).message}`, 'error');
+    } finally {
+      setBusyKey(null);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/15 backdrop-blur-[2px]">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/15 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="glass-panel-strong flex h-full w-full max-w-[420px] flex-col p-6 animate-drawer-in">
         <div className="flex items-center justify-between border-b border-slate-200/80 pb-4">
           <div className="flex items-center gap-2.5">
@@ -187,8 +213,9 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
                     {isOwner && item.uid !== session.uid && (
                       <button
                         type="button"
+                        disabled={busyKey !== null}
                         onClick={() => void handleToggleActive(item)}
-                        className={`shrink-0 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                        className={`shrink-0 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
                           item.active
                             ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-rose-50 hover:text-rose-700 hover:ring-rose-200'
                             : 'bg-slate-100 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700'
@@ -230,8 +257,9 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
                       {isOwner && (
                         <button
                           type="button"
+                          disabled={busyKey !== null}
                           onClick={() => void handleRevokeInvite(inv.emailHash)}
-                          className="rounded-lg p-1.5 text-amber-700 hover:bg-rose-100 hover:text-rose-700"
+                          className="rounded-lg p-1.5 text-amber-700 hover:bg-rose-100 hover:text-rose-700 disabled:opacity-50"
                           title="招待を取り消し"
                           aria-label="招待を取り消し"
                         >

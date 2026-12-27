@@ -74,6 +74,8 @@ export function App() {
   const activeTripIdRef = useRef<string | null>(null);
   activeTripIdRef.current = activeTripId;
   const authSeqRef = useRef(0);
+  const membersSeqRef = useRef(0);
+  const [approving, setApproving] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -168,7 +170,10 @@ export function App() {
     const unsubDist = subscribeDistributions(
       (items) => {
         setDistributions(items);
-        void loadKnownMembers(items).then(setKnownMembers);
+        const mSeq = ++membersSeqRef.current;
+        void loadKnownMembers(items).then((members) => {
+          if (membersSeqRef.current === mSeq) setKnownMembers(members);
+        });
       },
       (err) => notify(`共有ルーム情報を取得できませんでした: ${err.message}`, 'error')
     );
@@ -190,7 +195,8 @@ export function App() {
   };
 
   const handleApproveCollaborator = async () => {
-    if (!approvalRequest) return;
+    if (!approvalRequest || approving) return;
+    setApproving(true);
     try {
       await saveAdminRole({
         uid: approvalRequest.uid,
@@ -204,6 +210,8 @@ export function App() {
       clearApprovalQuery();
     } catch (err) {
       notify(`承認できませんでした: ${(err as Error).message}`, 'error');
+    } finally {
+      setApproving(false);
     }
   };
 
@@ -244,6 +252,8 @@ export function App() {
   };
 
   const handleSignOut = async () => {
+    authSeqRef.current += 1;
+    membersSeqRef.current += 1;
     if (session?.mode === 'cloud') {
       await signOutAdmin();
     }
@@ -251,6 +261,9 @@ export function App() {
     setActiveTripId(null);
     setRecords(new Map());
     setPublishedIds(new Set());
+    setDistributions([]);
+    setKnownMembers([]);
+    setRolesOpen(false);
   };
 
   const recordsRef = useRef(records);
@@ -441,10 +454,11 @@ export function App() {
             </span>
             <button
               type="button"
+              disabled={approving}
               onClick={() => void handleApproveCollaborator()}
-              className="rounded-xl bg-[#6e7be2] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
+              className="rounded-xl bg-[#6e7be2] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
             >
-              承認して有効化
+              {approving ? '承認中…' : '承認して有効化'}
             </button>
             <button
               type="button"

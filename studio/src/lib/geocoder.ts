@@ -41,21 +41,21 @@ const SEED_LANDMARKS: Array<{ match: RegExp; lat: number; lng: number; name: str
   { match: /渋谷駅/, lat: 35.658, lng: 139.7016, name: '渋谷駅' },
   { match: /新宿駅/, lat: 35.6896, lng: 139.7006, name: '新宿駅' },
   { match: /品川駅/, lat: 35.6285, lng: 139.7388, name: '品川駅' },
-  { match: /松戸/, lat: 35.7846, lng: 139.9007, name: '松戸駅' },
-  { match: /宇都宮/, lat: 36.559, lng: 139.8984, name: '宇都宮駅' },
-  { match: /高松/, lat: 34.3507, lng: 134.0466, name: '高松' },
-  { match: /道後温泉|松山/, lat: 33.8521, lng: 132.7864, name: '道後温泉' },
-  { match: /鳴門/, lat: 34.238, lng: 134.635, name: '鳴門海峡' },
-  { match: /高知/, lat: 33.5597, lng: 133.5311, name: '高知' },
-  { match: /新島/, lat: 34.379, lng: 139.261, name: '新島' },
-  { match: /式根島/, lat: 34.3247, lng: 139.2104, name: '式根島' },
-  { match: /鎌倉/, lat: 35.319, lng: 139.5504, name: '鎌倉' },
+  { match: /松戸駅/, lat: 35.7846, lng: 139.9007, name: '松戸駅' },
+  { match: /宇都宮駅/, lat: 36.559, lng: 139.8984, name: '宇都宮駅' },
+  { match: /高松駅/, lat: 34.3507, lng: 134.0466, name: '高松' },
+  { match: /道後温泉|松山駅/, lat: 33.8521, lng: 132.7864, name: '道後温泉' },
+  { match: /鳴門海峡/, lat: 34.238, lng: 134.635, name: '鳴門海峡' },
+  { match: /高知駅/, lat: 33.5597, lng: 133.5311, name: '高知' },
+  { match: /新島港/, lat: 34.379, lng: 139.261, name: '新島' },
+  { match: /式根島港/, lat: 34.3247, lng: 139.2104, name: '式根島' },
+  { match: /鎌倉駅/, lat: 35.319, lng: 139.5504, name: '鎌倉' },
   { match: /江の島|江ノ島/, lat: 35.2998, lng: 139.4803, name: '江の島' },
   { match: /京都駅/, lat: 34.9858, lng: 135.7588, name: '京都駅' },
-  { match: /大阪駅|梅田/, lat: 34.7025, lng: 135.496, name: '大阪駅' },
-  { match: /箱根/, lat: 35.2324, lng: 139.1069, name: '箱根' },
-  { match: /熱海/, lat: 35.1037, lng: 139.0777, name: '熱海駅' },
-  { match: /日光/, lat: 36.758, lng: 139.5988, name: '日光' },
+  { match: /大阪駅|梅田駅/, lat: 34.7025, lng: 135.496, name: '大阪駅' },
+  { match: /箱根湯本/, lat: 35.2324, lng: 139.1069, name: '箱根' },
+  { match: /熱海駅/, lat: 35.1037, lng: 139.0777, name: '熱海駅' },
+  { match: /日光東照宮|東武日光駅|JR日光駅/, lat: 36.758, lng: 139.5988, name: '日光' },
   { match: /フェスティカサーキット栃木/, lat: 36.4184, lng: 139.8404, name: 'フェスティカサーキット栃木' },
   { match: /羽田空港/, lat: 35.5494, lng: 139.7798, name: '羽田空港' },
   { match: /成田空港/, lat: 35.772, lng: 140.3929, name: '成田空港' },
@@ -72,7 +72,8 @@ function readCache(): Record<string, GeoPoint> {
 
 function writeCache(cache: Record<string, GeoPoint>): void {
   try {
-    const entries = Object.entries(cache).slice(-250);
+    const merged = { ...readCache(), ...cache };
+    const entries = Object.entries(merged).slice(-250);
     localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // Ignore storage quota errors

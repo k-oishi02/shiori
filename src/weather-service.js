@@ -44,6 +44,7 @@ export function writeLocalWeatherCache(locKey, entry) {
 }
 export const loadWeatherCache = readLocalWeatherCache;
 export const saveWeatherCache = writeLocalWeatherCache;
+const weatherCacheKey = (locKey, loc, trip) => `${trip?.tripId || 'default'}:${locKey}:${loc?.tripDate || ''}:${Number(loc?.lat).toFixed(3)},${Number(loc?.lon).toFixed(3)}`;
 
 export function getWeatherCondition(code) {
   const value = Number(code);
@@ -114,11 +115,12 @@ export function fetchWeather(locKey, latitude, longitude, targetDate, activeTrip
   const controller = weatherAbort;
   const isCurrent = () => requestId === weatherRequestId && activeWeatherKey === locKey;
   const label = trip?.weatherLocations?.[locKey]?.label || '';
+  const cacheKey = weatherCacheKey(locKey, { lat: latitude, lon: longitude, tripDate: targetDate }, trip);
 
   const isDeviceOffline = typeof navigator !== 'undefined' && !navigator.onLine;
   if (isDeviceOffline) {
     if (!isCurrent()) return Promise.resolve();
-    const cached = weatherCache[locKey] || readLocalWeatherCache(locKey);
+    const cached = weatherCache[cacheKey] || readLocalWeatherCache(cacheKey);
     if (cached?.data) {
       renderWeather({ ...cached.data, isOffline: true, updated: `${cached.data.updated}取得分・オフライン表示（再試行できます）` }, label);
       return Promise.resolve();
@@ -154,13 +156,13 @@ export function fetchWeather(locKey, latitude, longitude, targetDate, activeTrip
       if (!isCurrent()) return;
       const wData = parseWeatherData(data, targetDate);
       const cacheEntry = { timestamp: Date.now(), cachedAt: new Date().toISOString(), data: wData };
-      weatherCache[locKey] = cacheEntry;
-      writeLocalWeatherCache(locKey, cacheEntry);
+      weatherCache[cacheKey] = cacheEntry;
+      writeLocalWeatherCache(cacheKey, cacheEntry);
       if (activeWeatherKey === locKey) renderWeather(wData, label);
     })
     .catch(() => {
       if (!isCurrent()) return;
-      const cached = weatherCache[locKey] || readLocalWeatherCache(locKey);
+      const cached = weatherCache[cacheKey] || readLocalWeatherCache(cacheKey);
       if (cached?.data) {
         renderWeather({ ...cached.data, isOffline: true, updated: `${cached.data.updated}取得分・オフライン表示（再試行できます）` }, label);
         return;
@@ -190,11 +192,12 @@ export function updateWeather(locKey, btnEl, activeTrip) {
     if (wLoc) wLoc.textContent = String(loc.label || locKey);
   }
 
-  const cached = weatherCache[locKey] || readLocalWeatherCache(locKey);
+  const cacheKey = weatherCacheKey(locKey, loc, trip);
+  const cached = weatherCache[cacheKey] || readLocalWeatherCache(cacheKey);
   const isDeviceOffline = typeof navigator !== 'undefined' && !navigator.onLine;
 
-  if (cached && (isDeviceOffline || (Date.now() - cached.timestamp < WEATHER_REFRESH_MS))) {
-    weatherCache[locKey] = cached;
+  if (cached?.data && (isDeviceOffline || (Date.now() - cached.timestamp < WEATHER_REFRESH_MS))) {
+    weatherCache[cacheKey] = cached;
     const isStale = isDeviceOffline || (Date.now() - cached.timestamp >= WEATHER_REFRESH_MS);
     const renderData = isStale ? { ...cached.data, isOffline: true, updated: `${cached.data.updated}取得分・オフライン表示（再試行できます）` } : cached.data;
     renderWeather(renderData, loc.label || '');

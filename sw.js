@@ -9,6 +9,7 @@ const APP_SHELL = [
   './20261031.json',
   './20261130.json',
   './20261219.json',
+  './recaps/ibaraki-2026.json',
   './recaps/shikoku-2026.json',
   './manifest.webmanifest',
   // Stylesheets

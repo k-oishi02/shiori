@@ -268,6 +268,7 @@ export function isInAppBrowser(ua = '') {
 export function mergeShelfAccessEntries(localMap = {}, remoteMap = {}) {
   const merged = {};
   const addedTripIds = [];
+  const updatedTripIds = [];
   let changed = false;
 
   const safeLocal = (localMap && typeof localMap === 'object' && !Array.isArray(localMap)) ? localMap : {};
@@ -290,12 +291,16 @@ export function mergeShelfAccessEntries(localMap = {}, remoteMap = {}) {
       changed = true;
       continue;
     }
-    const sameCredentials = existing.accessId === remote.accessId && existing.ledger === remote.ledger;
+    const sameCredentials =
+      existing.accessId === remote.accessId &&
+      existing.ledger === remote.ledger &&
+      (existing.passcode || '') === (remote.passcode || '');
     if (sameCredentials) {
       if (remote.updatedAtMs > existing.updatedAtMs || (!existing.grantId && remote.grantId)) {
         merged[tripId] = {
           ledger: existing.ledger,
           accessId: existing.accessId,
+          ...(existing.passcode ? { passcode: existing.passcode } : {}),
           grantId: existing.grantId || remote.grantId,
           updatedAtMs: Math.max(existing.updatedAtMs, remote.updatedAtMs)
         };
@@ -304,11 +309,12 @@ export function mergeShelfAccessEntries(localMap = {}, remoteMap = {}) {
     }
     if (remote.updatedAtMs >= existing.updatedAtMs) {
       merged[tripId] = remote;
+      updatedTripIds.push(tripId);
       changed = true;
     }
   }
 
-  return { merged, addedTripIds, changed };
+  return { merged, addedTripIds, updatedTripIds, changed };
 }
 
 export function selectLatestActiveDistributions(distributions = []) {

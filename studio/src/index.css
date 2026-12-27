@@ -199,7 +199,6 @@ select {
 
 .shiori-search-pin:hover,
 .shiori-search-pin--active {
-  transform: scale(1.18) translateY(-4px);
   z-index: 60 !important;
 }
 
@@ -216,6 +215,12 @@ select {
   font-size: 12px;
   font-weight: 800;
   box-shadow: 0 6px 16px rgba(223, 90, 144, 0.32);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+}
+
+.shiori-search-pin:hover .shiori-search-pin-bubble,
+.shiori-search-pin--active .shiori-search-pin-bubble {
+  transform: scale(1.18) translateY(-4px);
 }
 
 .shiori-search-pin--active .shiori-search-pin-bubble {
@@ -253,7 +258,6 @@ select {
 }
 
 .shiori-suggestion-pin:hover {
-  transform: scale(1.15) translateY(-3px);
   z-index: 65 !important;
 }
 
@@ -269,6 +273,11 @@ select {
   color: #ffffff;
   font-size: 13px;
   box-shadow: 0 6px 16px rgba(245, 158, 11, 0.32);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+}
+
+.shiori-suggestion-pin:hover .shiori-suggestion-pin-bubble {
+  transform: scale(1.15) translateY(-3px);
 }
 
 .shiori-suggestion-pin-label {

@@ -193,7 +193,18 @@ const legSearchCache = new Map<string, { savedAt: number; result: { candidates: 
 const LEG_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
 const aiTransitCache = new Map<string, { savedAt: number; result: { candidates: LegRouteCandidate[]; error: string | null } }>();
 const AI_TRANSIT_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_MEM_CACHE_ENTRIES = 100;
 const inFlightStepRequests = new Map<string, Promise<TransitRouteStep[] | null>>();
+
+function setBoundedMap<V>(map: Map<string, V>, key: string, value: V): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_MEM_CACHE_ENTRIES) {
+    const firstKey = map.keys().next().value;
+    if (firstKey === undefined) break;
+    map.delete(firstKey);
+  }
+}
 
 export function toMapsJsTravelMode(mode: Exclude<TravelMode, 'STRAIGHT' | 'AUTO'>): MapsJsTravelMode {
   switch (mode) {
@@ -611,7 +622,7 @@ export async function searchLegRoutes(params: {
   departureTimeHHMM?: string;
 }): Promise<{ candidates: LegRouteCandidate[]; error: string | null }> {
   const { origin, destination, originName, destinationName, tripDate, departureTimeHHMM } = params;
-  const cacheKey = `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}|${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}|${tripDate || ''}|${departureTimeHHMM || ''}`;
+  const cacheKey = `${origin.lat.toFixed(4)},${origin.lng.toFixed(4)}|${destination.lat.toFixed(4)},${destination.lng.toFixed(4)}|${originName || ''}|${destinationName || ''}|${tripDate || ''}|${departureTimeHHMM || ''}`;
   const cached = legSearchCache.get(cacheKey);
   if (cached && Date.now() - cached.savedAt < LEG_SEARCH_CACHE_TTL_MS) {
     return cached.result;
@@ -772,7 +783,7 @@ export async function searchLegRoutes(params: {
     error: candidates.length === 0 ? fatalError || '経路が見つかりませんでした。' : null,
   };
   if (candidates.length > 0) {
-    legSearchCache.set(cacheKey, { savedAt: Date.now(), result });
+    setBoundedMap(legSearchCache, cacheKey, { savedAt: Date.now(), result });
   }
   return result;
 }
@@ -1044,8 +1055,9 @@ async function resolveTransitWaypoint(
           Number.isFinite(lng) &&
           isInRegionBbox({ lat, lng }, origin, destination)
         ) {
-          cache[cacheKey] = { lat, lng, savedAt: Date.now() };
-          writeStationGeoCache(cache);
+          const latestCache = readStationGeoCache();
+          latestCache[cacheKey] = { lat, lng, savedAt: Date.now() };
+          writeStationGeoCache(latestCache);
           return { lat, lng };
         }
       }
@@ -1644,9 +1656,17 @@ export function parseGeminiTransitCandidates(
           const sObj = stop as Record<string, unknown>;
           const name = String(sObj.name || '').trim().slice(0, 50);
           if (!name) continue;
-          const lat = Number(sObj.lat);
-          const lng = Number(sObj.lng);
+          const latRaw = sObj.lat;
+          const lngRaw = sObj.lng;
+          const lat = Number(latRaw);
+          const lng = Number(lngRaw);
           const coordsValid =
+            latRaw !== undefined &&
+            latRaw !== null &&
+            String(latRaw).trim() !== '' &&
+            lngRaw !== undefined &&
+            lngRaw !== null &&
+            String(lngRaw).trim() !== '' &&
             Number.isFinite(lat) &&
             Number.isFinite(lng) &&
             lat >= -90 &&
@@ -1840,7 +1860,7 @@ export async function searchTransitWithGemini(params: {
         error: candidates.length === 0 ? 'AIから公共交通ルート候補を取得できませんでした。' : null,
       };
       if (candidates.length > 0) {
-        aiTransitCache.set(cacheKey, { savedAt: Date.now(), result });
+        setBoundedMap(aiTransitCache, cacheKey, { savedAt: Date.now(), result });
       }
       return result;
     }
@@ -1948,7 +1968,7 @@ async function callGeminiWithFallback(
         lastStatus = res.status;
         lastDetail = await readGeminiErrorDetail(res);
       }
-      if (res.status === 404) {
+      if (res.status === 404 || res.status >= 500) {
         continue;
       }
       if (res.status === 401 || res.status === 403) {

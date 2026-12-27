@@ -57,10 +57,12 @@ function utf8Bytes(value: string): number {
 
 export function cleanHttpsUrl(value: unknown, allowAppScheme = false): string {
   const raw = str(value, 2000);
-  if (!raw) return '';
+  if (!raw || /[\x00-\x20\x7f\\]/.test(raw)) return '';
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol === 'https:') return raw;
+    if (parsed.protocol === 'https:') {
+      return !parsed.username && !parsed.password && (!parsed.port || parsed.port === '443') ? raw : '';
+    }
     const blocked = new Set(['javascript:', 'data:', 'file:', 'blob:', 'about:', 'vbscript:']);
     if (allowAppScheme && !blocked.has(parsed.protocol) && /^[a-z][a-z0-9+.-]{1,31}:$/.test(parsed.protocol)) {
       return raw;
@@ -72,7 +74,7 @@ export function cleanHttpsUrl(value: unknown, allowAppScheme = false): string {
 }
 
 export function isValidHttpsUrl(value: string): boolean {
-  if (!value || value.length > 2000 || /\s/.test(value)) return false;
+  if (!value || value.length > 2000 || /[\x00-\x20\x7f\\]/.test(value)) return false;
   try {
     const u = new URL(value);
     return u.protocol === 'https:' && !u.username && !u.password && (!u.port || u.port === '443');
@@ -107,7 +109,7 @@ export function shiftTimeRange(timeStr: string | undefined, deltaMinutes: number
   const singleMatch = raw.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
   if (singleMatch) {
     const mins = Number(singleMatch[1]) * 60 + Number(singleMatch[2]);
-    const nextStart = Math.max(0, Math.min(1380, mins + deltaMinutes));
+    const nextStart = Math.max(0, Math.min(1379, mins + deltaMinutes));
     return `${formatMinute(nextStart)} - ${formatMinute(nextStart + 60)}`;
   }
   return deltaMinutes >= 0 ? '10:00 - 11:00' : '09:00 - 10:00';
@@ -182,11 +184,17 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
       if (fromName) step.fromName = fromName;
       if (toName) step.toName = toName;
       if (lineName) step.lineName = lineName;
-      const fromLat = Number(s.fromLat);
-      const fromLng = Number(s.fromLng);
+      const fromLatRaw = s.fromLat;
+      const fromLngRaw = s.fromLng;
+      const fromLat = Number(fromLatRaw);
+      const fromLng = Number(fromLngRaw);
       if (
-        s.fromLat !== undefined &&
-        s.fromLng !== undefined &&
+        fromLatRaw !== undefined &&
+        fromLatRaw !== null &&
+        String(fromLatRaw).trim() !== '' &&
+        fromLngRaw !== undefined &&
+        fromLngRaw !== null &&
+        String(fromLngRaw).trim() !== '' &&
         Number.isFinite(fromLat) &&
         Number.isFinite(fromLng) &&
         fromLat >= -90 &&
@@ -197,11 +205,17 @@ export function cleanTransit(raw: unknown): CardTransit | undefined {
         step.fromLat = fromLat;
         step.fromLng = fromLng;
       }
-      const toLat = Number(s.toLat);
-      const toLng = Number(s.toLng);
+      const toLatRaw = s.toLat;
+      const toLngRaw = s.toLng;
+      const toLat = Number(toLatRaw);
+      const toLng = Number(toLngRaw);
       if (
-        s.toLat !== undefined &&
-        s.toLng !== undefined &&
+        toLatRaw !== undefined &&
+        toLatRaw !== null &&
+        String(toLatRaw).trim() !== '' &&
+        toLngRaw !== undefined &&
+        toLngRaw !== null &&
+        String(toLngRaw).trim() !== '' &&
         Number.isFinite(toLat) &&
         Number.isFinite(toLng) &&
         toLat >= -90 &&
@@ -424,7 +438,7 @@ export function cleanCard(card: Partial<TripCard> | Record<string, unknown>, day
 
   if (source.expenseShortcut === true) cleaned.expenseShortcut = true;
   const travel = int(source.travelMinutesFromPrevious, 0, 1440);
-  if (travel) cleaned.travelMinutesFromPrevious = travel;
+  if (travel != null) cleaned.travelMinutesFromPrevious = travel;
 
   if (Array.isArray(source.notifyBeforeMinutes)) {
     const notify = Array.from(
@@ -463,7 +477,7 @@ export function cleanCard(card: Partial<TripCard> | Record<string, unknown>, day
     const constraints: Record<string, unknown> = {};
     for (const k of ['opensAt', 'closesAt', 'reservationAt', 'lastEntryAt', 'departureBy']) {
       const val = str(c[k], 5);
-      if (/^\d{2}:\d{2}$/.test(val)) constraints[k] = val;
+      if (HHMM_PATTERN.test(val)) constraints[k] = val;
     }
     const buffer = int(c.arrivalBufferMinutes, 0, 360);
     if (buffer != null) constraints.arrivalBufferMinutes = buffer;
@@ -504,7 +518,7 @@ export function migrateTripToV2(raw: unknown, fallbackId = ''): Trip {
       const entry: { departureTime?: string; note?: string } = {};
       const dep = str(src.departureTime, 5);
       const note = str(src.note, 160);
-      if (/^\d{2}:\d{2}$/.test(dep)) entry.departureTime = dep;
+      if (HHMM_PATTERN.test(dep)) entry.departureTime = dep;
       if (note) entry.note = note;
       if (Object.keys(entry).length) daySettings[dk] = entry;
     }
@@ -535,7 +549,10 @@ export function migrateTripToV2(raw: unknown, fallbackId = ''): Trip {
     dayLabels.day1 = 'DAY 1';
   }
 
-  const tripId = str(source.tripId || fallbackId, 40) || `trip-${Date.now().toString(36)}`;
+  const rawTripId = str(source.tripId || fallbackId, 40)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  const tripId = TRIP_ID_PATTERN.test(rawTripId) ? rawTripId : `trip-${Date.now().toString(36)}`;
   return {
     schemaVersion: SHIORI_SCHEMA_VERSION,
     tripId,
@@ -855,8 +872,10 @@ export function parseTripImport(raw: unknown): { trip: Trip; planning: Planning 
   const obj = data as Record<string, unknown>;
   if (obj.format === 'shiori-draft-recovery') {
     const tripId = str(obj.tripId, 40);
-    const parsedTrip = typeof obj.payloadJson === 'string' ? JSON.parse(obj.payloadJson) : {};
-    const parsedPlanning = typeof obj.planningJson === 'string' ? JSON.parse(obj.planningJson) : {};
+    const parsedTrip =
+      typeof obj.payloadJson === 'string' && obj.payloadJson.trim() ? JSON.parse(obj.payloadJson) : {};
+    const parsedPlanning =
+      typeof obj.planningJson === 'string' && obj.planningJson.trim() ? JSON.parse(obj.planningJson) : {};
     return {
       trip: migrateTripToV2(parsedTrip, tripId),
       planning: cleanPlanning(parsedPlanning),

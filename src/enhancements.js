@@ -181,7 +181,7 @@
             const parsed = parseCardTime(timeEl?.textContent);
             if (!parsed) return null;
             const titleClone = card.querySelector('.j-card-ttl')?.cloneNode(true);
-            titleClone?.querySelector('.j-tag-badge')?.remove();
+            titleClone?.querySelectorAll('.j-tag-badge, .j-card-expand-icon').forEach(el => el.remove());
             const title = titleClone?.textContent.replace(/\s+/g, ' ').trim() || '予定';
             const route = Array.from(card.querySelectorAll('a[href]')).find(link =>
                 /^(ROUTE|ルート)\s*↗?$/i.test(link.textContent.trim())
@@ -603,7 +603,7 @@
                     count = members.length || 1;
                     isIncluded = true;
                 } else {
-                    const resolvedPids = rawPartIds.map(pid => resolveExpensePayerId(pid, members));
+                    const resolvedPids = Array.from(new Set(rawPartIds.map(pid => resolveExpensePayerId(pid, members))));
                     count = resolvedPids.length || 1;
                     isIncluded = resolvedPids.some(pid => pid === myId || normalizeMemberKey(expenseMemberName(pid, members)) === normMyName);
                 }
@@ -842,10 +842,7 @@
     window.openExpenseShortcut = function (category, note) {
         const expensesButton = document.getElementById('btn-expenses');
         if (typeof window.switchTab === 'function') window.switchTab('tab-expenses', expensesButton);
-        if (!expenseIsUnlocked()) {
-            updateExpensePrivacy();
-            return;
-        }
+        if (!updateExpensePrivacy()) return;
         const categoryField = document.getElementById('expense-category');
         const noteField = document.getElementById('expense-note');
         const payerField = document.getElementById('expense-payer');
@@ -864,9 +861,9 @@
     function setupExpenseShortcuts() {
         // Only cards explicitly marked expenseShortcut=true receive an ADD COST button.
         document.querySelectorAll('.j-tab-panel[id^="tab-day"] .j-card').forEach(card => {
-            const badge = card.querySelector('.j-tag-badge')?.textContent.trim().toUpperCase() || '';
+            const badge = card.querySelector('.j-card-cat, .j-tag-badge')?.textContent.trim().toUpperCase() || '';
             const titleClone = card.querySelector('.j-card-ttl')?.cloneNode(true);
-            titleClone?.querySelector('.j-tag-badge')?.remove();
+            titleClone?.querySelectorAll('.j-tag-badge, .j-card-expand-icon').forEach(el => el.remove());
             const rawTitle = titleClone?.textContent.replace(/\s+/g, ' ').trim() || '旅費';
             const isLikelyShared = card.dataset.expenseShortcut === 'true';
             if (!isLikelyShared || card.querySelector('.expense-shortcut')) return;
@@ -921,10 +918,12 @@
     function initTripDays() {
         // Construct TRIP_DAYS dynamically from panels present
         TRIP_DAYS = {};
+        const parsedBase = new Date(window.currentTripDate || getTokyoDateKey(new Date()));
+        const baseMs = Number.isNaN(parsedBase.getTime()) ? new Date(getTokyoDateKey(new Date())).getTime() : parsedBase.getTime();
         document.querySelectorAll('.j-tab-btn[aria-controls^="tab-day"]').forEach((lnk, idx) => {
             const panelId = lnk.getAttribute('aria-controls');
             const dayKey = panelId.replace('tab-', '');
-            const dateStr = new Date(new Date(window.currentTripDate || getTokyoDateKey(new Date())).getTime() + idx * 86400000).toISOString().split('T')[0];
+            const dateStr = new Date(baseMs + idx * 86400000).toISOString().split('T')[0];
             TRIP_DAYS[panelId] = {
                 key: dayKey,
                 label: lnk.textContent,

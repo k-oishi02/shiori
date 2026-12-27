@@ -196,6 +196,8 @@ export function GoogleMapCanvas({
   const selectedCardIdRef = useRef<string | null>(selectedCardId);
   selectedCardIdRef.current = selectedCardId;
   const searchOverlaysRef = useRef<PinOverlayHandle[]>([]);
+  const searchPinElsRef = useRef<Map<string, { el: HTMLElement; overlay: PinOverlayHandle; index: number }>>(new Map());
+  const poiReqIdRef = useRef(0);
   const suggestionOverlaysRef = useRef<PinOverlayHandle[]>([]);
   const routeCasingRef = useRef<google.maps.Polyline | null>(null);
   const routeLineRef = useRef<google.maps.Polyline | null>(null);
@@ -403,34 +405,44 @@ export function GoogleMapCanvas({
             });
           }
         });
+        let zoomRafId = 0;
         const zoomListener = map.addListener('zoom_changed', () => {
-          requestAnimationFrame(() => applyPinLayoutRef.current());
+          cancelAnimationFrame(zoomRafId);
+          zoomRafId = requestAnimationFrame(() => applyPinLayoutRef.current());
         });
-        listeners.push(idleListener, zoomListener);
-
-        map.addListener('click', (e: google.maps.MapMouseEvent & { placeId?: string }) => {
+        const clickListener = map.addListener('click', (e: google.maps.MapMouseEvent & { placeId?: string }) => {
+          setSelectedSuggestion(null);
           if (e.placeId) {
             e.stop?.();
+            const reqId = ++poiReqIdRef.current;
             setPoiLoading(true);
             setPoiDetail(null);
             void fetchGooglePlaceDetails(e.placeId, map)
               .then((detail) => {
-                if (!detail) return;
+                if (cancelled || poiReqIdRef.current !== reqId || !detail) return;
                 if (addModeRef.current) {
                   onAddPoiSpotRef.current(detail);
                 } else {
                   setPoiDetail(detail);
                 }
               })
-              .finally(() => setPoiLoading(false));
+              .finally(() => {
+                if (!cancelled && poiReqIdRef.current === reqId) setPoiLoading(false);
+              });
             return;
           }
 
+          poiReqIdRef.current += 1;
+          setPoiLoading(false);
           setPoiDetail(null);
           if (addModeRef.current && e.latLng) {
             onMapClickAddRef.current(e.latLng.lat(), e.latLng.lng());
           }
         });
+        listeners.push(idleListener, zoomListener, clickListener);
+        listeners.push({
+          remove: () => cancelAnimationFrame(zoomRafId),
+        } as google.maps.MapsEventListener);
 
         mapRef.current = map;
         setReady(true);
@@ -488,7 +500,7 @@ export function GoogleMapCanvas({
   // Update route polyline style (solid for real Google Routes, dashed for straight line)
   useEffect(() => {
     const line = routeLineRef.current;
-    if (!line) return;
+    if (!line || !ready) return;
     if (travelMode === 'STRAIGHT') {
       line.setOptions({
         strokeColor: atmosphere.routeColor,
@@ -515,7 +527,7 @@ export function GoogleMapCanvas({
         icons: [],
       });
     }
-  }, [atmosphere.routeColor, travelMode]);
+  }, [atmosphere.routeColor, travelMode, ready]);
 
   // Apply real routePath or straight-line path
   useEffect(() => {
@@ -952,8 +964,22 @@ export function GoogleMapCanvas({
     });
 
     const rafId = requestAnimationFrame(() => applyPinLayoutRef.current());
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      overlaysRef.current.forEach((o) => o.setMap(null));
+      overlaysRef.current = [];
+      spotPinsRef.current = [];
+    };
   }, [cards, geoByCardId, selectedCardId, atmosphere.pinColor, ready]);
+
+  // Reconcile selectedSuggestion if suggestion disappears or is adopted/declined remotely
+  useEffect(() => {
+    if (!selectedSuggestion) return;
+    const stillPresent = suggestionPins.some(
+      (p) => p.suggestion.roomId === selectedSuggestion.roomId && p.suggestion.id === selectedSuggestion.id
+    );
+    if (!stillPresent) setSelectedSuggestion(null);
+  }, [suggestionPins, selectedSuggestion]);
 
   // Render participant suggestion pins (amber lightbulb)
   useEffect(() => {
@@ -995,6 +1021,10 @@ export function GoogleMapCanvas({
       overlay.setMap(map);
       suggestionOverlaysRef.current.push(overlay);
     });
+    return () => {
+      suggestionOverlaysRef.current.forEach((o) => o.setMap(null));
+      suggestionOverlaysRef.current = [];
+    };
   }, [suggestionPins, ready]);
 
   // Render temporary rose-pink comparison pins for chain-store area search
@@ -1005,11 +1035,11 @@ export function GoogleMapCanvas({
 
     searchOverlaysRef.current.forEach((o) => o.setMap(null));
     searchOverlaysRef.current = [];
+    searchPinElsRef.current.clear();
 
     searchPins.forEach((pin, index) => {
-      const isHovered = pin.id === hoveredSearchPinId;
       const el = document.createElement('div');
-      el.className = `shiori-search-pin${isHovered ? ' shiori-search-pin--active' : ''}`;
+      el.className = 'shiori-search-pin';
       el.setAttribute('role', 'button');
       el.setAttribute('aria-label', `${pin.letter}. ${pin.name}`);
 
@@ -1027,6 +1057,7 @@ export function GoogleMapCanvas({
       el.addEventListener('mouseleave', () => onHoverSearchPinRef.current(null));
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        setSelectedSuggestion(null);
         setPoiDetail(pin);
       });
 
@@ -1034,12 +1065,27 @@ export function GoogleMapCanvas({
         sdk,
         { lat: pin.lat, lng: pin.lng },
         el,
-        isHovered ? 80 : 30 + index
+        30 + index
       );
       overlay.setMap(map);
       searchOverlaysRef.current.push(overlay);
+      searchPinElsRef.current.set(pin.id, { el, overlay, index });
     });
-  }, [searchPins, hoveredSearchPinId, ready]);
+    return () => {
+      searchOverlaysRef.current.forEach((o) => o.setMap(null));
+      searchOverlaysRef.current = [];
+      searchPinElsRef.current.clear();
+    };
+  }, [searchPins, ready]);
+
+  // Update hovered state on existing search pin overlays without rebuilding DOM
+  useEffect(() => {
+    searchPinElsRef.current.forEach(({ el, index }, id) => {
+      const active = id === hoveredSearchPinId;
+      el.classList.toggle('shiori-search-pin--active', active);
+      el.style.zIndex = String(active ? 80 : 30 + index);
+    });
+  }, [hoveredSearchPinId, searchPins]);
 
   // Fit bounds on day change or explicit focus trigger
   useEffect(() => {

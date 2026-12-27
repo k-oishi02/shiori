@@ -1863,7 +1863,7 @@
     position: relative;
     overflow: hidden;
   }
-  .j-hero::before {
+  html[data-shiori-atmosphere="autumn"] .j-hero::before {
     content: "🍁";
     position: absolute;
     right: 28px;
@@ -1873,7 +1873,7 @@
     pointer-events: none;
     animation: leaf-drift-1 12s cubic-bezier(.4, 0, .6, 1) infinite;
   }
-  .j-hero::after {
+  html[data-shiori-atmosphere="autumn"] .j-hero::after {
     content: "🍂";
     position: absolute;
     left: 20%;

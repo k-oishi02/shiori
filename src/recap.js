@@ -113,6 +113,9 @@ function cycleTheme() {
 
 function formatDate(dateText) {
   const date = new Date(`${dateText}T12:00:00+09:00`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateText || '')) || Number.isNaN(date.getTime())) {
+    return String(dateText || '');
+  }
   return new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric', weekday: 'short', timeZone: 'Asia/Tokyo' }).format(date);
 }
 
@@ -129,7 +132,7 @@ function validRecap(data, expectedId, visibility = 'public') {
   const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date((value + 'T12:00:00+09:00')).getTime());
   if (!validDate(data.startDate) || !validDate(data.endDate)) return false;
   if (!Array.isArray(data.days) || data.days.length < 1 || data.days.length > 31) return false;
-  return data.days.every(day => Array.isArray(day.events) && day.events.length <= 100);
+  return data.days.every(day => validDate(day?.date) && Array.isArray(day.events) && day.events.length <= 100);
 }
 
 function renderHighlights(data) {

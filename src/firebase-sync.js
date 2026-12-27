@@ -786,6 +786,7 @@ export async function initSyncEngine(tripId) {
 
         // Listen to participant updates for header display and PayPay select options.
         unsubscribeParticipants = onSnapshot(collection(roomRef, 'participants'), { includeMetadataChanges: true }, snapshot => {
+            if (currentRunId !== syncRunId || !syncContext) return;
             syncContext.participantsVerified = snapshot.metadata?.fromCache !== true;
             latestParticipantSnapshot = snapshot;
             refreshParticipants();
@@ -813,6 +814,18 @@ export async function initSyncEngine(tripId) {
         unsubscribeRoom = onSnapshot(roomRef, { includeMetadataChanges: true }, snapshot => {
             if (currentRunId !== syncRunId || !syncContext) return;
             const roomData = snapshot.data() || {};
+            if (snapshot.exists() && roomData.status && roomData.status !== 'active') {
+                if (suggestionSyncService) {
+                    suggestionSyncService.destroy();
+                    suggestionSyncService = null;
+                }
+                window.suggestionSyncService = null;
+                window.expensePayerAliases = {};
+                publishLedgerAccess('', false, 'revoked');
+                setIdentityControlLocked(false);
+                setSyncUi('error', '配布ルームが停止されました', '管理者から新しい登録リンクを受け取ってください。');
+                return;
+            }
             const members = roomData.members || {};
             const roomWasReady = syncContext.roomReady;
             syncContext.roomMemberIds = Object.keys(members);
@@ -1322,9 +1335,9 @@ export async function syncAccountShelfFromCloud(force = false) {
             const localAccess = readAllStoredTripAccess();
             const needsEmailSync = Boolean(user.email) && remoteEmail !== String(user.email).trim().toLowerCase();
             if (remoteItems) {
-                const { merged, addedTripIds, changed } = mergeShelfAccessEntries(localAccess, remoteItems);
+                const { merged, addedTripIds, updatedTripIds = [], changed } = mergeShelfAccessEntries(localAccess, remoteItems);
                 if (changed) {
-                    for (const tripId of addedTripIds) {
+                    for (const tripId of [...addedTripIds, ...updatedTripIds]) {
                         const entry = merged[tripId];
                         if (entry) {
                             await redeemAndPersistCandidate({

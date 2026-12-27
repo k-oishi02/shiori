@@ -197,11 +197,32 @@ export function StudioWorkspace({
   const [geocodingCardId, setGeocodingCardId] = useState<string | null>(null);
   const lastGeocodedSigRef = useRef<Record<string, string>>({});
 
-  // Undo/Redo stacks (ref-based for pure updates)
+  // Undo/Redo stacks (ref-based for pure updates with rapid-edit coalescing)
   const undoStackRef = useRef<SnapshotState[]>([]);
   const redoStackRef = useRef<SnapshotState[]>([]);
+  const lastUndoPushAtRef = useRef(0);
+  const localPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLocalRecordRef = useRef<TripRecord | null>(null);
   const [undoCount, setUndoCount] = useState(0);
   const [redoCount, setRedoCount] = useState(0);
+
+  const flushLocalPersist = useCallback(() => {
+    if (localPersistTimerRef.current) {
+      clearTimeout(localPersistTimerRef.current);
+      localPersistTimerRef.current = null;
+    }
+    if (pendingLocalRecordRef.current) {
+      const rec = pendingLocalRecordRef.current;
+      pendingLocalRecordRef.current = null;
+      onRecordUpdated(rec);
+    }
+  }, [onRecordUpdated]);
+
+  useEffect(() => {
+    return () => {
+      flushLocalPersist();
+    };
+  }, [flushLocalPersist]);
 
   const atmosphere = resolveAtmosphere(trip.theme);
   const activeCards = trip.days[activeDayKey] || [];
@@ -213,7 +234,11 @@ export function StudioWorkspace({
       const prevTrip = tripRef.current;
       const prevPlanning = planningRef.current;
       if (pushUndo) {
-        undoStackRef.current = [...undoStackRef.current.slice(-29), { trip: prevTrip, planning: prevPlanning }];
+        const now = Date.now();
+        if (undoStackRef.current.length === 0 || now - lastUndoPushAtRef.current > 600) {
+          undoStackRef.current = [...undoStackRef.current.slice(-29), { trip: prevTrip, planning: prevPlanning }];
+        }
+        lastUndoPushAtRef.current = now;
         redoStackRef.current = [];
         setUndoCount(undoStackRef.current.length);
         setRedoCount(0);
@@ -225,17 +250,19 @@ export function StudioWorkspace({
       setPlanning(nextPlanning);
       setDirty(true);
       if (session.mode === 'local') {
-        onRecordUpdated({
+        pendingLocalRecordRef.current = {
           trip: nextTrip,
           planning: nextPlanning,
           version: 'local',
           source: 'local',
           published,
           updatedAt: new Date(),
-        });
+        };
+        if (localPersistTimerRef.current) clearTimeout(localPersistTimerRef.current);
+        localPersistTimerRef.current = setTimeout(flushLocalPersist, 300);
       }
     },
-    [session.mode, published, onRecordUpdated]
+    [session.mode, published, flushLocalPersist]
   );
 
   const patchCardById = useCallback(
@@ -366,10 +393,15 @@ export function StudioWorkspace({
     googleReady,
     activeDayKey,
     activeCards
-      .map(
-        (c) =>
-          `${c.cardId}:${c.transit?.mode || ''}:${c.transit?.departure || ''}>${c.transit?.arrival || ''}:${c.transit?.routeSteps?.length || 0}:${geoByCardId[c.cardId]?.lat ?? ''},${geoByCardId[c.cardId]?.lng ?? ''}`
-      )
+      .map((c) => {
+        const stepsSig = (c.transit?.routeSteps || [])
+          .map(
+            (s) =>
+              `${s.mode}:${s.fromName || ''}>${s.toName || ''}:${s.fromLat ?? ''},${s.fromLng ?? ''}:${s.toLat ?? ''},${s.toLng ?? ''}`
+          )
+          .join(';');
+        return `${c.cardId}:${c.transit?.mode || ''}:${c.transit?.departure || ''}>${c.transit?.arrival || ''}:${stepsSig}:${geoByCardId[c.cardId]?.lat ?? ''},${geoByCardId[c.cardId]?.lng ?? ''}`;
+      })
       .join('|'),
   ]);
 
@@ -638,8 +670,10 @@ export function StudioWorkspace({
         e.preventDefault();
         handleRedo();
       } else if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         setSelectedCardId(null);
         setAddMode(false);
+        setPreviewRoute(null);
         handleClearSearchPins();
       }
     };
@@ -937,6 +971,7 @@ export function StudioWorkspace({
         canUndo={undoCount > 0}
         canRedo={redoCount > 0}
         onBackHome={() => {
+          flushLocalPersist();
           if (dirty && session.mode === 'cloud') {
             if (!window.confirm('未保存の変更があります。一覧へ戻りますか？')) return;
           }

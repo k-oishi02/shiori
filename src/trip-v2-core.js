@@ -116,6 +116,31 @@ export function cleanTransit(value) {
   if (VALID_BOOKING_STATUSES.has(bookingStatus)) transit.bookingStatus = bookingStatus;
   const bookingUrl = cleanUrl(value.bookingUrl);
   if (bookingUrl) transit.bookingUrl = bookingUrl;
+  if (Array.isArray(value.routeSteps)) {
+    const routeSteps = [];
+    for (const rawStep of value.routeSteps) {
+      if (routeSteps.length >= 8) break;
+      if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) continue;
+      const stepMode = string(rawStep.mode, 16).toUpperCase();
+      if (!VALID_TRANSIT_MODES.has(stepMode)) continue;
+      const step = { mode: stepMode };
+      ['fromName', 'toName', 'lineName'].forEach(k => {
+        const v = string(rawStep[k], 80);
+        if (v) step[k] = v;
+      });
+      [['fromLat', 'fromLng'], ['toLat', 'toLng']].forEach(([lk, gk]) => {
+        const lr = rawStep[lk], gr = rawStep[gk];
+        if (lr !== undefined && lr !== null && String(lr).trim() !== '' && gr !== undefined && gr !== null && String(gr).trim() !== '') {
+          const lat = Number(lr), lng = Number(gr);
+          if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+            step[lk] = lat; step[gk] = lng;
+          }
+        }
+      });
+      routeSteps.push(step);
+    }
+    if (routeSteps.length) transit.routeSteps = routeSteps;
+  }
   return transit;
 }
 

@@ -65,8 +65,18 @@ export function subscribeAuthState(callback: (user: User | null) => void): () =>
 export async function checkAdminAccess(user: User): Promise<AdminAccessCheck> {
   const adminRef = doc(db, 'admins', user.uid);
   const snap = await getDoc(adminRef);
-  if (snap.exists() && snap.data()?.active === true) {
+  if (snap.exists()) {
     const data = snap.data() || {};
+    if (data.active !== true) {
+      return {
+        authorized: false,
+        uid: user.uid,
+        email: user.email || '',
+        name: String(data.name || user.displayName || user.email || 'Admin'),
+        role: data.role === 'owner' ? 'owner' : 'editor',
+        pendingInvite: null,
+      };
+    }
     const role: 'owner' | 'editor' = data.role === 'owner' ? 'owner' : 'editor';
     let rawPrefs: Record<string, unknown> | null = null;
     try {
@@ -104,7 +114,7 @@ export async function checkAdminAccess(user: User): Promise<AdminAccessCheck> {
 
   // Option 4: Check if the signed-in Google account has a pending email invitation
   const email = String(user.email || '').trim().toLowerCase();
-  if (email) {
+  if (email && user.emailVerified !== false) {
     try {
       const inviteDocId = await sha256HexLocal(`shiori-admin-invite-v1:${email}`);
       const inviteSnap = await getDoc(doc(db, 'accessGrants', inviteDocId));
@@ -122,7 +132,6 @@ export async function checkAdminAccess(user: User): Promise<AdminAccessCheck> {
                 role: inviteRole,
                 name: inviteName,
                 email,
-                invitedBy: String(invite.invitedBy || ''),
                 updatedAt: serverTimestamp(),
               },
               { merge: true }
