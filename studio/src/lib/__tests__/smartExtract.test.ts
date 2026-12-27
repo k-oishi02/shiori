@@ -71,4 +71,18 @@ JR東海 のぞみ15号
     expect(train.bookingRef).toBe('EX-551122');
     expect(train.bookingStatus).toBe('booked');
   });
+
+  it('handles airport shuttle bus priority, Japanese floor labels, 発寒駅, and time-arrow lines', () => {
+    const busText = `新千歳空港シャトルバス
+発: 新千歳空港 1F到着ロビー 22番のりば
+着: 発寒駅
+10:15 → 11:25`;
+    const bus = parseTransitPasteText(busText);
+    expect(bus.mode).toBe('BUS');
+    expect(bus.departure).toContain('新千歳空港');
+    expect(bus.arrival).toBe('発寒駅');
+    expect(bus.departureTime).toBe('10:15');
+    expect(bus.arrivalTime).toBe('11:25');
+    expect(bus.seat).toBeUndefined();
+  });
 });

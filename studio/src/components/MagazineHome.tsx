@@ -431,9 +431,9 @@ export function MagazineHome({
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/18 backdrop-blur-[2px]">
           <form
             onSubmit={handleCreateSubmit}
-            className="glass-panel-strong flex h-full w-full max-w-[400px] flex-col justify-between p-6 animate-drawer-in"
+            className="glass-panel-strong flex h-full w-full max-w-[400px] flex-col p-6 animate-drawer-in"
           >
-            <div className="space-y-6">
+            <div className="min-h-0 flex-1 overflow-y-auto thin-scroll pr-1 space-y-6">
               <div className="flex items-center justify-between border-b border-slate-200/80 pb-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">新しい旅をつくる</h2>
@@ -533,7 +533,7 @@ export function MagazineHome({
               </div>
             </div>
 
-            <div className="flex gap-2.5 border-t border-slate-200/80 pt-4">
+            <div className="flex shrink-0 gap-2.5 border-t border-slate-200/80 pt-4">
               <button
                 type="button"
                 onClick={() => setNewSheetOpen(false)}

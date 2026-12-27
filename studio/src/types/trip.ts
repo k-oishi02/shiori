@@ -509,9 +509,10 @@ export interface PlaceSearchResult {
   address: string;
   lat: number;
   lng: number;
-  source: 'gsi' | 'nominatim' | 'seed';
+  source: 'gsi' | 'nominatim' | 'seed' | 'google';
   distanceKm?: number;
   placeId?: string;
+  coordsPending?: boolean;
 }
 
 export interface AdminStudioPrefs {

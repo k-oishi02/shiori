@@ -73,6 +73,7 @@ export function App() {
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
   const activeTripIdRef = useRef<string | null>(null);
   activeTripIdRef.current = activeTripId;
+  const authSeqRef = useRef(0);
   const [rolesOpen, setRolesOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -84,56 +85,65 @@ export function App() {
     }, 3800);
   }, []);
 
-  // Auth listener
-  useEffect(() => {
-    const unsub = subscribeAuthState(async (user) => {
-      if (!user) {
-        setSession((prev) => (prev?.mode === 'local' ? prev : null));
-        setAuthStatus('Googleアカウントでログインしてください。');
+  const verifyAdminUser = useCallback(async (user: Parameters<typeof checkAdminAccess>[0] | null) => {
+    const seq = ++authSeqRef.current;
+    if (!user) {
+      setSession((prev) => (prev?.mode === 'local' ? prev : null));
+      setAuthStatus('Googleアカウントでログインしてください。');
+      setUnauthorizedUid(null);
+      setPendingInvite(null);
+      setAuthLoading(false);
+      return;
+    }
+    setAuthLoading(true);
+    setAuthStatus('管理者権限を確認中…');
+    setAuthError(null);
+    try {
+      const access = await checkAdminAccess(user);
+      if (authSeqRef.current !== seq) return;
+      if (!access.authorized) {
+        setSession(null);
+        setUnauthorizedUid(access.uid);
+        setPendingInvite(access.pendingInvite || null);
+        setAuthStatus(
+          access.pendingInvite
+            ? '招待が見つかりました。オーナー承認待ちです。'
+            : '管理者登録が確認できませんでした。'
+        );
+      } else {
         setUnauthorizedUid(null);
         setPendingInvite(null);
-        setAuthLoading(false);
-        return;
-      }
-      setAuthLoading(true);
-      setAuthStatus('管理者権限を確認中…');
-      setAuthError(null);
-      try {
-        const access = await checkAdminAccess(user);
-        if (!access.authorized) {
-          setSession(null);
-          setUnauthorizedUid(access.uid);
-          setPendingInvite(access.pendingInvite || null);
-          setAuthStatus(
-            access.pendingInvite
-              ? '招待が見つかりました。オーナー承認待ちです。'
-              : '管理者登録が確認できませんでした。'
-          );
-        } else {
-          setUnauthorizedUid(null);
-          setPendingInvite(null);
-          // Option 3: Hydrate Google Maps API key from cloud account prefs automatically
-          if (access.studioPrefs?.googleMapsApiKey) {
-            saveGoogleMapsApiKey(access.studioPrefs.googleMapsApiKey);
-          }
-          setSession({
-            mode: 'cloud',
-            uid: access.uid,
-            email: access.email,
-            name: access.name,
-            role: access.role,
-            studioPrefs: access.studioPrefs || null,
-          });
+        // Option 3: Hydrate Google Maps API key from cloud account prefs automatically
+        if (access.studioPrefs?.googleMapsApiKey) {
+          saveGoogleMapsApiKey(access.studioPrefs.googleMapsApiKey);
         }
-      } catch (err) {
-        setAuthError((err as Error).message);
-        setAuthStatus('認証チェックに失敗しました。');
-      } finally {
+        setSession({
+          mode: 'cloud',
+          uid: access.uid,
+          email: access.email,
+          name: access.name,
+          role: access.role,
+          studioPrefs: access.studioPrefs || null,
+        });
+      }
+    } catch (err) {
+      if (authSeqRef.current !== seq) return;
+      setAuthError((err as Error).message);
+      setAuthStatus('認証チェックに失敗しました。');
+    } finally {
+      if (authSeqRef.current === seq) {
         setAuthLoading(false);
       }
+    }
+  }, []);
+
+  // Auth listener
+  useEffect(() => {
+    const unsub = subscribeAuthState((user) => {
+      void verifyAdminUser(user);
     });
     return unsub;
-  }, []);
+  }, [verifyAdminUser]);
 
   // Cloud Firestore subscriptions
   useEffect(() => {
@@ -201,9 +211,11 @@ export function App() {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await signInWithGoogle();
+      const user = await signInWithGoogle();
+      await verifyAdminUser(user);
     } catch (err) {
       setAuthError((err as Error).message);
+    } finally {
       setAuthLoading(false);
     }
   };

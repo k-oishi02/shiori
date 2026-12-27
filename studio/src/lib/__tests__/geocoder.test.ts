@@ -99,4 +99,36 @@ describe('geocoder', () => {
     expect(res[0].lat).toBe(35.4526);
     expect(res[0].lng).toBe(139.6428);
   });
+
+  it('prefers !3d!4d over @lat,lng and supports + in query params', () => {
+    const placeUrl =
+      'https://www.google.com/maps/place/Example/@35.0000,139.0000,15z/data=!3m1!4b1!4m6!3m5!1s0x0!8m2!3d41.7669!4d140.7169';
+    expect(extractCoordsFromMapUrl(placeUrl)).toEqual({
+      lat: 41.7669,
+      lng: 140.7169,
+      source: 'url',
+    });
+
+    const plusUrl = 'https://www.google.com/maps/search/?api=1&query=+35.6812,+139.7671';
+    expect(extractCoordsFromMapUrl(plusUrl)).toEqual({
+      lat: 35.6812,
+      lng: 139.7671,
+      source: 'url',
+    });
+  });
+
+  it('bypasses stale mapUrl coordinates when forceRefresh is true', async () => {
+    const pt = await geocodeCard(
+      {
+        cardId: 'force-refresh-test',
+        title: '横浜赤レンガ倉庫',
+        mapQuery: '横浜赤レンガ倉庫',
+        mapUrl: 'https://www.google.com/maps/search/?api=1&query=35.0000,135.0000',
+      },
+      { forceRefresh: true }
+    );
+    expect(pt).not.toBeNull();
+    expect(pt?.lat).toBeCloseTo(35.4524, 3);
+    expect(pt?.lng).toBeCloseTo(139.6424, 3);
+  });
 });

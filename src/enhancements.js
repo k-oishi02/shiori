@@ -9,6 +9,8 @@
     let lastEnhancedTripId = '';
     let enhancementRunId = 0;
     let remoteExpensesBound = false;
+    let ledgerRevoked = false;
+    let ledgerRevokedTripId = '';
 
     function safeLoad(key, fallback) {
         try {
@@ -77,10 +79,27 @@
 
     function updateExpensePrivacy(reason = '') {
         const unlocked = expenseIsUnlocked();
+        const tripId = String(window.currentTripId || '');
+        if (tripId !== ledgerRevokedTripId) {
+            ledgerRevoked = false;
+            ledgerRevokedTripId = tripId;
+        }
+        if (reason === 'revoked') {
+            ledgerRevoked = true;
+        } else if (unlocked) {
+            ledgerRevoked = false;
+        }
         const card = document.querySelector('.expense-card');
         const guard = document.getElementById('expense-privacy-guard');
+        const setExpenseControlsDisabled = disabled => {
+            document.querySelectorAll('#tab-expenses input, #tab-expenses select, #tab-expenses button, #tab-expenses a').forEach(control => {
+                if (guard?.contains(control)) return;
+                if ('disabled' in control) control.disabled = disabled;
+                control.setAttribute('aria-disabled', String(disabled));
+            });
+        };
 
-        if (reason === 'revoked') {
+        if (ledgerRevoked) {
             card?.classList.add('expense-privacy-locked');
             if (guard) {
                 guard.hidden = false;
@@ -89,20 +108,18 @@
                 if (title) title.textContent = 'この精算へのアクセスは停止されました';
                 if (copy) copy.textContent = '管理者から新しい配布IDを受け取ってください。精算内容は画面へ表示しません。';
             }
+            setExpenseControlsDisabled(true);
             clearExpenseDisplay();
             return false;
         }
 
-        const hasAccessStored = Boolean(window.currentTripId && window.localStorage?.getItem('participant-trip-access-v1'));
+        const storedAccessMap = safeLoad('participant-trip-access-v1', {});
+        const hasAccessStored = Boolean(tripId && storedAccessMap && typeof storedAccessMap === 'object' && storedAccessMap[tripId]);
         if (!navigator.onLine || !unlocked) {
             if (hasAccessStored || safeLoad(EXPENSE_KEY, []).length > 0) {
                 card?.classList.remove('expense-privacy-locked');
                 if (guard) guard.hidden = true;
-                document.querySelectorAll('#tab-expenses input, #tab-expenses select, #tab-expenses button, #tab-expenses a').forEach(control => {
-                    if (guard?.contains(control)) return;
-                    if ('disabled' in control) control.disabled = false;
-                    control.setAttribute('aria-disabled', 'false');
-                });
+                setExpenseControlsDisabled(false);
                 return true;
             }
         }
@@ -112,18 +129,10 @@
             guard.hidden = unlocked;
             const title = guard.querySelector('strong');
             const copy = guard.querySelector('p');
-            if (!unlocked && title) title.textContent = reason === 'revoked'
-                ? 'この精算へのアクセスは停止されました'
-                : navigator.onLine ? '参加権限を確認しています' : 'オフラインのため精算を非表示にしています';
-            if (!unlocked && copy) copy.textContent = reason === 'revoked'
-                ? '管理者から新しい配布IDを受け取ってください。精算内容は画面へ表示しません。'
-                : 'ID・支出内容・精算額は表示しません。通信復帰後、参加権限を再確認すると自動で表示します。';
+            if (!unlocked && title) title.textContent = navigator.onLine ? '参加権限を確認しています' : 'オフラインのため精算を非表示にしています';
+            if (!unlocked && copy) copy.textContent = 'ID・支出内容・精算額は表示しません。通信復帰後、参加権限を再確認すると自動で表示します。';
         }
-        document.querySelectorAll('#tab-expenses input, #tab-expenses select, #tab-expenses button, #tab-expenses a').forEach(control => {
-            if (guard?.contains(control)) return;
-            if ('disabled' in control) control.disabled = !unlocked;
-            control.setAttribute('aria-disabled', String(!unlocked));
-        });
+        setExpenseControlsDisabled(!unlocked);
         if (!unlocked) clearExpenseDisplay();
         return unlocked;
     }

@@ -465,7 +465,7 @@ function installDayRouteMaps(trip) {
   destroyRouteMaps();
   if (!trip?.days || typeof document === 'undefined') return;
   Object.entries(trip.days).forEach(([dayKey, cards]) => {
-    const panel = document.getElementById(dayKey);
+    const panel = document.getElementById(`tab-${dayKey}`) || document.getElementById(dayKey);
     if (!panel || !Array.isArray(cards) || !cards.length) return;
     panel.querySelectorAll('.route-map-disclosure[data-route-map-day]').forEach(el => el.remove());
 

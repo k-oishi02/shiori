@@ -524,6 +524,18 @@ export function SharePopover({
             </div>
           )}
 
+          {dirty && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onSaveDraft}
+              className="mt-3 flex h-10 w-full items-center justify-center gap-1.5 rounded-2xl bg-amber-50 text-xs font-bold text-amber-900 ring-1 ring-amber-200 transition hover:bg-amber-100 disabled:opacity-50 sm:hidden"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? '保存中…' : '下書きを保存'}
+            </button>
+          )}
+
           {session.mode === 'local' ? (
             <div className="mt-4 space-y-3">
               <div className="rounded-2xl bg-amber-50/90 p-3.5 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200/70">

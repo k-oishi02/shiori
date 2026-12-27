@@ -554,8 +554,51 @@ export function migrateTripToV2(raw: unknown, fallbackId = ''): Trip {
       source.weatherLocations && typeof source.weatherLocations === 'object' && !Array.isArray(source.weatherLocations)
         ? (source.weatherLocations as Record<string, unknown>)
         : {},
-    checklist: Array.isArray(source.checklist) ? (source.checklist as Trip['checklist']) : [],
+    checklist: normalizeChecklistItems(source.checklist),
   };
+}
+
+function normalizeChecklistItems(raw: unknown): Trip['checklist'] {
+  if (!Array.isArray(raw)) return [];
+  const flat: Trip['checklist'] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    if (Array.isArray(obj.items)) {
+      const category = str(obj.category || 'CHECKLIST', 40);
+      for (const item of obj.items) {
+        if (typeof item === 'string') {
+          const label = str(item, 120);
+          if (label) flat.push({ category, label, checked: false });
+          continue;
+        }
+        if (item && typeof item === 'object') {
+          const it = item as Record<string, unknown>;
+          const label = str(it.name || it.label || it.text, 120);
+          if (!label) continue;
+          const id = str(it.id, 80);
+          flat.push({
+            ...(id ? { id } : {}),
+            category,
+            label,
+            checked: it.checked === true,
+          });
+        }
+      }
+      continue;
+    }
+    const label = str(obj.label || obj.text || obj.name, 120);
+    if (!label) continue;
+    const id = str(obj.id, 80);
+    const category = str(obj.category, 40);
+    flat.push({
+      ...(id ? { id } : {}),
+      ...(category ? { category } : {}),
+      label,
+      checked: obj.checked === true,
+    });
+  }
+  return flat;
 }
 
 export function cleanCandidate(source: unknown): Candidate | null {
@@ -608,6 +651,18 @@ export function cleanCandidate(source: unknown): Candidate | null {
     const ac = str(s.assignedCardId, 80);
     if (ad) out.assignedDay = ad;
     if (ac) out.assignedCardId = ac;
+  }
+  if (s.placementUndo && typeof s.placementUndo === 'object' && !Array.isArray(s.placementUndo)) {
+    out.placementUndo = deepClone(s.placementUndo) as Record<string, unknown>;
+  }
+  if (s.sourceSuggestion && typeof s.sourceSuggestion === 'object' && !Array.isArray(s.sourceSuggestion)) {
+    const ss = s.sourceSuggestion as Record<string, unknown>;
+    const roomId = str(ss.roomId, 160);
+    const suggestionId = str(ss.suggestionId, 80);
+    const adoptedAt = str(ss.adoptedAt, 40) || new Date().toISOString();
+    if (roomId && suggestionId) {
+      out.sourceSuggestion = { roomId, suggestionId, adoptedAt };
+    }
   }
   return out;
 }
@@ -671,11 +726,30 @@ export function validateTripDraft(trip: Trip, planning: Planning): string[] {
       if (card.transit?.bookingUrl && !isValidHttpsUrl(card.transit.bookingUrl)) {
         errors.push(`${label}: 便予約URLは有効な https:// URL で入力してください。`);
       }
+      if (card.reservation?.url && !isValidHttpsUrl(card.reservation.url)) {
+        errors.push(`${label}: 予約URLは有効な https:// URL で入力してください。`);
+      }
+      if (card.image && !isValidHttpsUrl(card.image)) {
+        errors.push(`${label}: 画像URLは有効な https:// URL で入力してください。`);
+      }
+      (card.links || []).forEach((lnk, li) => {
+        if (lnk?.url && !isValidHttpsUrl(lnk.url)) {
+          errors.push(`${label}: リンク#${li + 1}は有効な https:// URL で入力してください。`);
+        }
+      });
       if (card.time && card.time.length > 17) {
         errors.push(`${label}: 時刻は17文字以内（例: 09:30 - 11:00）にしてください。`);
       }
     });
   }
+  (planning.candidates || []).forEach((cand, ci) => {
+    for (const k of ['official', 'tabelog', 'jalan', 'asoview', 'mapUrl'] as const) {
+      const val = cand[k];
+      if (val && !isValidHttpsUrl(val)) {
+        errors.push(`候補#${ci + 1}: ${k} は有効な https:// URL で入力してください。`);
+      }
+    }
+  });
   try {
     const payloadJson = JSON.stringify(stripPlanningForPublication(trip));
     const planningJson = JSON.stringify(cleanPlanning(planning));
@@ -743,12 +817,12 @@ export function createBlankCard(dayKey: string, index: number, overrides: Partia
   const unique = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   return cleanCard(
     {
-      cardId: `${dayKey}-${String(index + 1).padStart(2, '0')}-${unique}`,
       time: overrides.time ?? '10:00 - 11:00',
       badge: overrides.badge ?? 'SPOT',
       title: overrides.title ?? '新しいスポット',
       desc: overrides.desc ?? '',
       ...overrides,
+      cardId: overrides.cardId || `${dayKey}-${String(index + 1).padStart(2, '0')}-${unique}`,
     },
     dayKey,
     index
@@ -756,6 +830,8 @@ export function createBlankCard(dayKey: string, index: number, overrides: Partia
 }
 
 export function buildTripExport(trip: Trip): Trip {
+  const rawErrors = validateTripDraft(trip, blankPlanning());
+  if (rawErrors.length) throw new Error(rawErrors.join('\n'));
   const cleaned = stripPlanningForPublication(trip);
   const errors = validateTripDraft(cleaned, blankPlanning());
   if (errors.length) throw new Error(errors.join('\n'));

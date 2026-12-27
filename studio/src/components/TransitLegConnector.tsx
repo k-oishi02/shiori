@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Bus,
@@ -363,11 +363,14 @@ export function TransitEditorForm({
 
   useEffect(() => {
     setDraft(resolveInit());
-    setSyncDuration(!hasExistingTravelMinutes);
     setSyncArrival(false);
     setPasteOpen(false);
     setPasteText('');
-  }, [initialTransit, seedTransit, hasExistingTravelMinutes]);
+  }, [initialTransit, seedTransit]);
+
+  useEffect(() => {
+    setSyncDuration(!hasExistingTravelMinutes);
+  }, [hasExistingTravelMinutes]);
 
   const meta = TRANSIT_MODE_META[draft.mode];
   const computedDuration = computeTransitDurationMinutes(
@@ -388,7 +391,13 @@ export function TransitEditorForm({
       : null;
 
   const patch = <K extends keyof CardTransit>(key: K, value: CardTransit[K]) => {
-    setDraft((prev) => ({ ...prev, [key]: value }));
+    setDraft((prev) => {
+      const next: CardTransit = { ...prev, [key]: value };
+      if ((key === 'mode' || key === 'departure' || key === 'arrival') && prev[key] !== value) {
+        next.routeSteps = undefined;
+      }
+      return next;
+    });
   };
 
   const handleBookingRefChange = (value: string) => {
@@ -437,6 +446,7 @@ export function TransitEditorForm({
       ...(parsed.bookingUrl ? { bookingUrl: parsed.bookingUrl } : {}),
       ...(parsed.bookingStatus ? { bookingStatus: parsed.bookingStatus } : {}),
       ...(!prev.note?.trim() && parsed.note ? { note: parsed.note } : {}),
+      routeSteps: undefined,
     }));
     setPasteText('');
     setPasteOpen(false);
@@ -834,6 +844,8 @@ export function TransitLegConnector({
   activeDayDate,
   googleReady,
   computedLeg,
+  pickerOpen,
+  onTogglePicker,
   onPreviewRoute,
   onChangeTravel,
   onChangeTransit,
@@ -846,6 +858,8 @@ export function TransitLegConnector({
   activeDayDate?: string;
   googleReady?: boolean;
   computedLeg?: RouteLegResult;
+  pickerOpen: boolean;
+  onTogglePicker: (open: boolean) => void;
   onPreviewRoute?: (preview: RoutePreviewPayload | null) => void;
   onChangeTravel: (minutes: number | undefined) => void;
   onChangeTransit: (
@@ -856,7 +870,6 @@ export function TransitLegConnector({
 }) {
   const [editing, setEditing] = useState(false);
   const [seedTransit, setSeedTransit] = useState<CardTransit | undefined>(undefined);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<LegRouteCandidate[]>([]);
@@ -864,6 +877,12 @@ export function TransitLegConnector({
   const [aiSearching, setAiSearching] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [previewedCandId, setPreviewedCandId] = useState<string | null>(null);
+  const searchSeqRef = useRef(0);
+  const aiSearchSeqRef = useRef(0);
+  const pickerOpenRef = useRef(pickerOpen);
+  pickerOpenRef.current = pickerOpen;
+  const legKey = `${previousCard?.cardId || ''}|${card.cardId}`;
+  const prevLegKeyRef = useRef(legKey);
   const [geminiKeyOpen, setGeminiKeyOpen] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState(() => {
     try {
@@ -956,11 +975,28 @@ export function TransitLegConnector({
   };
 
   useEffect(() => {
+    if (prevLegKeyRef.current !== legKey) {
+      prevLegKeyRef.current = legKey;
+      searchSeqRef.current += 1;
+      aiSearchSeqRef.current += 1;
+      setCandidates([]);
+      setAiCandidates([]);
+      setSearchError(null);
+      setAiError(null);
+      setPreviewedCandId(null);
+      setSearching(false);
+      setAiSearching(false);
+    }
+    if ((index === 0 || !previousCard) && pickerOpen) {
+      onTogglePicker(false);
+    }
+  }, [legKey, index, previousCard, pickerOpen, onTogglePicker]);
+
+  useEffect(() => {
     if (pickerOpen) {
       onPreviewRoute?.(buildLegFocusOnlyPreview());
     } else {
       setPreviewedCandId(null);
-      onPreviewRoute?.(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickerOpen, onPreviewRoute]);
@@ -974,12 +1010,11 @@ export function TransitLegConnector({
 
   useEffect(() => {
     return () => {
-      if (pickerOpen) {
+      if (pickerOpenRef.current) {
         onPreviewRoute?.(null);
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickerOpen, onPreviewRoute]);
+  }, [onPreviewRoute]);
 
   if (index === 0 && !card.transit && !editing) {
     return null;
@@ -1010,6 +1045,7 @@ export function TransitLegConnector({
   const runGeminiTransitSearch = async (apiKey: string) => {
     const cleanKey = apiKey.trim();
     if (!cleanKey) return;
+    const seq = ++aiSearchSeqRef.current;
     setAiSearching(true);
     setAiError(null);
     try {
@@ -1020,22 +1056,35 @@ export function TransitLegConnector({
         origin: originPoint,
         destination: destinationPoint,
       });
+      if (aiSearchSeqRef.current !== seq || !pickerOpenRef.current) return;
       setAiCandidates(res.candidates);
       setAiError(res.error);
     } finally {
-      setAiSearching(false);
+      if (aiSearchSeqRef.current === seq) {
+        setAiSearching(false);
+      }
     }
   };
 
   const handleToggleSearch = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (pickerOpen) {
-      setPickerOpen(false);
+      searchSeqRef.current += 1;
+      aiSearchSeqRef.current += 1;
+      setSearching(false);
+      setAiSearching(false);
+      clearPreview();
+      onTogglePicker(false);
       return;
     }
     if (!originPoint || !destinationPoint) return;
+    const seq = ++searchSeqRef.current;
+    aiSearchSeqRef.current += 1;
     setEditing(false);
-    setPickerOpen(true);
+    setAiCandidates([]);
+    setAiError(null);
+    setPreviewedCandId(null);
+    onTogglePicker(true);
     setSearching(true);
     setSearchError(null);
     const prevRange = previousCard?.time ? parseTimeRange(previousCard.time) : null;
@@ -1049,6 +1098,7 @@ export function TransitLegConnector({
         tripDate: activeDayDate,
         departureTimeHHMM,
       });
+      if (searchSeqRef.current !== seq || !pickerOpenRef.current) return;
       setCandidates(res.candidates);
       setSearchError(res.error);
       const hasGoogleTransit = res.candidates.some(
@@ -1067,7 +1117,9 @@ export function TransitLegConnector({
         }
       }
     } finally {
-      setSearching(false);
+      if (searchSeqRef.current === seq) {
+        setSearching(false);
+      }
     }
   };
 
@@ -1129,7 +1181,8 @@ export function TransitLegConnector({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setPickerOpen(false);
+                clearPreview();
+                onTogglePicker(false);
                 setSeedTransit(suggestedTransit);
                 setEditing(true);
               }}
@@ -1144,7 +1197,8 @@ export function TransitLegConnector({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setPickerOpen(false);
+                clearPreview();
+                onTogglePicker(false);
                 setSeedTransit(undefined);
                 setEditing((v) => !v);
               }}
@@ -1183,7 +1237,10 @@ export function TransitLegConnector({
             </span>
             <button
               type="button"
-              onClick={() => setPickerOpen(false)}
+              onClick={() => {
+                clearPreview();
+                onTogglePicker(false);
+              }}
               className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               aria-label="閉じる"
             >
@@ -1232,7 +1289,7 @@ export function TransitLegConnector({
                     onClick={() => {
                       onChangeTransit(cand.transit, cand.durationMinutes);
                       clearPreview();
-                      setPickerOpen(false);
+                      onTogglePicker(false);
                     }}
                     className={`flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition hover:brightness-97 ${cMeta.cardClass} ${
                       isPreviewed ? 'ring-2 ring-[#6e7be2]/60 shadow-sm' : ''
@@ -1459,7 +1516,8 @@ export function TransitLegConnector({
         <TransitTicketCard
           transit={card.transit}
           onEdit={() => {
-            setPickerOpen(false);
+            clearPreview();
+            onTogglePicker(false);
             setSeedTransit(undefined);
             setEditing(true);
           }}

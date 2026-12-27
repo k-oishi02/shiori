@@ -1,7 +1,7 @@
 /**
  * Viewer UI: DOM Builders, Device App Intents, Tab Navigation & Swipe Gestures
  */
-import { renderTransitTicketHtml } from './trip-v2-core.js';
+import { normalizeChecklistGroups, renderTransitTicketHtml } from './trip-v2-core.js';
 export const APP_ICONS = Object.freeze({ ana: 'images/ana-app.jpg', helloCycling: 'images/hello-cycling-app.png', tabelog: 'images/tabelog.png', jalan: 'images/jalan-app.jpg', toyota: 'images/toyota-rent-app.png' });
 export const TOYOTA_RENTAL_APP = Object.freeze({
   webUrl: 'https://rent.toyota.co.jp/cp/18_ser_app01/',
@@ -309,18 +309,16 @@ export function buildShioriUI(data) {
   if (panelsContainer) panelsContainer.innerHTML = panelsHtml;
 
   const checklistContainer = document.getElementById('checklist-grid-container');
-  const categoryLabels = { DRIVE: 'ドライブ・車まわり', TRAVEL: '旅の持ち物', CHECKLIST: '持ち物リスト' };
+  const categoryLabels = { DRIVE: 'ドライブ・車まわり', TRAVEL: '旅の持ち物', TICKETS: 'チケット・予約', CHECKLIST: '持ち物リスト' };
   let checklistHtml = '';
-  (Array.isArray(data.checklist) ? data.checklist : []).forEach(group => {
-    let itemsHtml = '';
-    const category = String(group?.category || 'CHECKLIST');
-    (Array.isArray(group?.items) ? group.items : []).forEach(item => {
-      const name = String(item?.name || item || '');
-      if (!name) return;
-      const suppliedId = String(item?.id || '');
-      const checkId = isValidDataKey(suppliedId) ? suppliedId : `check-${stableStorageId(`${category}:${name}`)}`;
-      itemsHtml += `<label class="checklist-item"><input type="checkbox" data-check-id="${escapeHtml(checkId)}"><span>${escapeHtml(name)}</span></label>`;
-    });
+  normalizeChecklistGroups(data.checklist).forEach(group => {
+    const category = String(group.category || 'CHECKLIST');
+    const itemsHtml = group.items.map(item => {
+      const name = String(item?.name || item?.label || item?.text || item || '');
+      if (!name) return '';
+      const checkId = isValidDataKey(String(item?.id || '')) ? String(item.id) : `check-${stableStorageId(`${category}:${name}`)}`;
+      return `<label class="checklist-item"><input type="checkbox" data-check-id="${escapeHtml(checkId)}"><span>${escapeHtml(name)}</span></label>`;
+    }).join('');
     checklistHtml += `<div class="checklist-group"><div class="checklist-group-title">${escapeHtml(categoryLabels[category] || category)}</div>${itemsHtml}</div>`;
   });
   if (checklistContainer) checklistContainer.innerHTML = checklistHtml;

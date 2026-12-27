@@ -491,12 +491,13 @@ async function createOrJoinRoom(db, uid, roomId, accessId) {
     } catch (readError) {
         // Non-members cannot read a room before proving the distribution ID.
     }
-    await updateDoc(roomRef, {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return { roomRef };
+    await withTimeout(updateDoc(roomRef, {
         [`members.${uid}`]: true,
         joined: true,
         joinProof: accessIdHash,
         updatedAt: serverTimestamp()
-    });
+    }), 5000, 'access/timeout');
     return { roomRef };
 }
 
@@ -640,7 +641,12 @@ export async function initSyncEngine(tripId) {
         const uid = authedUser?.uid;
         if (!uid) throw new Error('Authentication failed');
 
-        const { roomRef } = await createOrJoinRoom(db, uid, roomId, grantSecret);
+        let roomRef = doc(db, 'rooms', roomId);
+        try {
+            ({ roomRef } = await withTimeout(createOrJoinRoom(db, uid, roomId, grantSecret), 6000, 'access/timeout'));
+        } catch (joinError) {
+            if (String(joinError?.code || '').includes('permission-denied')) throw joinError;
+        }
         if (currentRunId !== syncRunId) return;
         const expensesCollection = collection(roomRef, 'expenses');
         syncContext = {
@@ -664,16 +670,22 @@ export async function initSyncEngine(tripId) {
         };
         publishLedgerAccess(uid, false);
 
-        // Register participant nickname in Firestore
+        // Register participant nickname in Firestore (non-blocking when offline so cached snapshots still render)
         const nickname = String(localStorage.getItem('user_nickname') || '名無し').trim().slice(0, 40) || '名無し';
         const deviceId = uid;
         const participantRef = doc(roomRef, 'participants', deviceId);
-        const existingParticipant = await getDoc(participantRef);
-        await setDoc(participantRef, {
-            nickname: nickname,
-            lastActive: serverTimestamp(),
-            ...(existingParticipant.exists() ? {} : { joinedAt: serverTimestamp() })
-        }, { merge: true });
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            try {
+                const existingParticipant = await withTimeout(getDoc(participantRef), 4000, 'access/timeout');
+                await withTimeout(setDoc(participantRef, {
+                    nickname: nickname,
+                    lastActive: serverTimestamp(),
+                    ...(existingParticipant.exists() ? {} : { joinedAt: serverTimestamp() })
+                }, { merge: true }), 5000, 'access/timeout');
+            } catch {
+                // Continue attaching cached snapshots even when presence registration times out offline
+            }
+        }
         if (currentRunId !== syncRunId) return;
         participantHeartbeat = window.setInterval(() => {
             setDoc(participantRef, {

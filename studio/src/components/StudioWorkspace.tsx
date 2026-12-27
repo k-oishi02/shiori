@@ -31,7 +31,6 @@ import {
 } from '../lib/tripSchema';
 import {
   buildCanonicalGoogleMapsUrl,
-  extractCoordsFromMapUrl,
   geocodeCard,
   reverseGeocode,
   saveManualGeoPoint,
@@ -118,6 +117,12 @@ export function StudioWorkspace({
   const [activeDayKey, setActiveDayKey] = useState(dayKeys[0] || 'day1');
   const activeDayKeyRef = useRef(activeDayKey);
   activeDayKeyRef.current = activeDayKey;
+  useEffect(() => {
+    if (!(activeDayKey in trip.days)) {
+      setActiveDayKey(dayKeys[0] || 'day1');
+      setSelectedCardId(null);
+    }
+  }, [activeDayKey, dayKeys, trip.days]);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [addMode, setAddMode] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
@@ -190,10 +195,13 @@ export function StudioWorkspace({
 
   const [geoByCardId, setGeoByCardId] = useState<Record<string, GeoPoint>>({});
   const [geocodingCardId, setGeocodingCardId] = useState<string | null>(null);
+  const lastGeocodedSigRef = useRef<Record<string, string>>({});
 
-  // Undo/Redo stacks
-  const [undoStack, setUndoStack] = useState<SnapshotState[]>([]);
-  const [redoStack, setRedoStack] = useState<SnapshotState[]>([]);
+  // Undo/Redo stacks (ref-based for pure updates)
+  const undoStackRef = useRef<SnapshotState[]>([]);
+  const redoStackRef = useRef<SnapshotState[]>([]);
+  const [undoCount, setUndoCount] = useState(0);
+  const [redoCount, setRedoCount] = useState(0);
 
   const atmosphere = resolveAtmosphere(trip.theme);
   const activeCards = trip.days[activeDayKey] || [];
@@ -205,8 +213,10 @@ export function StudioWorkspace({
       const prevTrip = tripRef.current;
       const prevPlanning = planningRef.current;
       if (pushUndo) {
-        setUndoStack((prev) => [...prev.slice(-29), { trip: prevTrip, planning: prevPlanning }]);
-        setRedoStack([]);
+        undoStackRef.current = [...undoStackRef.current.slice(-29), { trip: prevTrip, planning: prevPlanning }];
+        redoStackRef.current = [];
+        setUndoCount(undoStackRef.current.length);
+        setRedoCount(0);
       }
       editSeqRef.current += 1;
       tripRef.current = nextTrip;
@@ -254,8 +264,11 @@ export function StudioWorkspace({
     const run = async () => {
       const updates: Record<string, GeoPoint> = {};
       for (const card of activeCards) {
+        const sig = `${card.mapQuery || ''}|${card.mapUrl || ''}`;
         const existing = geoByCardId[card.cardId];
-        if (existing && !(googleReady && existing.source === 'seed')) continue;
+        const sigMatches = lastGeocodedSigRef.current[card.cardId] === sig;
+        if (existing && sigMatches && !(googleReady && existing.source === 'seed')) continue;
+        lastGeocodedSigRef.current[card.cardId] = sig;
         const pt = await geocodeCard(card);
         if (cancelled) return;
         if (pt) {
@@ -557,28 +570,54 @@ export function StudioWorkspace({
   );
 
   const handleUndo = useCallback(() => {
-    setUndoStack((prev) => {
-      if (!prev.length) return prev;
-      const last = prev[prev.length - 1];
-      setRedoStack((r) => [...r, { trip, planning }]);
-      setTrip(last.trip);
-      setPlanning(last.planning);
-      setDirty(true);
-      return prev.slice(0, -1);
-    });
-  }, [trip, planning]);
+    if (!undoStackRef.current.length) return;
+    const last = undoStackRef.current[undoStackRef.current.length - 1];
+    undoStackRef.current = undoStackRef.current.slice(0, -1);
+    redoStackRef.current = [...redoStackRef.current, { trip: tripRef.current, planning: planningRef.current }];
+    tripRef.current = last.trip;
+    planningRef.current = last.planning;
+    editSeqRef.current += 1;
+    setTrip(last.trip);
+    setPlanning(last.planning);
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(redoStackRef.current.length);
+    setDirty(true);
+    if (session.mode === 'local') {
+      onRecordUpdated({
+        trip: last.trip,
+        planning: last.planning,
+        version: 'local',
+        source: 'local',
+        published,
+        updatedAt: new Date(),
+      });
+    }
+  }, [session.mode, published, onRecordUpdated]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (!prev.length) return prev;
-      const last = prev[prev.length - 1];
-      setUndoStack((u) => [...u, { trip, planning }]);
-      setTrip(last.trip);
-      setPlanning(last.planning);
-      setDirty(true);
-      return prev.slice(0, -1);
-    });
-  }, [trip, planning]);
+    if (!redoStackRef.current.length) return;
+    const last = redoStackRef.current[redoStackRef.current.length - 1];
+    redoStackRef.current = redoStackRef.current.slice(0, -1);
+    undoStackRef.current = [...undoStackRef.current, { trip: tripRef.current, planning: planningRef.current }];
+    tripRef.current = last.trip;
+    planningRef.current = last.planning;
+    editSeqRef.current += 1;
+    setTrip(last.trip);
+    setPlanning(last.planning);
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(redoStackRef.current.length);
+    setDirty(true);
+    if (session.mode === 'local') {
+      onRecordUpdated({
+        trip: last.trip,
+        planning: last.planning,
+        version: 'local',
+        source: 'local',
+        published,
+        updatedAt: new Date(),
+      });
+    }
+  }, [session.mode, published, onRecordUpdated]);
 
   // Keyboard shortcuts
   const saveRef = useRef(handleSave);
@@ -622,25 +661,31 @@ export function StudioWorkspace({
   const handleAddSpotFromPlace = (place: PlaceSearchResult | GooglePlaceDetail) => {
     const rich = place as GooglePlaceDetail;
     const targetDayKey = activeDayKeyRef.current;
+    const hasCoords = !place.coordsPending;
     const { card, inferredTransit } = buildAddedCard(
       {
         title: place.name,
         badge: rich.badge || 'SPOT',
         mapQuery: place.address || place.name,
-        mapUrl: buildCanonicalGoogleMapsUrl(place.lat, place.lng, rich.placeId),
+        ...(hasCoords
+          ? { mapUrl: buildCanonicalGoogleMapsUrl(place.lat, place.lng, rich.placeId) }
+          : {}),
         ...(rich.website ? { official: rich.website } : {}),
         ...(rich.phone ? { reservation: { phone: rich.phone } } : {}),
       },
       targetDayKey
     );
-    const pt: GeoPoint = {
-      lat: place.lat,
-      lng: place.lng,
-      displayName: place.address,
-      source: place.source,
-    };
-    saveManualGeoPoint(card.mapQuery || card.title || '', pt);
-    setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+    if (hasCoords) {
+      const pt: GeoPoint = {
+        lat: place.lat,
+        lng: place.lng,
+        displayName: place.address,
+        source: place.source,
+      };
+      saveManualGeoPoint(card.mapQuery || card.title || '', pt);
+      lastGeocodedSigRef.current[card.cardId] = `${card.mapQuery || ''}|${card.mapUrl || ''}`;
+      setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+    }
     const latestTrip = tripRef.current;
     commitChange({
       ...latestTrip,
@@ -657,6 +702,7 @@ export function StudioWorkspace({
 
   const handleAddCandidateFromPlace = (place: PlaceSearchResult | GooglePlaceDetail) => {
     const rich = place as GooglePlaceDetail;
+    const hasCoords = !place.coordsPending;
     const cand = cleanCandidate({
       title: place.name,
       category:
@@ -675,7 +721,9 @@ export function StudioWorkspace({
       durationMinutes: 60,
       status: 'draft',
       mapQuery: place.address || place.name,
-      mapUrl: buildCanonicalGoogleMapsUrl(place.lat, place.lng, rich.placeId),
+      ...(hasCoords
+        ? { mapUrl: buildCanonicalGoogleMapsUrl(place.lat, place.lng, rich.placeId) }
+        : {}),
       ...(rich.website ? { official: rich.website } : {}),
     });
     if (!cand) return;
@@ -736,11 +784,10 @@ export function StudioWorkspace({
     try {
       const pt = await geocodeCard({ ...card, mapUrl: card.mapUrl }, { forceRefresh: true });
       if (pt) {
+        const canonicalUrl = buildCanonicalGoogleMapsUrl(pt.lat, pt.lng);
+        lastGeocodedSigRef.current[card.cardId] = `${card.mapQuery || ''}|${canonicalUrl}`;
         setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
-        if (!extractCoordsFromMapUrl(card.mapUrl)) {
-          const canonicalUrl = buildCanonicalGoogleMapsUrl(pt.lat, pt.lng);
-          patchCardById(targetDayKey, card.cardId, (latest) => ({ ...latest, mapUrl: canonicalUrl }), false);
-        }
+        patchCardById(targetDayKey, card.cardId, (latest) => ({ ...latest, mapUrl: canonicalUrl }), false);
         onNotify(`ピン位置を更新して固定しました (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`, 'success');
       } else {
         onNotify('位置を特定できませんでした。住所や施設名を入力してください。', 'info');
@@ -887,8 +934,8 @@ export function StudioWorkspace({
         onPreviewRoute={setPreviewRoute}
         suggestions={suggestions}
         published={published}
-        canUndo={undoStack.length > 0}
-        canRedo={redoStack.length > 0}
+        canUndo={undoCount > 0}
+        canRedo={redoCount > 0}
         onBackHome={() => {
           if (dirty && session.mode === 'cloud') {
             if (!window.confirm('未保存の変更があります。一覧へ戻りますか？')) return;
@@ -1083,9 +1130,10 @@ export function StudioWorkspace({
           onReGeocode={() => void handleReGeocodeCard(selectedCard)}
           onFocusMap={() => setFocusTrigger((v) => v + 1)}
           onDuplicate={() => {
+            const { cardId: _omit, ...rest } = selectedCard;
+            void _omit;
             const copy = createBlankCard(activeDayKey, activeCards.length, {
-              ...selectedCard,
-              cardId: undefined,
+              ...rest,
               title: `${selectedCard.title || 'スポット'}（コピー）`,
             });
             const next = [...activeCards];

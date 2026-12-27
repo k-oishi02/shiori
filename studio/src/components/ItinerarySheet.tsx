@@ -110,6 +110,8 @@ function SortableSpotCard({
   softBorder,
   tintBg,
   computedLeg,
+  pickerOpen,
+  onTogglePicker,
   onPreviewRoute,
   onSelect,
   onChangeTravel,
@@ -128,6 +130,8 @@ function SortableSpotCard({
   softBorder: string;
   tintBg: string;
   computedLeg?: RouteLegResult;
+  pickerOpen: boolean;
+  onTogglePicker: (open: boolean) => void;
   onPreviewRoute?: (preview: RoutePreviewPayload | null) => void;
   onSelect: () => void;
   onChangeTravel: (minutes: number | undefined) => void;
@@ -159,6 +163,8 @@ function SortableSpotCard({
         activeDayDate={activeDayDate}
         googleReady={googleReady}
         computedLeg={computedLeg}
+        pickerOpen={pickerOpen}
+        onTogglePicker={onTogglePicker}
         onPreviewRoute={onPreviewRoute}
         onChangeTravel={onChangeTravel}
         onChangeTransit={onChangeTransit}
@@ -280,6 +286,7 @@ export function ItinerarySheet({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newCandidateTitle, setNewCandidateTitle] = useState('');
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
+  const [openRoutePickerCardId, setOpenRoutePickerCardId] = useState<string | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -531,6 +538,10 @@ export function ItinerarySheet({
                         softBorder={atmosphere.softBorder}
                         tintBg={atmosphere.tintBg}
                         computedLeg={routeLegsByToCardId[card.cardId]}
+                        pickerOpen={openRoutePickerCardId === card.cardId}
+                        onTogglePicker={(open) =>
+                          setOpenRoutePickerCardId(open ? card.cardId : null)
+                        }
                         onPreviewRoute={onPreviewRoute}
                         onSelect={() => onSelectCard(card.cardId)}
                         onChangeTravel={(mins) => onUpdateTravelMinutes(activeDayKey, card.cardId, mins)}

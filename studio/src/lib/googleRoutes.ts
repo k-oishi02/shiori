@@ -1306,7 +1306,11 @@ export async function computeAutoMultiModalRoutes(params: {
         const id = `${prev.card.cardId}->${curr.card.cardId}-${idx}`;
 
         // Priority 1: Use saved routeSteps (from Gemini route search or manual definition)
-        if (curr.card.transit?.routeSteps && curr.card.transit.routeSteps.length >= 2) {
+        if (
+          curr.card.transit?.routeSteps &&
+          curr.card.transit.routeSteps.length >= 2 &&
+          curr.card.transit.routeSteps.some((s) => s.mode === mode)
+        ) {
           const guided = await renderMultiStepLeg(curr.card.transit.routeSteps, prev, curr, id);
           if (guided && guided.length > 0) {
             return { segments: guided, leg: null };

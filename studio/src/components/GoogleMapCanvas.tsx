@@ -1386,7 +1386,7 @@ export function GoogleMapCanvas({
       {/* Floating Bottom-Right Controls */}
       <div
         className={`fixed bottom-7 z-20 flex flex-col items-end gap-2 transition-all duration-200 ${
-          rightDrawerOpen ? 'right-[416px]' : 'right-5'
+          rightDrawerOpen ? 'right-5 lg:right-[416px]' : 'right-5'
         }`}
       >
         {ready && (

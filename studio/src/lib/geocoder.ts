@@ -90,12 +90,13 @@ export function extractCoordsFromMapUrl(mapUrl?: string): GeoPoint | null {
   })();
 
   const patterns = [
-    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
-    /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
-    /[?&](?:q|query|ll|center)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g,
+    /[?&](?:q|query|ll|center)=[\s+]*(-?\d+(?:\.\d+)?),[\s+]*(-?\d+(?:\.\d+)?)/g,
+    /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g,
   ];
   for (const re of patterns) {
-    const m = decoded.match(re);
+    const matches = Array.from(decoded.matchAll(re));
+    const m = matches[matches.length - 1];
     if (!m) continue;
     const lat = Number(m[1]);
     const lng = Number(m[2]);
@@ -240,8 +241,10 @@ export async function geocodeCard(
   options: { forceRefresh?: boolean } = {}
 ): Promise<GeoPoint | null> {
   const { forceRefresh = false } = options;
-  const fromUrl = extractCoordsFromMapUrl(card.mapUrl);
-  if (fromUrl) return fromUrl;
+  if (!forceRefresh) {
+    const fromUrl = extractCoordsFromMapUrl(card.mapUrl);
+    if (fromUrl) return fromUrl;
+  }
 
   const rawQuery = String(card.mapQuery || card.title || '').trim();
   if (!rawQuery) return null;

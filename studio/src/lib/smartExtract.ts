@@ -273,15 +273,18 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
   let mode: TransitMode = 'TRAIN';
   const flightCodeMatch = text.match(/\b(JL|NH|GK|MM|HD|BC|7G|6J|IJ|ZG)\s*(\d{1,4})\b/i);
   const shinkansenMatch = text.match(/((?:のぞみ|ひかり|こだま|はやぶさ|こまち|かがやき|はくたか|あさま|とき|やまびこ|つばさ|なすの|さくら|みずほ|つばめ|かもめ|北斗|おおぞら|とかち|ライラック|カムイ|すずらん|あずさ|かいじ|成田エクスプレス|NEX|はるか|サンダーバード|しらさぎ|ソニック|にちりん|しなの|ひだ)\s*\d{1,3}\s*号)/);
-  const hasFlightKeyword = Boolean(
-    flightCodeMatch || /フライト|便名|航空|搭乗|空港|保安検査|ゲート|ターミナル/.test(text)
+  const hasStrongFlightKeyword = Boolean(
+    flightCodeMatch || /フライト|便名|航空|搭乗|保安検査|ゲート/.test(text)
   );
+  const hasWeakAirportKeyword = /空港|ターミナル/.test(text);
   const hasFerryKeyword = /フェリー|客船|クルーズ|桟橋|乗船|出航|さるびあ丸|さんふらわあ/.test(text);
   const hasBusKeyword = /高速バス|路線バス|リムジンバス|シャトルバス|バスタ|バス停|のりば/.test(text);
 
-  if (hasFlightKeyword) mode = 'AIRPLANE';
+  if (hasStrongFlightKeyword && !hasBusKeyword && !hasFerryKeyword && !shinkansenMatch) mode = 'AIRPLANE';
   else if (hasFerryKeyword) mode = 'FERRY';
-  else if (hasBusKeyword && !shinkansenMatch) mode = 'BUS';
+  else if (shinkansenMatch) mode = 'TRAIN';
+  else if (hasBusKeyword) mode = 'BUS';
+  else if (hasWeakAirportKeyword) mode = 'AIRPLANE';
   else mode = 'TRAIN';
 
   let serviceName = '';
@@ -325,16 +328,31 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     }
   }
 
-  // Extract departure & arrival places
+  // Extract departure & arrival places (skip HH:MM -> HH:MM time-range lines)
   let departure = '';
   let arrival = '';
-  const arrowPair = text.match(/([^\n→➔⇒>、,（(]{2,24})\s*(?:→|➔|⇒|-->|ー>|から)\s*([^\n→➔⇒>、,）)]{2,24})/);
+  const nonTimeArrowLine = text
+    .split('\n')
+    .find((line) => {
+      if (/\b\d{1,2}:\d{2}\s*(?:発)?\s*(?:→|➔|⇒|-->|ー>|から)\s*\d{1,2}:\d{2}/.test(line)) return false;
+      return /([^\n→➔⇒>、,（(]{2,24})\s*(?:→|➔|⇒|-->|ー>|から)\s*([^\n→➔⇒>、,）)]{2,24})/.test(line);
+    });
+  const arrowPair = nonTimeArrowLine?.match(
+    /([^\n→➔⇒>、,（(]{2,24})\s*(?:→|➔|⇒|-->|ー>|から)\s*([^\n→➔⇒>、,）)]{2,24})/
+  );
   if (arrowPair) {
-    departure = arrowPair[1].replace(/(?:出発地?|発|区間)[：:\s]*/g, '').trim();
-    arrival = arrowPair[2].replace(/(?:到着地?|着)[：:\s]*/g, '').replace(/\s*\d{1,2}:\d{2}.*$/, '').trim();
+    departure = arrowPair[1].replace(/^(?:出発地?|発|区間)[：:\s]+/g, '').trim();
+    arrival = arrowPair[2]
+      .replace(/^(?:到着地?|着)[：:\s]+/g, '')
+      .replace(/\s*\d{1,2}:\d{2}.*$/, '')
+      .trim();
   } else {
-    const depM = text.match(/(?:出発地?|出発空港|乗車駅|乗車地)[：:\s]*([^\n]{2,30})/);
-    const arrM = text.match(/(?:到着地?|到着空港|降車駅|降車地)[：:\s]*([^\n]{2,30})/);
+    const depM =
+      text.match(/(?:^|\n)\s*(?:出発地?|出発空港|乗車駅|乗車地|発)[：:\s]+([^\n]{2,30})/) ||
+      text.match(/(?:出発地?|出発空港|乗車駅|乗車地)[：:\s]*([^\n]{2,30})/);
+    const arrM =
+      text.match(/(?:^|\n)\s*(?:到着地?|到着空港|降車駅|降車地|着)[：:\s]+([^\n]{2,30})/) ||
+      text.match(/(?:到着地?|到着空港|降車駅|降車地)[：:\s]*([^\n]{2,30})/);
     if (depM) departure = depM[1].trim();
     if (arrM) arrival = arrM[1].trim();
   }
@@ -362,14 +380,19 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
   else if (termMatch) gate = termMatch[1];
   else if (platMatch) gate = platMatch[1];
 
-  // Seat
+  // Seat (ignore Japanese floor labels such as 1F到着ロビー / 2F保安検査)
   let seat = '';
-  const seatMatch = text.match(/(\d+号車\s*\d{1,2}[A-Fa-f席番]?|\b\d{1,2}[A-F]\b(?:（窓側）|（通路側）)?)/);
-  if (seatMatch) {
-    seat = seatMatch[1].trim();
+  const labeledSeat = text.match(/(?:座席|シート)[：:\s]*([^\n]{1,24})/);
+  if (labeledSeat) {
+    seat = labeledSeat[1].trim();
   } else {
-    const labeledSeat = text.match(/(?:座席|シート)[：:\s]*([^\n]{1,24})/);
-    if (labeledSeat) seat = labeledSeat[1].trim();
+    const carSeatMatch = text.match(/(\d+号車\s*\d{1,2}[A-Fa-f席番]?)/);
+    if (carSeatMatch) {
+      seat = carSeatMatch[1].trim();
+    } else {
+      const bareSeatMatch = text.match(/\b(\d{1,2}[A-F])(?!\s*(?:到着|出発|受付|保安|ロビー|階|フロア|出口|入口|改札|のりば|ホーム))(\b(?:（窓側）|（通路側）)?)/);
+      if (bareSeatMatch) seat = `${bareSeatMatch[1]}${bareSeatMatch[2] || ''}`.trim();
+    }
   }
 
   // Booking Ref & URL

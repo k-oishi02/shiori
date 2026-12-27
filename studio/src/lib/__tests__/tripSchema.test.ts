@@ -3,10 +3,12 @@ import {
   blankPlanning,
   buildAdminBackup,
   buildTripExport,
+  cleanCandidate,
   cleanCard,
   cleanPlanning,
   cleanTransit,
   computeTransitDurationMinutes,
+  createBlankCard,
   createBlankTrip,
   detectCardHubMode,
   inferHubTransit,
@@ -243,5 +245,54 @@ describe('tripSchema', () => {
     });
     expect(card.reservation?.status).toBe('required');
     expect(card.transit?.bookingStatus).toBe('booked');
+  });
+
+  it('generates a unique cardId when createBlankCard overrides include cardId: undefined', () => {
+    const card = createBlankCard('day1', 0, { cardId: undefined, title: '複製スポット' });
+    expect(card.cardId).toMatch(/^day1-01-/);
+    expect(card.title).toBe('複製スポット');
+  });
+
+  it('preserves sourceSuggestion and placementUndo when cleaning candidates', () => {
+    const cand = cleanCandidate({
+      title: '提案カフェ',
+      category: 'gourmet',
+      priority: 'high',
+      durationMinutes: 60,
+      sourceSuggestion: { roomId: 'r1', suggestionId: 's1', adoptedAt: '2026-12-20T00:00:00Z' },
+      placementUndo: {
+        dayKey: 'day1',
+        cardId: 'day1-01-x',
+        cardSnapshot: { cardId: 'day1-01-x', title: '提案カフェ' },
+        createdAt: '2026-12-20T00:00:00Z',
+      },
+    });
+    expect(cand?.sourceSuggestion).toEqual({
+      roomId: 'r1',
+      suggestionId: 's1',
+      adoptedAt: '2026-12-20T00:00:00Z',
+    });
+    expect(cand?.placementUndo?.cardId).toBe('day1-01-x');
+  });
+
+  it('flattens grouped participant checklist items during migrateTripToV2', () => {
+    const trip = migrateTripToV2({
+      tripId: 'grouped-chk',
+      title: 'グループ持ち物テスト',
+      checklist: [
+        {
+          category: '貴重品',
+          items: [
+            { text: 'パスポート', checked: true },
+            { label: 'クレジットカード', done: false },
+          ],
+        },
+      ],
+      days: { day1: [] },
+    });
+    expect(trip.checklist.map((item) => ({ label: item.label, checked: item.checked }))).toEqual([
+      { label: 'パスポート', checked: true },
+      { label: 'クレジットカード', checked: false },
+    ]);
   });
 });

@@ -412,6 +412,10 @@ export async function saveOrPublishTrip(params: {
   adminName?: string;
 }): Promise<{ version: string; trip: Trip; planning: Planning; autoSyncedCreator?: boolean }> {
   const { publish, adminUid, adminEmail, adminName, alreadyPublished, expectedVersion } = params;
+  const rawErrors = validateTripDraft(params.trip, params.planning);
+  if (rawErrors.length) {
+    throw new Error(rawErrors.join('\n'));
+  }
   const cleanTrip = stripPlanningForPublication(params.trip);
   const cleanPlan = cleanPlanning(params.planning);
   const errors = validateTripDraft(cleanTrip, cleanPlan);
@@ -901,20 +905,22 @@ export async function loadMemberGroups(): Promise<MemberGroup[]> {
 }
 
 export async function saveMemberGroups(groups: MemberGroup[], adminUid: string): Promise<void> {
-  const existing = await loadRawGroupsDoc();
-  const contactsEntry = existing.find((g) => g && g.id === CONTACTS_GROUP_ID);
+  const ref = doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID);
   const filtered = groups.filter((g) => g && g.id !== CONTACTS_GROUP_ID);
-  await setDoc(
-    doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID),
-    {
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    const existing = snap.exists() && Array.isArray(snap.data()?.groups)
+      ? (snap.data()?.groups as MemberGroup[])
+      : [];
+    const contactsEntry = existing.find((g) => g && g.id === CONTACTS_GROUP_ID);
+    tx.set(ref, {
       kind: 'memberGroupsDirectory',
       status: 'directory',
       groups: contactsEntry ? [contactsEntry, ...filtered] : filtered,
       updatedAt: serverTimestamp(),
       updatedBy: adminUid,
-    },
-    { merge: true }
-  );
+    });
+  });
 }
 
 export async function loadGoogleContacts(): Promise<GoogleContact[]> {
@@ -932,8 +938,7 @@ export async function loadGoogleContacts(): Promise<GoogleContact[]> {
 }
 
 export async function saveGoogleContacts(contacts: GoogleContact[], adminUid: string): Promise<void> {
-  const existing = await loadRawGroupsDoc();
-  const otherGroups = existing.filter((g) => g && g.id !== CONTACTS_GROUP_ID);
+  const ref = doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID);
   const byEmail = new Map<string, GoogleContact>();
   for (const c of contacts) {
     const email = normalizeEmail(c?.email || '');
@@ -946,17 +951,20 @@ export async function saveGoogleContacts(contacts: GoogleContact[], adminUid: st
     name: 'Google連絡先',
     members: Array.from(byEmail.values()),
   };
-  await setDoc(
-    doc(db, 'accessGrants', MEMBER_GROUPS_DOC_ID),
-    {
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    const existing = snap.exists() && Array.isArray(snap.data()?.groups)
+      ? (snap.data()?.groups as MemberGroup[])
+      : [];
+    const otherGroups = existing.filter((g) => g && g.id !== CONTACTS_GROUP_ID);
+    tx.set(ref, {
       kind: 'memberGroupsDirectory',
       status: 'directory',
       groups: [contactsEntry, ...otherGroups],
       updatedAt: serverTimestamp(),
       updatedBy: adminUid,
-    },
-    { merge: true }
-  );
+    });
+  });
 }
 
 export function mergeGoogleContacts(
@@ -1262,13 +1270,20 @@ export async function inviteAdminByEmail(params: {
 export async function revokeAdminInvite(emailHash: string): Promise<void> {
   const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
   const listSnap = await getDoc(listRef);
-  const prevItems = (listSnap.exists() && listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
-    ? { ...listSnap.data()?.items }
-    : {}) as Record<string, unknown>;
-  delete prevItems[emailHash];
   const batch = writeBatch(db);
   batch.set(doc(db, 'accessGrants', emailHash), { status: 'revoked', updatedAt: serverTimestamp() }, { merge: true });
-  batch.set(listRef, { items: prevItems, updatedAt: serverTimestamp() }, { merge: true });
+  if (listSnap.exists()) {
+    const prevItems = (listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
+      ? { ...(listSnap.data()?.items as Record<string, unknown>) }
+      : {}) as Record<string, unknown>;
+    delete prevItems[emailHash];
+    batch.set(listRef, {
+      kind: 'pendingAdminInvitesDirectory',
+      status: 'directory',
+      items: prevItems,
+      updatedAt: serverTimestamp(),
+    });
+  }
   await batch.commit();
 }
 

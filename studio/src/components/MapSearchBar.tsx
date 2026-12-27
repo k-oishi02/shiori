@@ -63,6 +63,10 @@ export function MapSearchBar({
   const [open, setOpen] = useState(false);
   const [strictArea, setStrictArea] = useState(true);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  const areaReqIdRef = useRef(0);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -86,46 +90,61 @@ export function MapSearchBar({
       setLoading(true);
       try {
         let list: PlaceSearchResult[] = [];
+        const currentViewport = viewportRef.current;
         if (googleReady) {
           list = await searchGooglePlaces(trimmed, {
-            mapCenter: viewport?.center,
-            mapBounds: viewport?.bounds,
+            mapCenter: currentViewport?.center,
+            mapBounds: currentViewport?.bounds,
             strictArea,
           });
         }
+        if (controller.signal.aborted) return;
         if (list.length === 0) {
           list = await searchPlaces(trimmed, controller.signal);
         }
+        if (controller.signal.aborted) return;
         setResults(list);
-        setOpen(true);
+        if (document.activeElement === inputRef.current) {
+          setOpen(true);
+        }
       } catch (err) {
-        if ((err as Error)?.name !== 'AbortError') {
+        if (!controller.signal.aborted && (err as Error)?.name !== 'AbortError') {
           setResults([]);
         }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }, 280);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, googleReady, strictArea, viewport?.center.lat, viewport?.center.lng]);
+  }, [query, googleReady, strictArea]);
 
   const runAreaCompareSearch = async (targetQuery: string) => {
     const trimmed = targetQuery.trim();
     if (!trimmed || !googleReady) return;
+    const reqId = ++areaReqIdRef.current;
+    const currentViewport = viewportRef.current;
     setAreaLoading(true);
     try {
       const res = await searchGooglePlacesInArea(trimmed, {
-        mapCenter: viewport?.center,
-        mapBounds: viewport?.bounds,
+        mapCenter: currentViewport?.center,
+        mapBounds: currentViewport?.bounds,
         strictArea,
       });
+      if (areaReqIdRef.current !== reqId) return;
       onAreaSearchResults(trimmed, res.results, res.expandedBeyondView);
       setOpen(true);
+    } catch {
+      if (areaReqIdRef.current !== reqId) return;
+      onAreaSearchResults(trimmed, [], false);
     } finally {
-      setAreaLoading(false);
+      if (areaReqIdRef.current === reqId) {
+        setAreaLoading(false);
+      }
     }
   };
 
@@ -137,9 +156,11 @@ export function MapSearchBar({
     const pid = place.placeId || (place.id.startsWith('gplace:') ? place.id.slice('gplace:'.length) : '');
     if (pid) {
       const detail = await fetchGooglePlaceDetails(pid);
-      if (detail) return { ...detail, distanceKm: place.distanceKm ?? detail.distanceKm };
+      if (detail) {
+        return { ...detail, distanceKm: place.distanceKm ?? detail.distanceKm, coordsPending: false };
+      }
     }
-    return place;
+    return place.coordsPending ? { ...place, coordsPending: true } : place;
   };
 
   const handleSelectSpot = async (place: PlaceSearchResult | GooglePlaceDetail) => {
@@ -169,7 +190,8 @@ export function MapSearchBar({
     }
   };
 
-  const showComparisonList = searchPins.length > 0 && (open || !query.trim());
+  const showComparisonList =
+    searchPins.length > 0 && (!query.trim() || query.trim() === activeAreaQuery);
 
   return (
     <div
@@ -193,6 +215,7 @@ export function MapSearchBar({
           <Search className="h-4 w-4 shrink-0 text-slate-400" />
         )}
         <input
+          ref={inputRef}
           type="text"
           value={query}
           onFocus={() => {

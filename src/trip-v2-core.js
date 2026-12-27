@@ -446,6 +446,26 @@ export function cleanPlanning(raw) {
   };
 }
 
+export function normalizeChecklistGroups(list) {
+  const source = Array.isArray(list) ? list : [];
+  const groups = [];
+  const flatByCat = new Map();
+  source.forEach(entry => {
+    if (!entry || typeof entry !== 'object') return;
+    if (Array.isArray(entry.items)) {
+      groups.push({ category: String(entry.category || 'CHECKLIST'), items: entry.items });
+      return;
+    }
+    const name = String(entry.name || entry.label || entry.text || '').trim();
+    if (!name) return;
+    const cat = String(entry.category || 'CHECKLIST');
+    if (!flatByCat.has(cat)) flatByCat.set(cat, []);
+    flatByCat.get(cat).push({ id: String(entry.id || ''), name });
+  });
+  flatByCat.forEach((items, category) => groups.push({ category, items }));
+  return groups;
+}
+
 export function stripPlanningForPublication(trip) {
   const clean = migrateTripToV2(trip);
   delete clean.planning;

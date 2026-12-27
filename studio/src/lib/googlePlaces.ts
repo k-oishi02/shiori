@@ -127,7 +127,8 @@ export async function searchGooglePlaces(
           lat: mapCenter?.lat ?? 35.4581,
           lng: mapCenter?.lng ?? 139.6368,
           distanceKm,
-          source: 'gsi',
+          source: 'google',
+          coordsPending: true,
         });
       });
       return parsed.sort((a, b) => (a.distanceKm ?? 99999) - (b.distanceKm ?? 99999));
@@ -182,7 +183,8 @@ export async function searchGooglePlaces(
         lng: mapCenter?.lng ?? 139.6368,
         distanceKm:
           typeof pred.distance_meters === 'number' ? pred.distance_meters / 1000 : undefined,
-        source: 'gsi',
+        source: 'google',
+        coordsPending: true,
       }));
     } catch {
       return [];
