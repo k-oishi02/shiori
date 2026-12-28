@@ -256,6 +256,11 @@ export function createLiveItineraryController() {
     Object.entries(currentRecords).forEach(([id, rec]) => {
       if (rec?.photo && !mergedRecords[id]) mergedRecords[id] = { photo: rec.photo };
     });
+    if (previous.photoBackup) {
+      Object.entries(previous.photoBackup).forEach(([id, photo]) => {
+        if (photo) mergedRecords[id] = { ...(mergedRecords[id] || {}), photo };
+      });
+    }
     if (previous.photoChange) {
       const { cardId, prevPhoto } = previous.photoChange;
       if (prevPhoto) {
@@ -275,14 +280,16 @@ export function createLiveItineraryController() {
   function resetDay() {
     const dayKey = selectedDayKey();
     if (!window.confirm('この端末で行った当日の変更を元に戻しますか？公開済みの旅程は変わりません。')) return;
+    const affectedIds = new Set([
+      ...(trip.days?.[dayKey] || []).map(card => card.cardId),
+      ...(state.days?.[dayKey]?.extraCards || []).map(card => card.cardId)
+    ]);
+    const photoBackup = {};
+    affectedIds.forEach(id => { if (state.records?.[id]?.photo) photoBackup[id] = state.records[id].photo; });
     mutate('当日の変更をリセット', () => {
-      const affectedIds = new Set([
-        ...(trip.days?.[dayKey] || []).map(card => card.cardId),
-        ...(state.days?.[dayKey]?.extraCards || []).map(card => card.cardId)
-      ]);
       state.records = Object.fromEntries(Object.entries(state.records || {}).filter(([cardId]) => !affectedIds.has(cardId)));
       state.days[dayKey] = normalizeDayState({}, trip.days[dayKey] || []);
-    });
+    }, Object.keys(photoBackup).length ? { photoBackup } : {});
   }
 
   function editJourneyItem(item) {
@@ -309,13 +316,14 @@ export function createLiveItineraryController() {
 
   function removeExtraItem(item) {
     if (!item?.card?.isJourneyExtra) return;
+    const prevPhoto = state.records?.[item.card.cardId]?.photo;
     mutate('現地追加を削除', () => {
       const day = state.days[item.dayKey];
       day.extraCards = day.extraCards.filter(card => card.cardId !== item.card.cardId);
       day.order = day.order.filter(cardId => cardId !== item.card.cardId);
       delete day.status[item.card.cardId];
       delete state.records[item.card.cardId];
-    });
+    }, prevPhoto ? { photoBackup: { [item.card.cardId]: prevPhoto } } : {});
   }
 
   function addStop(form) {

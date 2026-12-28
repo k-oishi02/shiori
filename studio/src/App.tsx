@@ -434,21 +434,16 @@ export function App() {
       published: false,
       updatedAt: new Date(),
     };
-    handleRecordUpdated(copyRec);
     if (session?.mode === 'cloud') {
       const activeUid = session.uid;
       void persistCloudDraft(copyRec, '複製しおり').then((saved) => {
         if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== activeUid) return;
         if (saved) {
           notify('しおりを複製して保存しました。', 'success');
-        } else {
-          const rolled = new Map(recordsRef.current);
-          rolled.delete(copyId);
-          recordsRef.current = rolled;
-          setRecords(rolled);
         }
       });
     } else {
+      handleRecordUpdated(copyRec);
       notify('しおりを複製しました。', 'success');
     }
   };

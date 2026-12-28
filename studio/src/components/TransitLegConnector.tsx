@@ -1018,13 +1018,13 @@ export function TransitLegConnector({
   useEffect(() => {
     if (!editing) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
         setEditing(false);
       }
     };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [editing]);
 
   useEffect(() => {

@@ -1176,7 +1176,7 @@ export function GoogleMapCanvas({
       {(!apiKey || errorText) && !promptDismissed && (
         <div
           className={`fixed inset-0 z-30 flex items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[2px] lg:pointer-events-none lg:z-10 lg:bg-transparent lg:p-6 lg:pl-[404px] lg:backdrop-blur-none ${
-            rightDrawerOpen ? 'lg:pr-[388px]' : ''
+            rightDrawerOpen ? 'lg:pr-[424px]' : ''
           }`}
         >
           <form

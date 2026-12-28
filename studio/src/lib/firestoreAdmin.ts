@@ -786,6 +786,13 @@ export async function pushDistributionToEmails(params: {
   if (!distSnapPre.exists()) throw new Error('共有ルームが見つかりません。');
   const preData = distSnapPre.data() || {};
   if (preData.status !== 'active') throw new Error('有効な共有ルームのみ配信できます。');
+  const projectedSharedEmails = new Set([
+    ...Object.keys((preData.sharedEmails && typeof preData.sharedEmails === 'object' ? preData.sharedEmails : {})),
+    ...targets.map((t) => t.email),
+  ]);
+  if (projectedSharedEmails.size > 100) {
+    throw new Error('この共有ルームのメール共有上限（100件）を超えています。');
+  }
 
   const tripIdPre = String(preData.tripId || distribution.tripId);
   const ledgerTokenPre = String(preData.ledgerToken || distribution.ledgerToken);
