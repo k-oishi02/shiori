@@ -352,10 +352,15 @@ export function App() {
           source: 'cloud',
           updatedAt: new Date(),
         };
+        if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== session.uid) {
+          return null;
+        }
         handleRecordUpdated(saved);
         return saved;
       } catch (err) {
-        notify(`${label}の保存に失敗しました: ${(err as Error).message}`, 'error');
+        if (sessionRef.current?.mode === 'cloud' && sessionRef.current.uid === session.uid) {
+          notify(`${label}の保存に失敗しました: ${(err as Error).message}`, 'error');
+        }
         return null;
       }
     },

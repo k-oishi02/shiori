@@ -1553,28 +1553,30 @@ export function TransitLegConnector({
 
       {/* Inline editor */}
       {editing && (
-        <TransitEditorForm
-          initialTransit={card.transit}
-          seedTransit={seedTransit}
-          isExisting={Boolean(card.transit)}
-          hasExistingTravelMinutes={Boolean(card.travelMinutesFromPrevious)}
-          previousCardTitle={previousCard?.title}
-          currentCardTitle={card.title}
-          onSave={(transit, syncedMinutes, syncedArrivalTime) => {
-            onChangeTransit(transit, syncedMinutes, syncedArrivalTime);
-            setSeedTransit(undefined);
-            setEditing(false);
-          }}
-          onCancel={() => {
-            setSeedTransit(undefined);
-            setEditing(false);
-          }}
-          onDelete={() => {
-            onChangeTransit(undefined);
-            setSeedTransit(undefined);
-            setEditing(false);
-          }}
-        />
+        <div data-transit-editor="">
+          <TransitEditorForm
+            initialTransit={card.transit}
+            seedTransit={seedTransit}
+            isExisting={Boolean(card.transit)}
+            hasExistingTravelMinutes={Boolean(card.travelMinutesFromPrevious)}
+            previousCardTitle={previousCard?.title}
+            currentCardTitle={card.title}
+            onSave={(transit, syncedMinutes, syncedArrivalTime) => {
+              onChangeTransit(transit, syncedMinutes, syncedArrivalTime);
+              setSeedTransit(undefined);
+              setEditing(false);
+            }}
+            onCancel={() => {
+              setSeedTransit(undefined);
+              setEditing(false);
+            }}
+            onDelete={() => {
+              onChangeTransit(undefined);
+              setSeedTransit(undefined);
+              setEditing(false);
+            }}
+          />
+        </div>
       )}
     </div>
   );

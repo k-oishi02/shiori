@@ -716,7 +716,7 @@ export function StudioWorkspace({
         e.preventDefault();
         handleRedo();
       } else if (e.key === 'Escape') {
-        if (e.defaultPrevented) return;
+        if (e.defaultPrevented || document.querySelector('[data-transit-editor]')) return;
         setSelectedCardId(null);
         setAddMode(false);
         setOpenRoutePickerCardId(null);
