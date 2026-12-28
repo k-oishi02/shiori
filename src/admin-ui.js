@@ -31,11 +31,16 @@ export function showToast(message, error = false) {
 export function setBusy(button, busy, label = '') {
   if (!button) return;
   if (busy) {
-    button.dataset.originalLabel = button.textContent;
+    if (button.dataset.originalHtml === undefined) {
+      button.dataset.originalHtml = button.innerHTML;
+    }
     button.textContent = label || '処理中…';
     button.disabled = true;
   } else {
-    button.textContent = button.dataset.originalLabel || button.textContent;
+    if (button.dataset.originalHtml !== undefined) {
+      button.innerHTML = button.dataset.originalHtml;
+      delete button.dataset.originalHtml;
+    }
     button.disabled = false;
   }
 }
@@ -233,7 +238,10 @@ export function updateCharCounter(inputId, counterAttr) {
   if (typeof document === 'undefined') return;
   const el = $(inputId);
   const counter = document.querySelector(`[${counterAttr}]`);
-  if (el && counter) counter.textContent = `${el.value.length} / 75文字`;
+  if (el && counter) {
+    const limit = Number(el.maxLength) > 0 ? el.maxLength : 240;
+    counter.textContent = `${el.value.length} / ${limit}文字`;
+  }
 }
 
 export function syncCardDialogSections(rawCard) {

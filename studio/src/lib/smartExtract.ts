@@ -52,19 +52,19 @@ function padTime(hour: string | number, minute: string | number): string {
 }
 
 function extractSmartTimeRange(text: string): string {
-  const rangeColon = text.match(/([01]?\d|2[0-3]):([0-5]\d)\s*[-–—〜~]\s*([01]?\d|2[0-3]):([0-5]\d)/);
+  const rangeColon = text.match(/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)\s*[-–—〜~]\s*([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);
   if (rangeColon) {
     const start = padTime(rangeColon[1], rangeColon[2]);
     const end = padTime(rangeColon[3], rangeColon[4]);
     if (start && end) return `${start} - ${end}`;
   }
-  const rangeJp = text.match(/([01]?\d|2[0-3])時(?:([0-5]\d)分)?\s*[-–—〜~]\s*([01]?\d|2[0-3])時(?:([0-5]\d)分)?/);
+  const rangeJp = text.match(/(?<!\d)([01]?\d|2[0-3])時(?:([0-5]\d)分)?\s*[-–—〜~]\s*([01]?\d|2[0-3])時(?:([0-5]\d)分)?/);
   if (rangeJp) {
     const start = padTime(rangeJp[1], rangeJp[2] || 0);
     const end = padTime(rangeJp[3], rangeJp[4] || 0);
     if (start && end) return `${start} - ${end}`;
   }
-  const single = text.match(/([01]?\d|2[0-3]):([0-5]\d)/);
+  const single = text.match(/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);
   if (single) return padTime(single[1], single[2]);
   return '';
 }
@@ -377,12 +377,12 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
   // Extract departure & arrival times
   let departureTime = '';
   let arrivalTime = '';
-  const timeRange = text.match(/([01]?\d|2[0-3]):([0-5]\d)\s*(?:発)?\s*(?:→|➔|⇒|-|–|—|〜|~|–)\s*([01]?\d|2[0-3]):([0-5]\d)/);
+  const timeRange = text.match(/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)\s*(?:発)?\s*(?:→|➔|⇒|-|–|—|〜|~|–)\s*([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);
   if (timeRange) {
     departureTime = padTime(timeRange[1], timeRange[2]);
     arrivalTime = padTime(timeRange[3], timeRange[4]);
   } else {
-    const allTimes = Array.from(text.matchAll(/([01]?\d|2[0-3]):([0-5]\d)/g)).map((m) =>
+    const allTimes = Array.from(text.matchAll(/(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/g)).map((m) =>
       padTime(m[1], m[2])
     );
     if (allTimes[0]) departureTime = allTimes[0];

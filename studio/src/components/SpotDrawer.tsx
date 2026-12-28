@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { CardConstraints, CardReservation, CardTransit, GeoPoint, ReservationStatus, TripCard } from '../types/trip';
 import {
+  isValidHttpsUrl,
   resolveReservationStatus,
   shiftTimeRange,
   shiftTimeRangeToStart,
@@ -356,7 +357,7 @@ export function SpotDrawer({
                   placeholder={placeholder}
                   className="min-w-0 flex-1 rounded-xl bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
                 />
-                {card[key] && (
+                {card[key] && isValidHttpsUrl(card[key] || '') && (
                   <a
                     href={card[key]}
                     target="_blank"

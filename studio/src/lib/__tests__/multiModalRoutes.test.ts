@@ -30,4 +30,18 @@ describe('multiModalRoutes helpers', () => {
     const midChordLng = (yokohama.lng + takeshiba.lng) / 2;
     expect(path[8].lng).toBeGreaterThan(midChordLng + 0.01);
   });
+
+  it('normalizes longitudes within [-180, 180] for antimeridian flight routes', () => {
+    const narita = { lat: 35.772, lng: 140.3929 };
+    const honolulu = { lat: 21.3187, lng: -157.9225 };
+    const path = buildFlightArcPath(narita, honolulu, 20);
+    expect(path).toHaveLength(21);
+    for (const pt of path) {
+      expect(pt.lat).toBeGreaterThanOrEqual(-90);
+      expect(pt.lat).toBeLessThanOrEqual(90);
+      expect(pt.lng).toBeGreaterThanOrEqual(-180);
+      expect(pt.lng).toBeLessThanOrEqual(180);
+    }
+    expect(path[path.length - 1].lng).toBeCloseTo(honolulu.lng, 4);
+  });
 });

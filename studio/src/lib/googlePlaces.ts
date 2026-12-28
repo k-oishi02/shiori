@@ -259,7 +259,7 @@ export async function searchGooglePlacesInArea(
           lng,
           googleMapsUrl: buildGoogleMapsPlaceUrl(lat, lng, pid),
           badge: inferBadgeFromGoogleTypes(p.types || [], p.displayName || q),
-          source: 'gsi',
+          source: 'google',
         });
       });
       return sortWithDistance(out);
@@ -315,7 +315,7 @@ export async function searchGooglePlacesInArea(
           lng,
           googleMapsUrl: buildGoogleMapsPlaceUrl(lat, lng, pid),
           badge: inferBadgeFromGoogleTypes(item.types || [], item.name || q),
-          source: 'gsi',
+          source: 'google',
         });
       });
       return { results: sortWithDistance(out), expandedBeyondView: false };
@@ -369,7 +369,7 @@ export async function fetchGooglePlaceDetails(
           googleMapsUrl: buildGoogleMapsPlaceUrl(lat, lng, placeId),
           phone: place.nationalPhoneNumber || undefined,
           badge: inferBadgeFromGoogleTypes(place.types || [], place.displayName || ''),
-          source: 'gsi',
+          source: 'google',
         };
       }
     } catch {
@@ -419,7 +419,7 @@ export async function fetchGooglePlaceDetails(
           googleMapsUrl: buildGoogleMapsPlaceUrl(lat, lng, placeId),
           phone: res.formatted_phone_number || undefined,
           badge: inferBadgeFromGoogleTypes(res.types || [], res.name || ''),
-          source: 'gsi',
+          source: 'google',
         };
       }
     } catch {

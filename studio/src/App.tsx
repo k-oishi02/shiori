@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { UserCheck, X } from 'lucide-react';
 import type {
   AdminSession,
+  AdminStudioPrefs,
   DistributionRecord,
   KnownMember,
   Trip,
@@ -73,8 +74,11 @@ export function App() {
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
   const activeTripIdRef = useRef<string | null>(null);
   activeTripIdRef.current = activeTripId;
+  const sessionRef = useRef<AdminSession | null>(null);
+  sessionRef.current = session;
   const authSeqRef = useRef(0);
   const membersSeqRef = useRef(0);
+  const archivingIdsRef = useRef<Set<string>>(new Set());
   const [approving, setApproving] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -87,57 +91,81 @@ export function App() {
     }, 3800);
   }, []);
 
-  const verifyAdminUser = useCallback(async (user: Parameters<typeof checkAdminAccess>[0] | null) => {
-    const seq = ++authSeqRef.current;
-    if (!user) {
-      setSession((prev) => (prev?.mode === 'local' ? prev : null));
-      setAuthStatus('Googleアカウントでログインしてください。');
-      setUnauthorizedUid(null);
-      setPendingInvite(null);
-      setAuthLoading(false);
-      return;
-    }
-    setAuthLoading(true);
-    setAuthStatus('管理者権限を確認中…');
-    setAuthError(null);
-    try {
-      const access = await checkAdminAccess(user);
-      if (authSeqRef.current !== seq) return;
-      if (!access.authorized) {
-        setSession(null);
-        setUnauthorizedUid(access.uid);
-        setPendingInvite(access.pendingInvite || null);
-        setAuthStatus(
-          access.pendingInvite
-            ? '招待が見つかりました。オーナー承認待ちです。'
-            : '管理者登録が確認できませんでした。'
-        );
-      } else {
+  const verifyAdminUser = useCallback(
+    async (user: Parameters<typeof checkAdminAccess>[0] | null, fromSignIn = false) => {
+      const seq = ++authSeqRef.current;
+      if (!fromSignIn && sessionRef.current?.mode === 'local') {
+        setAuthLoading(false);
+        return;
+      }
+      if (!user) {
+        if (sessionRef.current?.mode === 'cloud') {
+          membersSeqRef.current += 1;
+          setActiveTripId(null);
+          setRecords(new Map());
+          setPublishedIds(new Set());
+          setDistributions([]);
+          setKnownMembers([]);
+          setRolesOpen(false);
+        }
+        setSession((prev) => (prev?.mode === 'local' ? prev : null));
+        setAuthStatus('Googleアカウントでログインしてください。');
         setUnauthorizedUid(null);
         setPendingInvite(null);
-        // Option 3: Hydrate Google Maps API key from cloud account prefs automatically
-        if (access.studioPrefs?.googleMapsApiKey) {
-          saveGoogleMapsApiKey(access.studioPrefs.googleMapsApiKey);
-        }
-        setSession({
-          mode: 'cloud',
-          uid: access.uid,
-          email: access.email,
-          name: access.name,
-          role: access.role,
-          studioPrefs: access.studioPrefs || null,
-        });
-      }
-    } catch (err) {
-      if (authSeqRef.current !== seq) return;
-      setAuthError((err as Error).message);
-      setAuthStatus('認証チェックに失敗しました。');
-    } finally {
-      if (authSeqRef.current === seq) {
         setAuthLoading(false);
+        return;
       }
-    }
-  }, []);
+      setAuthLoading(true);
+      setAuthStatus('管理者権限を確認中…');
+      setAuthError(null);
+      try {
+        const access = await checkAdminAccess(user);
+        if (authSeqRef.current !== seq) return;
+        if (!fromSignIn && sessionRef.current?.mode === 'local') return;
+        if (!access.authorized) {
+          membersSeqRef.current += 1;
+          setSession(null);
+          setActiveTripId(null);
+          setRecords(new Map());
+          setPublishedIds(new Set());
+          setDistributions([]);
+          setKnownMembers([]);
+          setRolesOpen(false);
+          setUnauthorizedUid(access.uid);
+          setPendingInvite(access.pendingInvite || null);
+          setAuthStatus(
+            access.pendingInvite
+              ? '招待が見つかりました。オーナー承認待ちです。'
+              : '管理者登録が確認できませんでした。'
+          );
+        } else {
+          setUnauthorizedUid(null);
+          setPendingInvite(null);
+          // Option 3: Hydrate Google Maps API key from cloud account prefs automatically
+          if (access.studioPrefs?.googleMapsApiKey) {
+            saveGoogleMapsApiKey(access.studioPrefs.googleMapsApiKey);
+          }
+          setSession({
+            mode: 'cloud',
+            uid: access.uid,
+            email: access.email,
+            name: access.name,
+            role: access.role,
+            studioPrefs: access.studioPrefs || null,
+          });
+        }
+      } catch (err) {
+        if (authSeqRef.current !== seq) return;
+        setAuthError((err as Error).message);
+        setAuthStatus('認証チェックに失敗しました。');
+      } finally {
+        if (authSeqRef.current === seq) {
+          setAuthLoading(false);
+        }
+      }
+    },
+    []
+  );
 
   // Auth listener
   useEffect(() => {
@@ -178,6 +206,7 @@ export function App() {
       (err) => notify(`共有ルーム情報を取得できませんでした: ${err.message}`, 'error')
     );
     return () => {
+      membersSeqRef.current += 1;
       unsubTrips();
       unsubPub();
       unsubDist();
@@ -220,15 +249,16 @@ export function App() {
     setAuthError(null);
     try {
       const user = await signInWithGoogle();
-      await verifyAdminUser(user);
+      await verifyAdminUser(user, true);
     } catch (err) {
       setAuthError((err as Error).message);
-    } finally {
       setAuthLoading(false);
     }
   };
 
   const handleEnterLocalMode = async () => {
+    authSeqRef.current += 1;
+    membersSeqRef.current += 1;
     setAuthLoading(true);
     const sampleMap = await loadBundledSampleTrips();
     setRecords(sampleMap);
@@ -250,6 +280,20 @@ export function App() {
       'info'
     );
   };
+
+  const handleUpdateStudioPrefs = useCallback((patch: Partial<AdminStudioPrefs>) => {
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            studioPrefs: {
+              ...(prev.studioPrefs || {}),
+              ...patch,
+            },
+          }
+        : prev
+    );
+  }, []);
 
   const handleSignOut = async () => {
     authSeqRef.current += 1;
@@ -318,11 +362,13 @@ export function App() {
     [session, publishedIds, handleRecordUpdated, notify]
   );
 
-  const handleCreateTrip = (rec: TripRecord) => {
+  const handleCreateTrip = async (rec: TripRecord) => {
     handleRecordUpdated(rec);
-    setActiveTripId(rec.trip.tripId);
     if (session?.mode === 'cloud') {
-      void persistCloudDraft(rec, '新規しおり');
+      const saved = await persistCloudDraft(rec, '新規しおり');
+      setActiveTripId((saved || rec).trip.tripId);
+    } else {
+      setActiveTripId(rec.trip.tripId);
     }
     notify(`「${rec.trip.title}」を作成しました。`, 'success');
   };
@@ -345,9 +391,11 @@ export function App() {
         updatedAt: new Date(),
       };
       handleRecordUpdated(rec);
-      setActiveTripId(rec.trip.tripId);
       if (session?.mode === 'cloud') {
-        void persistCloudDraft(rec, 'インポートしおり');
+        const saved = await persistCloudDraft(rec, 'インポートしおり');
+        setActiveTripId((saved || rec).trip.tripId);
+      } else {
+        setActiveTripId(rec.trip.tripId);
       }
       notify(`「${rec.trip.title}」を読み込みました。`, 'success');
     } catch (err) {
@@ -376,7 +424,14 @@ export function App() {
     handleRecordUpdated(copyRec);
     if (session?.mode === 'cloud') {
       void persistCloudDraft(copyRec, '複製しおり').then((saved) => {
-        if (saved) notify('しおりを複製して保存しました。', 'success');
+        if (saved) {
+          notify('しおりを複製して保存しました。', 'success');
+        } else {
+          const rolled = new Map(recordsRef.current);
+          rolled.delete(copyId);
+          recordsRef.current = rolled;
+          setRecords(rolled);
+        }
       });
     } else {
       notify('しおりを複製しました。', 'success');
@@ -384,19 +439,25 @@ export function App() {
   };
 
   const handleToggleArchive = (tripId: string) => {
+    if (archivingIdsRef.current.has(tripId)) return;
     const src = records.get(tripId);
     if (!src) return;
     const nextTrip = { ...src.trip, archived: !src.trip.archived };
     const nextRec: TripRecord = { ...src, trip: nextTrip };
     handleRecordUpdated(nextRec);
     if (session?.mode === 'cloud') {
-      void persistCloudDraft(nextRec, 'アーカイブ変更').then((saved) => {
-        if (!saved) {
-          handleRecordUpdated(src);
-        } else {
-          notify(nextTrip.archived ? 'アーカイブしました。' : 'アーカイブを解除しました。', 'info');
-        }
-      });
+      archivingIdsRef.current.add(tripId);
+      void persistCloudDraft(nextRec, 'アーカイブ変更')
+        .then((saved) => {
+          if (!saved) {
+            handleRecordUpdated(src);
+          } else {
+            notify(nextTrip.archived ? 'アーカイブしました。' : 'アーカイブを解除しました。', 'info');
+          }
+        })
+        .finally(() => {
+          archivingIdsRef.current.delete(tripId);
+        });
     } else {
       notify(nextTrip.archived ? 'アーカイブしました。' : 'アーカイブを解除しました。', 'info');
     }
@@ -426,6 +487,7 @@ export function App() {
           knownMembers={knownMembers}
           onBackHome={() => setActiveTripId(null)}
           onRecordUpdated={handleRecordUpdated}
+          onUpdateStudioPrefs={handleUpdateStudioPrefs}
           onNotify={notify}
         />
       ) : (
@@ -435,7 +497,7 @@ export function App() {
           publishedIds={publishedIds}
           distributions={distributions}
           onOpenTrip={(id) => setActiveTripId(id)}
-          onCreateTrip={handleCreateTrip}
+          onCreateTrip={(rec) => void handleCreateTrip(rec)}
           onImportJsonFile={(file) => void handleImportJsonFile(file)}
           onDuplicateTrip={handleDuplicateTrip}
           onToggleArchive={handleToggleArchive}

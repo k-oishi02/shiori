@@ -116,11 +116,9 @@ export function initScrollStorytelling() {
     storyObservers.push(viewObs, actObs);
   } else { cards.forEach(c => c.classList.add('is-in-view')); }
   cards.forEach(c => {
-    c.onclick = e => {
-      if (e.target.closest('a, button, details, input, select, textarea, label')) return;
-      c.classList.toggle('is-expanded');
-      c.setAttribute('aria-expanded', String(c.classList.contains('is-expanded')));
-    };
+    const toggle = () => { c.classList.toggle('is-expanded'); c.setAttribute('aria-expanded', String(c.classList.contains('is-expanded'))); };
+    c.onclick = e => { if (!e.target.closest('a, button, details, input, select, textarea, label')) toggle(); };
+    c.onkeydown = e => { if (e.target === c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } };
   });
   document.querySelectorAll('.journey-chip').forEach(ch => {
     ch.onclick = () => {

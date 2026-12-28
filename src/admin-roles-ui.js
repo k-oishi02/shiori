@@ -63,9 +63,12 @@ export function renderAdminRoles(db, store) {
 export async function saveAdminRole(db, store) {
   if (store.getState().currentRole !== 'owner') return;
   const uid = $('role-uid').value.trim();
-  const name = $('role-name').value.trim();
+  const name = $('role-name').value.trim().slice(0, 80);
   const role = $('role-type').value === 'owner' ? 'owner' : 'editor';
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(uid)) return showToast('Firebase UIDを正しく入力してください。', true);
+  if (uid === store.getState().currentUser?.uid && role !== 'owner') {
+    return showToast('自分自身のオーナー権限は変更できません。', true);
+  }
   try {
     await setDoc(doc(db, 'admins', uid), {
       active: true, role, name, updatedAt: serverTimestamp(), updatedBy: store.getState().currentUser.uid

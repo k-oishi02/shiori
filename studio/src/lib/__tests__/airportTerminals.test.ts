@@ -96,4 +96,26 @@ describe('suggestAirportTerminals', () => {
     expect(resolveCarrierAppLink({ mode: 'FERRY', serviceName: 'さるびあ丸' })?.id).toBe('tokaikisen');
     expect(resolveCarrierAppLink({ mode: 'WALK', serviceName: '海沿い遊歩道' })).toBeNull();
   });
+
+  it('does not false-match Jetstar for non-flight GK words like GKA or GK-line', () => {
+    const gka = suggestAirportTerminals({
+      departure: '成田国際空港',
+      arrival: '新千歳空港',
+      serviceName: 'GKA',
+    });
+    expect(gka?.matchedAirline).toBeUndefined();
+    const gkLine = suggestAirportTerminals({
+      departure: '成田国際空港',
+      arrival: '新千歳空港',
+      serviceName: 'GK-line',
+    });
+    expect(gkLine?.matchedAirline).toBeUndefined();
+    expect(
+      suggestAirportTerminals({
+        departure: '成田国際空港',
+        arrival: '新千歳空港',
+        serviceName: 'GK123',
+      })?.matchedAirline
+    ).toBe('JETSTAR');
+  });
 });

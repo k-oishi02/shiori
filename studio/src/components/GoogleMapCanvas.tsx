@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type {
   AdminSession,
+  AdminStudioPrefs,
   AtmosphereMeta,
   GeoPoint,
   MapViewport,
@@ -79,6 +80,7 @@ interface GoogleMapCanvasProps {
   onAddPoiCandidate: (detail: GooglePlaceDetail) => void;
   onGoogleReadyChange: (ready: boolean) => void;
   onViewportChange?: (viewport: MapViewport) => void;
+  onUpdateStudioPrefs?: (patch: Partial<AdminStudioPrefs>) => void;
   focusTrigger: number;
   dirty?: boolean;
 }
@@ -183,6 +185,7 @@ export function GoogleMapCanvas({
   onAddPoiCandidate,
   onGoogleReadyChange,
   onViewportChange,
+  onUpdateStudioPrefs,
   focusTrigger,
   dirty = false,
 }: GoogleMapCanvasProps) {
@@ -1120,6 +1123,7 @@ export function GoogleMapCanvas({
     setSavingKey(true);
     try {
       saveGoogleMapsApiKey(cleaned);
+      onUpdateStudioPrefs?.({ googleMapsApiKey: cleaned });
       if (session.mode === 'cloud') {
         const ok = await saveAdminStudioPrefs(session.uid, { googleMapsApiKey: cleaned });
         setSyncedWithCloud(ok && Boolean(cleaned));
@@ -1147,6 +1151,7 @@ export function GoogleMapCanvas({
     setPromptDismissed(false);
     setKeyModalOpen(false);
     setSyncedWithCloud(false);
+    onUpdateStudioPrefs?.({ googleMapsApiKey: '' });
     if (session.mode === 'cloud') {
       void saveAdminStudioPrefs(session.uid, { googleMapsApiKey: '' });
     }
@@ -1155,6 +1160,7 @@ export function GoogleMapCanvas({
 
   const handleChangeMapStyle = (mode: MapStyleMode) => {
     setMapStyle(mode);
+    onUpdateStudioPrefs?.({ mapStyle: mode });
     if (session.mode === 'cloud') {
       void saveAdminStudioPrefs(session.uid, { mapStyle: mode });
     }
@@ -1261,8 +1267,8 @@ export function GoogleMapCanvas({
 
       {/* Native Google Maps POI Click Preview Pill */}
       {(poiLoading || poiDetail) && (
-        <div className="fixed bottom-7 left-1/2 z-30 -translate-x-1/2 animate-popover-in">
-          <div className="glass-panel-strong flex items-center gap-3 rounded-2xl px-4 py-3 text-slate-900">
+        <div className="fixed bottom-7 left-1/2 z-30 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-popover-in">
+          <div className="glass-panel-strong flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-slate-900">
             {poiLoading ? (
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
                 <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
@@ -1324,7 +1330,7 @@ export function GoogleMapCanvas({
 
       {/* Participant Suggestion Pin Preview Pill */}
       {selectedSuggestion && (
-        <div className="fixed bottom-7 left-1/2 z-30 -translate-x-1/2 animate-popover-in">
+        <div className="fixed bottom-7 left-1/2 z-30 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-popover-in">
           <div className="glass-panel-strong flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 px-4 py-3 text-slate-900">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
               <Lightbulb className="h-4 w-4" />

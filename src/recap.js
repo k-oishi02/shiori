@@ -75,8 +75,9 @@ function cachedTripMatches(tripId, entry) {
 
 function findOriginalTripId(entry) {
   const access = storedTripAccessMap();
-  const requested = new URLSearchParams(location.search).get('trip') || '';
-  if (isValidTripId(requested) && access[requested] && cachedTripMatches(requested, entry)) return requested;
+  const params = new URLSearchParams(location.search);
+  const requested = params.get('trip') || params.get('local') || '';
+  if (isValidTripId(requested) && access[requested] && (entry.sourceTripId === requested || cachedTripMatches(requested, entry))) return requested;
   return Object.keys(access).find(tripId => isValidTripId(tripId) && cachedTripMatches(tripId, entry)) || '';
 }
 
@@ -237,7 +238,11 @@ function showError(message) {
 async function shareRecap() {
   const shareData = { title: document.title, text: 'SHIORIで旅のRECAPを見る', url: location.href };
   if (navigator.share) return navigator.share(shareData).catch(() => {});
-  await navigator.clipboard?.writeText(location.href);
+  try {
+    await navigator.clipboard?.writeText(location.href);
+  } catch {
+    return;
+  }
   const button = document.getElementById('recap-share');
   if (button) {
     button.textContent = 'コピー完了';
@@ -266,7 +271,7 @@ async function initRecapPage() {
       if (!validRecap(data, `local-${localTripId}`, 'local') || data.sourceTripId !== localTripId) throw new Error('invalid local recap');
       document.body.dataset.recapScope = 'local';
       document.getElementById('recap-share')?.setAttribute('hidden', '');
-      configureOriginalLink({ title: data.title, startDate: data.startDate, endDate: data.endDate });
+      configureOriginalLink({ title: data.title, startDate: data.startDate, endDate: data.endDate, sourceTripId: localTripId });
       renderRecap(data);
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
       return;

@@ -93,7 +93,7 @@ export async function triggerPwaUpdate() {
 
   try {
     const registration = await navigator.serviceWorker.getRegistration();
-    const waiting = newWorkerWaiting || registration?.waiting;
+    const waiting = registration?.waiting || (newWorkerWaiting?.state === 'installed' ? newWorkerWaiting : null);
     if (waiting) {
       if (typeof document !== 'undefined') {
         document.getElementById('update-prompt')?.classList.remove('active');
@@ -115,17 +115,14 @@ export function openAppWithFallback(event, anchor) {
   const appUrl = anchor.getAttribute('data-app-url');
   const webUrl = safeExternalUrl(anchor.href);
   if (!appUrl || !webUrl) return;
-  if (event && typeof event.preventDefault === 'function') {
-    event.preventDefault();
-  }
+  const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+  const isMobile = /Android|iPad|iPhone|iPod/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isMobile) return;
+  if (event && typeof event.preventDefault === 'function') event.preventDefault();
 
   let appOpened = false;
-  const detectBackground = () => {
-    if (typeof document !== 'undefined' && document.hidden) appOpened = true;
-  };
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', detectBackground);
-  }
+  const detectBackground = () => { if (typeof document !== 'undefined' && document.hidden) appOpened = true; };
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', detectBackground);
   if (typeof window !== 'undefined') {
     window.location.href = appUrl;
     window.setTimeout(() => {

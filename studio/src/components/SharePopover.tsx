@@ -285,6 +285,11 @@ export function SharePopover({
   };
 
   const handleSendEmails = async (emails: Array<{ email: string; nickname?: string }>) => {
+    if (emailSending || session.mode !== 'cloud' || !published) return;
+    if (validationErrors.length > 0) {
+      onNotify('公開前の検証エラーを解消してから共有してください。', 'error');
+      return;
+    }
     if (!emails.length) {
       onNotify('有効なGmailアドレスを入力または選択してください。', 'info');
       return;
@@ -316,6 +321,7 @@ export function SharePopover({
 
   const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingContact) return;
     const email = normalizeEmail(newContactEmail);
     const nickname = newContactName.trim().slice(0, 40);
     if (!isValidEmail(email)) {
@@ -341,8 +347,10 @@ export function SharePopover({
   };
 
   const handleDeleteContact = async (email: string) => {
+    if (savingContact) return;
     const clean = normalizeEmail(email);
     const next = contacts.filter((c) => normalizeEmail(c.email) !== clean);
+    setSavingContact(true);
     try {
       await saveGoogleContacts(next, session.uid);
       setContacts(next);
@@ -354,6 +362,8 @@ export function SharePopover({
       onNotify('連絡先から削除しました。', 'info');
     } catch (err) {
       onNotify(`削除できませんでした: ${(err as Error).message}`, 'error');
+    } finally {
+      setSavingContact(false);
     }
   };
 
@@ -417,7 +427,7 @@ export function SharePopover({
 
   const handleCreateGuestLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (session.mode !== 'cloud' || !published) return;
+    if (creatingRoom || session.mode !== 'cloud' || !published) return;
     if (validationErrors.length > 0) {
       onNotify('公開前の検証エラーを解消してから招待リンクを作成してください。', 'error');
       return;
@@ -467,7 +477,7 @@ export function SharePopover({
   return (
     <div ref={rootRef} className="fixed top-4 right-4 z-40 flex items-center gap-2">
       {/* Status + Save Pill */}
-      <div className="glass-pill hidden h-11 items-center gap-2 rounded-full px-3.5 text-xs font-semibold text-slate-600 sm:flex">
+      <div className="glass-pill hidden h-11 items-center gap-2 rounded-full px-3.5 text-xs font-semibold text-slate-600 lg:flex">
         <span
           className={`h-2 w-2 rounded-full ${
             saving
@@ -546,7 +556,7 @@ export function SharePopover({
               type="button"
               disabled={saving}
               onClick={onSaveDraft}
-              className="mt-3 flex h-10 w-full items-center justify-center gap-1.5 rounded-2xl bg-amber-50 text-xs font-bold text-amber-900 ring-1 ring-amber-200 transition hover:bg-amber-100 disabled:opacity-50 sm:hidden"
+              className="mt-3 flex h-10 w-full items-center justify-center gap-1.5 rounded-2xl bg-amber-50 text-xs font-bold text-amber-900 ring-1 ring-amber-200 transition hover:bg-amber-100 disabled:opacity-50 lg:hidden"
             >
               <Save className="h-3.5 w-3.5" />
               {saving ? '保存中…' : '下書きを保存'}
@@ -778,8 +788,9 @@ export function SharePopover({
                                 {isSaved && (
                                   <button
                                     type="button"
+                                    disabled={savingContact}
                                     onClick={() => void handleDeleteContact(c.email)}
-                                    className={`ml-0.5 rounded-full p-0.5 transition ${
+                                    className={`ml-0.5 rounded-full p-0.5 transition disabled:opacity-40 ${
                                       selected
                                         ? 'text-white/80 hover:bg-white/20 hover:text-white'
                                         : 'text-slate-400 hover:bg-rose-100 hover:text-rose-600'
@@ -802,7 +813,7 @@ export function SharePopover({
                       {selectedTargets.length > 0 && (
                         <button
                           type="button"
-                          disabled={emailSending}
+                          disabled={emailSending || validationErrors.length > 0}
                           onClick={() => void handleSendEmails(selectedTargets)}
                           className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[#6e7be2] text-xs font-bold text-white transition hover:bg-[#5c6ad8] disabled:opacity-50"
                         >
@@ -830,7 +841,7 @@ export function SharePopover({
                       />
                       <button
                         type="submit"
-                        disabled={emailSending || !emailInput.trim()}
+                        disabled={emailSending || !emailInput.trim() || validationErrors.length > 0}
                         className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-50"
                       >
                         <Send className="h-3.5 w-3.5" />
@@ -880,7 +891,7 @@ export function SharePopover({
                             >
                               <button
                                 type="button"
-                                disabled={emailSending}
+                                disabled={emailSending || validationErrors.length > 0}
                                 onClick={() => void handleSendEmails(grp.members)}
                                 className="hover:underline"
                                 title={grp.members.map((m) => m.email).join(', ')}

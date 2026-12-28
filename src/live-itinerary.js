@@ -117,7 +117,13 @@ function normalizeState(trip, stored) {
 }
 
 function snapshotState(state) {
-  return { selectedDay: state.selectedDay, days: safeCopy(state.days), records: safeCopy(state.records), updatedAt: state.updatedAt };
+  const lightRecords = {};
+  Object.entries(state.records || {}).forEach(([id, rec]) => {
+    if (!rec || typeof rec !== 'object') return;
+    const { photo: _omit, ...rest } = rec;
+    lightRecords[id] = safeCopy(rest);
+  });
+  return { selectedDay: state.selectedDay, days: safeCopy(state.days), records: lightRecords, updatedAt: state.updatedAt };
 }
 
 
@@ -160,6 +166,8 @@ export function createLiveItineraryController() {
   let syncOffline = false;
   let root = null;
   let dialog = null;
+  let listBindings = null;
+  let activationGen = 0;
   let timelineWorker = null;
 
   function renderNetworkState() {
@@ -315,12 +323,14 @@ export function createLiveItineraryController() {
   }
 
   async function importTimeline(file, output) {
-    if (!file) return;
+    if (!file || !output || !trip) return;
+    const gen = activationGen;
     if (file.size > MAX_TIMELINE_FILE_BYTES) {
       output.textContent = '150MB以下のTimeline JSONを選択してください。';
       return;
     }
     const addVisits = visits => {
+      if (gen !== activationGen || !trip || !state) return;
       if (!visits.length) { output.textContent = '旅行期間内の訪問候補を見つけられませんでした。'; return; }
       if (!window.confirm(`${visits.length}件の訪問候補を端末内の実績へ追加します。よろしいですか？`)) { output.textContent = '取り込みをキャンセルしました。'; return; }
       let addedCount = 0;
@@ -341,16 +351,18 @@ export function createLiveItineraryController() {
     output.textContent = 'Timelineを読み込み中…';
     try {
       const text = await file.text();
+      if (gen !== activationGen || !trip || !state) return;
       if (typeof Worker === 'function') {
         await new Promise((resolve, reject) => {
           const worker = new Worker('./src/timeline-worker.js', { type: 'module' });
           timelineWorker = worker;
           worker.onmessage = event => {
+            if (gen !== activationGen) { worker.terminate(); if (timelineWorker === worker) timelineWorker = null; resolve(); return; }
             if (event.data?.type === 'progress') output.textContent = event.data.message;
-            if (event.data?.type === 'result') { addVisits(event.data.visits || []); worker.terminate(); timelineWorker = null; resolve(); }
-            if (event.data?.type === 'error') { worker.terminate(); timelineWorker = null; reject(new Error(event.data.message)); }
+            if (event.data?.type === 'result') { addVisits(event.data.visits || []); worker.terminate(); if (timelineWorker === worker) timelineWorker = null; resolve(); }
+            if (event.data?.type === 'error') { worker.terminate(); if (timelineWorker === worker) timelineWorker = null; reject(new Error(event.data.message)); }
           };
-          worker.onerror = error => { worker.terminate(); timelineWorker = null; reject(error); };
+          worker.onerror = error => { worker.terminate(); if (timelineWorker === worker) timelineWorker = null; reject(error); };
           worker.postMessage({ text, startDate: trip.startDate, endDate: trip.endDate });
         });
       } else {
@@ -358,7 +370,9 @@ export function createLiveItineraryController() {
       }
     } catch (error) {
       if (timelineWorker) { timelineWorker.terminate(); timelineWorker = null; }
-      output.textContent = 'JSONを読み込めませんでした。Google Maps Timelineの書き出しファイルを確認してください。';
+      if (gen === activationGen && output) {
+        output.textContent = 'JSONを読み込めませんでした。Google Maps Timelineの書き出しファイルを確認してください。';
+      }
     }
   }
   function openRecap() {
@@ -400,12 +414,21 @@ export function createLiveItineraryController() {
   }
 
   function renderCards(timeline) {
+    const statusById = new Map();
+    Object.values(state?.days || {}).forEach(day => {
+      Object.entries(day?.status || {}).forEach(([cid, st]) => {
+        if (st) statusById.set(cid, st);
+      });
+    });
+    timeline.items.forEach(item => {
+      if (item.status) statusById.set(item.card.cardId, item.status);
+    });
     document.querySelectorAll('.j-card[data-card-id]').forEach(cardNode => {
       const id = cardNode.dataset.cardId;
-      const item = timeline.items.find(candidate => candidate.card.cardId === id);
-      cardNode.classList.toggle('live-done', item?.status === 'done');
-      cardNode.classList.toggle('live-skipped', item?.status === 'skipped');
-      cardNode.classList.toggle('live-arrived', item?.status === 'arrived');
+      const st = statusById.get(id) || state?.records?.[id]?.status || '';
+      cardNode.classList.toggle('live-done', st === 'done');
+      cardNode.classList.toggle('live-skipped', st === 'skipped');
+      cardNode.classList.toggle('live-arrived', st === 'arrived');
     });
   }
 
@@ -420,14 +443,23 @@ export function createLiveItineraryController() {
         const img = new Image();
         img.onerror = () => resolve('');
         img.onload = () => {
-          const scale = Math.min(1, maxWidth / Math.max(1, img.width));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-          const ctx = canvas.getContext('2d');
-          if (!ctx) { resolve(''); return; }
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', quality));
+          let w = Math.min(maxWidth, Math.max(1, img.width));
+          let q = quality;
+          let out = '';
+          for (let attempt = 0; attempt < 5; attempt++) {
+            const scale = Math.min(1, w / Math.max(1, img.width));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { resolve(''); return; }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            out = canvas.toDataURL('image/jpeg', q);
+            if (out.length <= 180000) break;
+            q = Math.max(0.4, q - 0.12);
+            w = Math.max(320, Math.round(w * 0.8));
+          }
+          resolve(out.length <= 180000 ? out : '');
         };
         img.src = dataUrl;
       };
@@ -435,8 +467,9 @@ export function createLiveItineraryController() {
     });
   }
 
-  function renderDialog(timeline) {
+  function renderDialog(timeline, { forceList = false } = {}) {
     if (!dialog) return;
+    if (!forceList && !dialog.open) return;
     const dayKey = selectedDayKey();
     const select = dialog.querySelector('[data-live="day-select"]');
     select.replaceChildren(...Object.keys(trip.days || {}).sort((a, b) => dayNumber(a) - dayNumber(b)).map(key => {
@@ -447,6 +480,9 @@ export function createLiveItineraryController() {
     dialog.querySelectorAll('[data-live-delay]').forEach(button => {
       button.setAttribute('aria-pressed', String(Number(button.dataset.liveDelay) === state.days[dayKey].delay.minutes));
     });
+    listBindings?.abort();
+    listBindings = new AbortController();
+    const rowOpt = { signal: listBindings.signal };
     const list = dialog.querySelector('[data-live="plan-list"]');
     list.replaceChildren(...timeline.items.map((item, index) => {
       const row = element('li', `live-plan-row ${item.status ? `is-${item.status}` : ''}`);
@@ -457,31 +493,36 @@ export function createLiveItineraryController() {
       const actions = element('div', 'live-plan-row-actions');
       const up = element('button', 'live-mini-action', '↑');
       up.type = 'button'; up.disabled = index === 0; up.setAttribute('aria-label', `${item.card.title}を上へ移動`);
-      up.addEventListener('click', () => moveCard(item.card.cardId, -1), { signal: bindings.signal });
+      up.addEventListener('click', () => moveCard(item.card.cardId, -1), rowOpt);
       const down = element('button', 'live-mini-action', '↓');
       down.type = 'button'; down.disabled = index === timeline.items.length - 1; down.setAttribute('aria-label', `${item.card.title}を下へ移動`);
-      down.addEventListener('click', () => moveCard(item.card.cardId, 1), { signal: bindings.signal });
+      down.addEventListener('click', () => moveCard(item.card.cardId, 1), rowOpt);
       const toggleLabel = item.card.isJourneyExtra ? '削除' : item.status === 'skipped' ? '戻す' : '見送り';
       const toggle = element('button', 'live-mini-action', toggleLabel);
       toggle.type = 'button';
       toggle.setAttribute('aria-label', item.card.isJourneyExtra ? `${item.card.title}を現地追加から削除` : item.status === 'skipped' ? `${item.card.title}を予定へ戻す` : `${item.card.title}を見送り`);
-      toggle.addEventListener('click', () => item.card.isJourneyExtra ? removeExtraItem(item) : setStatus(item.card.cardId, item.status === 'skipped' ? '' : 'skipped'), { signal: bindings.signal });
+      toggle.addEventListener('click', () => item.card.isJourneyExtra ? removeExtraItem(item) : setStatus(item.card.cardId, item.status === 'skipped' ? '' : 'skipped'), rowOpt);
       const edit = element('button', 'live-mini-action', 'メモ');
       edit.type = 'button'; edit.setAttribute('aria-label', `${item.card.title}の名称または旅メモを編集`);
-      edit.addEventListener('click', () => editJourneyItem(item), { signal: bindings.signal });
+      edit.addEventListener('click', () => editJourneyItem(item), rowOpt);
       const photoLabel = element('label', 'live-mini-action live-photo-btn', item.record?.photo ? '📷 済' : '📷 写真');
       photoLabel.setAttribute('aria-label', `${item.card.title}にRECAP用写真を追加`);
       const photoInput = document.createElement('input');
       photoInput.type = 'file'; photoInput.accept = 'image/*'; photoInput.hidden = true;
       photoInput.addEventListener('change', async () => {
+        const gen = activationGen;
         const file = photoInput.files?.[0];
         if (!file) return;
         const dataUrl = await compressPhotoToDataUrl(file);
-        if (!dataUrl) return;
+        if (gen !== activationGen || !trip || !state) return;
+        if (!dataUrl) {
+          window.alert('写真サイズが大きすぎるため保存できませんでした。別の写真をお試しください。');
+          return;
+        }
         mutate('写真を更新', () => {
           state.records = setJourneyPhoto(state.records, item.card.cardId, dataUrl);
         });
-      }, { signal: bindings.signal });
+      }, rowOpt);
       photoLabel.append(photoInput);
       actions.append(up, down, toggle, edit, photoLabel);
       row.append(copy, actions);
@@ -494,7 +535,8 @@ export function createLiveItineraryController() {
     undoButton.disabled = !state.history.length;
   }
 
-  function render() {
+  function render(options = {}) {
+    const skipDialog = options === true || options?.skipDialog === true;
     if (!trip || !root) return;
     const dayKey = selectedDayKey();
     if (!dayKey || !state.days[dayKey]) {
@@ -549,7 +591,7 @@ export function createLiveItineraryController() {
     root.querySelector('[data-live="delay-badge"]').textContent = delay ? `+${delay}分` : '';
     renderNetworkState();
     renderCards(timeline);
-    renderDialog(timeline);
+    if (!skipDialog) renderDialog(timeline);
   }
 
   function bind() {
@@ -560,7 +602,11 @@ export function createLiveItineraryController() {
     root.querySelector('[data-live="done"]').addEventListener('click', event => setStatus(event.currentTarget.dataset.cardId, 'done'), options);
     root.querySelector('[data-live="skip"]').addEventListener('click', event => setStatus(event.currentTarget.dataset.cardId, 'skipped'), options);
     root.querySelector('[data-live="today"]').addEventListener('click', () => openDay(selectedDayKey()), options);
-    root.querySelector('[data-live="plan"]').addEventListener('click', () => dialog?.showModal(), options);
+    root.querySelector('[data-live="plan"]').addEventListener('click', () => {
+      if (!dialog) return;
+      if (!dialog.open) dialog.showModal();
+      renderDialog(buildTimeline(trip, state, selectedDayKey()), { forceList: true });
+    }, options);
     root.querySelector('[data-live="memo"]').addEventListener('click', openActiveMemo, options);
     root.querySelector('[data-live="cost"]').addEventListener('click', openCosts, options);
     root.querySelector('[data-live="recap"]').addEventListener('click', openRecap, options);
@@ -580,14 +626,16 @@ export function createLiveItineraryController() {
       const output = dialog.querySelector('[data-live="timeline-result"]');
       importTimeline(event.target.files?.[0], output).finally(() => { event.target.value = ''; });
     }, options);
-    window.addEventListener('online', render, options);
-    window.addEventListener('offline', render, options);
-    window.addEventListener('pageshow', render, options);
+    const backgroundRender = () => render({ skipDialog: true });
+    window.addEventListener('online', backgroundRender, options);
+    window.addEventListener('offline', backgroundRender, options);
+    window.addEventListener('pageshow', backgroundRender, options);
     window.addEventListener('shiori-ledger-access', handleLedgerAccess, options);
-    document.addEventListener('visibilitychange', render, options);
+    document.addEventListener('visibilitychange', backgroundRender, options);
   }
 
   function activate(nextTrip) {
+    activationGen++;
     trip = nextTrip;
     root = document.getElementById('live-itinerary');
     dialog = document.getElementById('live-plan-dialog');
@@ -600,12 +648,16 @@ export function createLiveItineraryController() {
     bind();
     render();
     if (timer) clearInterval(timer);
-    timer = setInterval(render, 30000);
+    timer = setInterval(() => render({ skipDialog: true }), 30000);
   }
 
   function deactivate() {
+    activationGen++;
+    listBindings?.abort();
+    listBindings = null;
     bindings?.abort();
     bindings = null;
+    if (dialog?.open) dialog.close();
     if (timer) clearInterval(timer);
     if (timelineWorker) { timelineWorker.terminate(); timelineWorker = null; }
     timer = null;

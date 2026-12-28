@@ -85,4 +85,12 @@ JR東海 のぞみ15号
     expect(bus.arrivalTime).toBe('11:25');
     expect(bus.seat).toBeUndefined();
   });
+
+  it('does not misparse 24:00 or 2026:05 as valid HH:MM times', () => {
+    const res = parseSmartCardInput('営業時間メモ 24:00 閉館 / 管理番号 2026:05\nテストスポット');
+    expect(res.time).toBe('');
+    const transit = parseTransitPasteText('東京駅 → 新宿駅\n24:00 → 2026:05');
+    expect(transit.departureTime).toBeUndefined();
+    expect(transit.arrivalTime).toBeUndefined();
+  });
 });

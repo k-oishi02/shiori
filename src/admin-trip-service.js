@@ -237,12 +237,13 @@ export async function reloadActiveDraft({ db, store, session, confirmEditorLeave
     const data = snapshot.data();
     const { trip, planning } = decodeDraftRecord(data, tripId);
     if (typeof syncEditorInputs === 'function') syncEditorInputs();
-    const now = JSON.stringify({ trip: state.activeTrip, planning: state.activePlanning, dialogs: [...state.dirtyDialogs] });
-    if (session.generation !== generation || state.editorInputRevision !== inputRevision || now !== before) {
+    const latest = store.getState();
+    const now = JSON.stringify({ trip: latest.activeTrip, planning: latest.activePlanning, dialogs: [...latest.dirtyDialogs] });
+    if (session.generation !== generation || latest.editorInputRevision !== inputRevision || now !== before) {
       throw new Error('読込中に編集されたため中止しました。現在の入力は保持しています。');
     }
     const version = draftVersion(data);
-    state.trips.set(tripId, { trip: deepClone(trip), planning: deepClone(planning), version, source: 'cloud', updatedAt: data.updatedAt || null });
+    latest.trips.set(tripId, { trip: deepClone(trip), planning: deepClone(planning), version, source: 'cloud', updatedAt: data.updatedAt || null });
     store.setState({
       activeTrip: trip,
       activePlanning: planning,

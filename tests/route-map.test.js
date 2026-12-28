@@ -13,6 +13,7 @@ import {
   computeMapViewport,
   geocodeSpotQuery,
 } from '../src/map-links.js';
+import { navigationDestination } from '../src/navigation-picker.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -190,5 +191,12 @@ describe('Embedded Route Map & Geocoding (src/map-links.js)', () => {
 
     const mapLinksJs = fs.readFileSync(path.join(ROOT, 'src', 'map-links.js'), 'utf8');
     assert.doesNotMatch(mapLinksJs, /^\s*import\s+/m, 'src/map-links.js must keep zero imports');
+  });
+
+  it('navigationDestination does not parse plain integer numbers as GPS coordinates', () => {
+    const dest = navigationDestination({ title: '松戸パーキング', mapQuery: '松戸パーキング 2 1' });
+    assert.equal(dest.coordinates, null);
+    const valid = navigationDestination({ title: '赤レンガ倉庫', mapQuery: '35.4526,139.6428' });
+    assert.deepEqual(valid.coordinates, { latitude: 35.4526, longitude: 139.6428 });
   });
 });

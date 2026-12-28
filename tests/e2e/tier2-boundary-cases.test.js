@@ -222,11 +222,10 @@ describe('Tier 2: Boundary Value Analysis & Edge Cases', () => {
 
   describe('5. Max Payload Size Boundary (900KB)', () => {
     it('payload under 900,000 bytes passes validation', () => {
-      // 890,000 bytes
-      const padding = 'a'.repeat(889900);
+      // Combined ~890,000 bytes while respecting per-field rules limits (750k / 260k)
       const input = {
-        payloadJson: JSON.stringify({ note: padding }),
-        planningJson: '{}'
+        payloadJson: JSON.stringify({ note: 'a'.repeat(699900) }),
+        planningJson: JSON.stringify({ note: 'b'.repeat(189900) })
       };
       const errors = validateStoredDraftSize(input);
       assert.deepEqual(errors, []);

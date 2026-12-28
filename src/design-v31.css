@@ -419,11 +419,8 @@
   .toast { background: #20312f; color: white; border-radius: var(--sh-radius-sm); }
 
   @media (min-width: 1080px) {
-    .editor-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; gap: 20px; }
-    .basics-panel { grid-column: 1 / -1; }
-    .candidate-panel { grid-column: span 7; }
-    .admin-talk-panel { grid-column: span 5; }
-    .itinerary-panel { grid-column: 1 / -1; }
+    .editor-grid { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 20px; }
+    .basics-panel, .candidate-panel, .admin-talk-panel, .itinerary-panel { grid-column: 1 / -1; }
   }
 
   @media (max-width: 760px) {
@@ -460,11 +457,14 @@
     *, *::before, *::after { scroll-behavior: auto; transition-duration: .01ms; animation-duration: .01ms; animation-iteration-count: 1; }
   }
 
+  html[data-trip-theme="dark"] .j-nav-sticky { background: rgba(23,28,27,.92); }
+  html[data-trip-theme="dark"] .portal-card::before {
+    background: radial-gradient(circle at 80% 15%, rgba(255,255,255,.12), transparent 24%), linear-gradient(120deg, #29433e, #443e34 56%, #31534d);
+  }
+
   @media (prefers-color-scheme: dark) {
-    html:not([data-trip-theme]) body:not(:has(#admin-app)):not(:has(#admin-auth)) .j-nav-sticky,
-    html[data-trip-theme="dark"] .j-nav-sticky { background: rgba(23,28,27,.92); }
-    html:not([data-trip-theme]) body:not(:has(#admin-app)):not(:has(#admin-auth)) .portal-card::before,
-    html[data-trip-theme="dark"] .portal-card::before {
+    html:not([data-trip-theme]) body:not(:has(#admin-app)):not(:has(#admin-auth)) .j-nav-sticky { background: rgba(23,28,27,.92); }
+    html:not([data-trip-theme]) body:not(:has(#admin-app)):not(:has(#admin-auth)) .portal-card::before {
       background: radial-gradient(circle at 80% 15%, rgba(255,255,255,.12), transparent 24%), linear-gradient(120deg, #29433e, #443e34 56%, #31534d);
     }
   }

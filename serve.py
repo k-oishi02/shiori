@@ -3,11 +3,15 @@
 SHIORI_app Local Static Web Server with Health Check
 """
 import os
+import re
 import sys
 import json
 import signal
 import atexit
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from urllib.parse import urlsplit, unquote
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+
+LOCAL_ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$")
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 PORT_FILE = os.path.join(ROOT_DIR, ".shiori-server.port")
@@ -38,7 +42,21 @@ class ShioriRequestHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT_DIR, **kwargs)
 
+    def is_hidden_path(self):
+        raw_path = urlsplit(self.path).path
+        decoded = unquote(raw_path).replace("\\", "/")
+        return any(seg.startswith(".") for seg in decoded.split("/") if seg)
+
+    def do_HEAD(self):
+        if self.is_hidden_path():
+            self.send_error(404, "Not Found")
+            return
+        return super().do_HEAD()
+
     def do_GET(self):
+        if self.is_hidden_path():
+            self.send_error(404, "Not Found")
+            return
         if self.path == "/api/health" or self.path == "/api/health/":
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -56,8 +74,10 @@ class ShioriRequestHandler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def end_headers(self):
-        # Add CORS and modern web headers
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin", "")
+        if origin and LOCAL_ORIGIN_RE.match(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         super().end_headers()
 
     def guess_type(self, path):
@@ -76,8 +96,10 @@ class ShioriRequestHandler(SimpleHTTPRequestHandler):
 
 def main():
     port, host = load_port_config()
-    
-    # Record PID and bound port
+    bind_address = "127.0.0.1" if host in ("localhost", "127.0.0.1") else host
+    server = ThreadingHTTPServer((bind_address, port), ShioriRequestHandler)
+
+    # Record PID and bound port only after socket bind succeeds
     pid = os.getpid()
     try:
         with open(PID_FILE, "w", encoding="utf-8") as f:
@@ -99,8 +121,6 @@ def main():
     except Exception:
         pass
 
-    bind_address = "127.0.0.1" if host in ("localhost", "127.0.0.1") else host
-    server = HTTPServer((bind_address, port), ShioriRequestHandler)
     print(f"SHIORI local server running at http://{host}:{port}/ (PID: {pid})")
 
     try:

@@ -145,14 +145,17 @@ function ensureSettingsDialog() {
   window.addEventListener('shiori-account-changed', () => refreshSettingsAccountUi(dialog));
   refreshSettingsAccountUi(dialog);
   dialog.querySelector('#participant-theme').addEventListener('change', event => {
+    if (!activeTrip) return;
     safeStorage.set(settingKey('theme'), event.target.value);
     applyTheme(activeTrip);
   });
   dialog.querySelector('#participant-map').addEventListener('change', event => {
+    if (!activeTrip) return;
     safeStorage.set(settingKey('navigation-app'), event.target.value);
     applyMapPreference();
   });
   dialog.querySelector('#participant-notifications').addEventListener('change', async event => {
+    if (!activeTrip) return;
     const accepted = await setNotifications(event.target.checked);
     event.target.checked = accepted && event.target.checked;
   });
@@ -270,7 +273,7 @@ function handleMapButtonClick(event) {
   const source = {
     title: card.dataset.mapTitle || '',
     mapQuery: card.dataset.mapQuery || '',
-    mapUrl: card.dataset.mapUrl || link.href,
+    mapUrl: card.dataset.mapUrl || '',
     routeHint: card.dataset.routeHint || '',
     waypoints: card.dataset.waypoints || ''
   };
@@ -416,13 +419,17 @@ function handleDiscussionState(event) {
   discussionPanel.onConnection(event.detail?.state || 'stopped');
 }
 function handleDiscussionOnline() {
-  reconnectDiscussionIfNeeded();
+  refreshParticipantDiscussion();
 }
 function handleDiscussionVisibility() {
   if (document.visibilityState === 'visible') reconnectDiscussionIfNeeded();
 }
 function reconnectDiscussionIfNeeded() {
   if (!activeTrip?.tripId) return;
+  if (window.currentLedgerAccess?.reason === 'revoked') {
+    refreshParticipantDiscussion();
+    return;
+  }
   const expectedTripId = activeTrip.tripId;
   const current = window.suggestionSyncService?.getCurrentContext?.();
   if (current?.tripId === expectedTripId) {
@@ -580,6 +587,7 @@ function bindReceiptSmartFill() {
     }
     applyBtn.disabled = true;
     const prevText = applyBtn.textContent;
+    const expectedTripId = activeTrip?.tripId || '';
     applyBtn.textContent = '抽出中…';
     try {
       const img = file ? await compressReceiptImage(file) : null;
@@ -589,6 +597,7 @@ function bindReceiptSmartFill() {
         imageMimeType: img?.mimeType || 'image/jpeg',
         apiKey
       });
+      if (expectedTripId && activeTrip?.tripId !== expectedTripId) return;
       const amountEl = document.getElementById('expense-amount');
       const catEl = document.getElementById('expense-category');
       const noteEl = document.getElementById('expense-note');
@@ -659,6 +668,8 @@ export function deactivateParticipantV2() {
   window.removeEventListener('shiori-members-changed', renderExpenseParticipants);
   document.removeEventListener('click', handleMapButtonClick);
   if (navigationPicker?.open) navigationPicker.close();
+  const settingsDialog = document.getElementById('trip-settings-dialog');
+  if (settingsDialog?.open) settingsDialog.close();
   destroyRouteMaps();
   liveItinerary.deactivate();
   activeTrip = null;

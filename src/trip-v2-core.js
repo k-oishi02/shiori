@@ -307,12 +307,12 @@ export function cleanCard(card, dayKey = 'day1', index = 0) {
   if (mapFields.mapUrl) cleaned.mapUrl = mapFields.mapUrl;
   cleaned.cardId = /^[a-z0-9][a-z0-9_-]{5,79}$/i.test(existingId)
     ? existingId
-    : `${dayKey}-${String(index + 1).padStart(2, '0')}-${stableHash(`${dayKey}|${cleaned.time}|${cleaned.title}`)}`;
+    : `${dayKey}-${String(index + 1).padStart(2, '0')}-${stableHash(`${dayKey}|${cleaned.time ?? ''}|${cleaned.title ?? ''}`)}`;
   const links = (Array.isArray(source.links) ? source.links : []).map(cleanLink).filter(Boolean);
   if (links.length) cleaned.links = links;
   if (source.expenseShortcut === true) cleaned.expenseShortcut = true;
   const travelMinutes = integer(source.travelMinutesFromPrevious, 0, 1440);
-  if (travelMinutes) cleaned.travelMinutesFromPrevious = travelMinutes;
+  if (travelMinutes != null) cleaned.travelMinutesFromPrevious = travelMinutes;
   const notify = Array.from(new Set((Array.isArray(source.notifyBeforeMinutes) ? source.notifyBeforeMinutes : [])
     .map(value => integer(value, 0, 10080)).filter(value => value != null))).sort((a, b) => b - a);
   if (notify.length) cleaned.notifyBeforeMinutes = notify;

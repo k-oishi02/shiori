@@ -3,6 +3,7 @@ import {
   resolveAtmosphere,
   TRANSIT_MODE_META,
   type AdminSession,
+  type AdminStudioPrefs,
   type AtmosphereId,
   type Candidate,
   type CardTransit,
@@ -68,6 +69,7 @@ interface StudioWorkspaceProps {
   knownMembers: KnownMember[];
   onBackHome: () => void;
   onRecordUpdated: (record: TripRecord) => void;
+  onUpdateStudioPrefs?: (patch: Partial<AdminStudioPrefs>) => void;
   onNotify: (msg: string, kind?: 'success' | 'error' | 'info') => void;
 }
 
@@ -97,13 +99,27 @@ export function StudioWorkspace({
   knownMembers,
   onBackHome,
   onRecordUpdated,
+  onUpdateStudioPrefs,
   onNotify,
 }: StudioWorkspaceProps) {
   const [trip, setTrip] = useState<Trip>(initialRecord.trip);
   const [planning, setPlanning] = useState<Planning>(initialRecord.planning);
   const [version, setVersion] = useState(initialRecord.version);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(() => session.mode === 'cloud' && !initialRecord.version);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!version && initialRecord.version) {
+      setVersion(initialRecord.version);
+    }
+  }, [version, initialRecord.version]);
   const tripRef = useRef(trip);
   tripRef.current = trip;
   const planningRef = useRef(planning);
@@ -144,9 +160,11 @@ export function StudioWorkspace({
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [previewRoute, setPreviewRoute] = useState<RoutePreviewPayload | null>(null);
+  const [openRoutePickerCardId, setOpenRoutePickerCardId] = useState<string | null>(null);
 
   useEffect(() => {
     setPreviewRoute(null);
+    setOpenRoutePickerCardId(null);
   }, [activeDayKey]);
 
   // Participant suggestions state (synced from rooms/{roomId}/suggestions)
@@ -196,6 +214,7 @@ export function StudioWorkspace({
   const [geoByCardId, setGeoByCardId] = useState<Record<string, GeoPoint>>({});
   const [geocodingCardId, setGeocodingCardId] = useState<string | null>(null);
   const lastGeocodedSigRef = useRef<Record<string, string>>({});
+  const fittedDaysRef = useRef<Set<string>>(new Set());
 
   // Undo/Redo stacks (ref-based for pure updates with rapid-edit coalescing)
   const undoStackRef = useRef<SnapshotState[]>([]);
@@ -285,31 +304,35 @@ export function StudioWorkspace({
     [commitChange]
   );
 
-  // Auto-geocode cards on active day (and upgrade offline seed pins once Google Maps finishes loading)
+  // Auto-geocode cards on active day (debounced to avoid keystroke storms; upgrades offline seed pins once Google Maps loads)
   useEffect(() => {
     let cancelled = false;
-    const run = async () => {
-      const updates: Record<string, GeoPoint> = {};
-      for (const card of activeCards) {
-        const sig = `${card.mapQuery || ''}|${card.mapUrl || ''}`;
-        const existing = geoByCardId[card.cardId];
-        const sigMatches = lastGeocodedSigRef.current[card.cardId] === sig;
-        if (existing && sigMatches && !(googleReady && existing.source === 'seed')) continue;
-        lastGeocodedSigRef.current[card.cardId] = sig;
-        const pt = await geocodeCard(card);
-        if (cancelled) return;
-        if (pt) {
-          updates[card.cardId] = pt;
-          setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+    const timer = setTimeout(() => {
+      const run = async () => {
+        const updates: Record<string, GeoPoint> = {};
+        for (const card of activeCards) {
+          const sig = `${card.mapQuery || ''}|${card.mapUrl || ''}`;
+          const existing = geoByCardId[card.cardId];
+          const sigMatches = lastGeocodedSigRef.current[card.cardId] === sig;
+          if (sigMatches && !(googleReady && existing?.source === 'seed')) continue;
+          lastGeocodedSigRef.current[card.cardId] = sig;
+          const pt = await geocodeCard(card);
+          if (cancelled) return;
+          if (pt) {
+            updates[card.cardId] = pt;
+            setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+          }
         }
-      }
-      if (!cancelled && Object.keys(updates).length > 0 && focusTrigger === 0) {
-        setFocusTrigger((v) => v + 1);
-      }
-    };
-    void run();
+        if (!cancelled && Object.keys(updates).length > 0 && !fittedDaysRef.current.has(activeDayKey)) {
+          fittedDaysRef.current.add(activeDayKey);
+          setFocusTrigger((v) => v + 1);
+        }
+      };
+      void run();
+    }, 450);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [activeDayKey, googleReady, activeCards.map((c) => `${c.cardId}:${c.mapQuery || ''}:${c.mapUrl || ''}`).join('|')]);
 
@@ -540,9 +563,14 @@ export function StudioWorkspace({
   const handleSave = useCallback(
     async (publish: boolean) => {
       if (session.mode === 'local') {
+        if (localPersistTimerRef.current) {
+          clearTimeout(localPersistTimerRef.current);
+          localPersistTimerRef.current = null;
+        }
+        pendingLocalRecordRef.current = null;
         onRecordUpdated({
-          trip,
-          planning,
+          trip: tripRef.current,
+          planning: planningRef.current,
           version: 'local',
           source: 'local',
           published,
@@ -552,6 +580,8 @@ export function StudioWorkspace({
         onNotify(publish ? 'ローカルモードではJSON書き出しをご利用ください。' : 'ブラウザに保存しました。', 'success');
         return;
       }
+      if (savingRef.current) return;
+      savingRef.current = true;
       setSaving(true);
       const seqAtStart = editSeqRef.current;
       const tripSnapshot = tripRef.current;
@@ -567,6 +597,7 @@ export function StudioWorkspace({
           adminEmail: session.email,
           adminName: session.name,
         });
+        if (!isMountedRef.current) return;
         setVersion(res.version);
         if (editSeqRef.current === seqAtStart) {
           tripRef.current = res.trip;
@@ -593,9 +624,12 @@ export function StudioWorkspace({
           'success'
         );
       } catch (err) {
-        onNotify(`${publish ? '公開' : '保存'}できませんでした: ${(err as Error).message}`, 'error');
+        if (isMountedRef.current) {
+          onNotify(`${publish ? '公開' : '保存'}できませんでした: ${(err as Error).message}`, 'error');
+        }
       } finally {
-        setSaving(false);
+        savingRef.current = false;
+        if (isMountedRef.current) setSaving(false);
       }
     },
     [session, version, published, onRecordUpdated, onNotify]
@@ -603,6 +637,12 @@ export function StudioWorkspace({
 
   const handleUndo = useCallback(() => {
     if (!undoStackRef.current.length) return;
+    if (localPersistTimerRef.current) {
+      clearTimeout(localPersistTimerRef.current);
+      localPersistTimerRef.current = null;
+    }
+    pendingLocalRecordRef.current = null;
+    lastUndoPushAtRef.current = 0;
     const last = undoStackRef.current[undoStackRef.current.length - 1];
     undoStackRef.current = undoStackRef.current.slice(0, -1);
     redoStackRef.current = [...redoStackRef.current, { trip: tripRef.current, planning: planningRef.current }];
@@ -628,6 +668,12 @@ export function StudioWorkspace({
 
   const handleRedo = useCallback(() => {
     if (!redoStackRef.current.length) return;
+    if (localPersistTimerRef.current) {
+      clearTimeout(localPersistTimerRef.current);
+      localPersistTimerRef.current = null;
+    }
+    pendingLocalRecordRef.current = null;
+    lastUndoPushAtRef.current = 0;
     const last = redoStackRef.current[redoStackRef.current.length - 1];
     redoStackRef.current = redoStackRef.current.slice(0, -1);
     undoStackRef.current = [...undoStackRef.current, { trip: tripRef.current, planning: planningRef.current }];
@@ -673,6 +719,7 @@ export function StudioWorkspace({
         if (e.defaultPrevented) return;
         setSelectedCardId(null);
         setAddMode(false);
+        setOpenRoutePickerCardId(null);
         setPreviewRoute(null);
         handleClearSearchPins();
       }
@@ -776,6 +823,7 @@ export function StudioWorkspace({
     const targetDayKey = activeDayKeyRef.current;
     setAddMode(false);
     const info = await reverseGeocode(lat, lng);
+    if (!isMountedRef.current) return;
     const { card, inferredTransit } = buildAddedCard(
       {
         title: info.name,
@@ -817,6 +865,7 @@ export function StudioWorkspace({
     setGeocodingCardId(card.cardId);
     try {
       const pt = await geocodeCard({ ...card, mapUrl: card.mapUrl }, { forceRefresh: true });
+      if (!isMountedRef.current) return;
       if (pt) {
         const canonicalUrl = buildCanonicalGoogleMapsUrl(pt.lat, pt.lng);
         lastGeocodedSigRef.current[card.cardId] = `${card.mapQuery || ''}|${canonicalUrl}`;
@@ -827,13 +876,14 @@ export function StudioWorkspace({
         onNotify('位置を特定できませんでした。住所や施設名を入力してください。', 'info');
       }
     } finally {
-      setGeocodingCardId(null);
+      if (isMountedRef.current) setGeocodingCardId(null);
     }
   };
 
   const handleRestoreHistory = (entry: PublishHistoryEntry) => {
     try {
       const restoredTrip = migrateTripToV2(JSON.parse(entry.payloadJson), trip.tripId);
+      fittedDaysRef.current.clear();
       commitChange(restoredTrip, planning);
       setSelectedCardId(null);
       setFocusTrigger((v) => v + 1);
@@ -937,6 +987,7 @@ export function StudioWorkspace({
               !detail.website && !detail.phone && detail.placeId
                 ? (await fetchGooglePlaceDetails(detail.placeId)) || detail
                 : detail;
+            if (!isMountedRef.current) return;
             handleAddSpotFromPlace(enriched);
             handleClearSearchPins();
           })();
@@ -947,11 +998,13 @@ export function StudioWorkspace({
               !detail.website && !detail.phone && detail.placeId
                 ? (await fetchGooglePlaceDetails(detail.placeId)) || detail
                 : detail;
+            if (!isMountedRef.current) return;
             handleAddCandidateFromPlace(enriched);
           })();
         }}
         onGoogleReadyChange={setGoogleReady}
         onViewportChange={setViewport}
+        onUpdateStudioPrefs={onUpdateStudioPrefs}
         focusTrigger={focusTrigger}
         dirty={dirty}
       />
@@ -965,6 +1018,8 @@ export function StudioWorkspace({
         geoByCardId={geoByCardId}
         googleReady={googleReady}
         routeLegsByToCardId={routeLegsByToCardId}
+        openRoutePickerCardId={openRoutePickerCardId}
+        onChangeOpenRoutePickerCardId={setOpenRoutePickerCardId}
         onPreviewRoute={setPreviewRoute}
         suggestions={suggestions}
         published={published}

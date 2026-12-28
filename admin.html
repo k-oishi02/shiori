@@ -357,7 +357,7 @@
                 </select></label>
                 <label class="span-2">想定滞在時間（分）
                     <div class="duration-input-group">
-                        <input id="candidate-duration" type="number" min="0" max="1440" step="5" value="60" placeholder="60">
+                        <input id="candidate-duration" type="number" min="1" max="1440" step="5" value="60" placeholder="60">
                         <div class="quick-duration-buttons">
                             <button type="button" class="button compact ghost" data-set-duration="15">15分</button>
                             <button type="button" class="button compact ghost" data-set-duration="30">30分</button>
@@ -406,8 +406,8 @@
                 <label>滞在時間（分）<input id="adopt-duration-minutes" type="number" min="1" max="1440" value="60" required></label>
                 <label class="span-2">終了時刻（自動計算）<input id="adopt-end-time" type="time" readonly></label>
                 <label class="span-2">
-                    <span class="label-with-counter"><span>しおりに載せるひとこと説明（必須）</span><small data-adopt-desc-count>0 / 75文字</small></span>
-                    <textarea id="adopt-card-desc" rows="3" maxlength="75" required placeholder="参加者のしおりに表示する説明文（75文字以内）"></textarea>
+                    <span class="label-with-counter"><span>しおりに載せるひとこと説明（必須）</span><small data-adopt-desc-count>0 / 240文字</small></span>
+                    <textarea id="adopt-card-desc" rows="3" maxlength="240" required placeholder="参加者のしおりに表示する説明文（240文字以内）"></textarea>
                 </label>
             </div>
             <div id="adopt-preview" class="adopt-preview-box" role="status" aria-live="polite"></div>
@@ -455,8 +455,8 @@
                     </div>
                     <label class="span-2">スポット・予定のタイトル（必須）<input id="card-title" maxlength="120" required placeholder="例: 長瀞ラインくだり"></label>
                     <label class="span-2">
-                        <span class="label-with-counter"><span>ひとこと説明（必須・75文字以内）</span><small data-desc-count>0 / 75文字</small></span>
-                        <textarea id="card-desc" rows="2" maxlength="75" required placeholder="見どころやメモを簡潔に入力（最大75文字）"></textarea>
+                        <span class="label-with-counter"><span>ひとこと説明（必須・240文字以内）</span><small data-desc-count>0 / 240文字</small></span>
+                        <textarea id="card-desc" rows="2" maxlength="240" required placeholder="見どころやメモを簡潔に入力（最大240文字）"></textarea>
                     </label>
                     <label class="span-2">場所名・住所（Googleマップ検索用）<input id="card-map-query" maxlength="300" placeholder="例: 長瀞ラインくだり 本部 / 空欄ならMAPボタン非表示"></label>
                     <div class="v2-checks span-2 card-core-checks">

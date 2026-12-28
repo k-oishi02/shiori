@@ -35,7 +35,7 @@
   .now-kicker {
       display: block;
       color: #a1a1a1;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.61rem;
       font-weight: 900;
       letter-spacing: 1.7px;
@@ -44,7 +44,7 @@
   .now-head h2 {
       margin: 2px 0 0;
       color: #fff;
-      font-family: var(--font-bebas);
+      font-family: var(--sh-font);
       font-size: 1.8rem;
       line-height: 1;
       letter-spacing: 1.5px;
@@ -54,7 +54,7 @@
       padding: 3px 8px;
       border: 1px solid #f2f0ea;
       color: #f2f0ea;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.62rem;
       font-weight: 900;
       letter-spacing: 1px;
@@ -71,7 +71,7 @@
 
   .now-day {
       color: #f2f0ea;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.68rem;
       font-weight: 900;
       letter-spacing: 1.2px;
@@ -90,7 +90,7 @@
       justify-content: space-between;
       gap: 12px;
       color: #bdbdbd;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.76rem;
       font-weight: 700;
   }
@@ -114,7 +114,7 @@
       min-height: 44px;
       border: 1px solid #fff;
       border-radius: 999px;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.7rem;
       font-weight: 900;
       letter-spacing: 1px;
@@ -151,7 +151,7 @@
       display: block;
       margin-top: 3px;
       color: #fff;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.85rem;
   }
 
@@ -178,7 +178,7 @@
   .checklist-group-title {
       margin-bottom: 7px;
       color: #a1a1a1;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.68rem;
       font-weight: 900;
       letter-spacing: 1.2px;
@@ -220,7 +220,7 @@
       padding: 10px;
       border: 1px solid #3f3f3f;
       color: #ddd;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.68rem;
       font-weight: 800;
   }
@@ -268,7 +268,7 @@
       padding: 3px 7px;
       border: 1px solid #ffbf47;
       color: #ffbf47;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.56rem;
       font-weight: 900;
       letter-spacing: 0.8px;
@@ -310,7 +310,7 @@
       flex-direction: column;
       gap: 4px;
       color: #a1a1a1;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.66rem;
       font-weight: 700;
   }
@@ -369,7 +369,7 @@
   .expense-summary span {
       display: block;
       color: #858585;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 0.61rem;
       font-weight: 900;
       letter-spacing: 1px;
@@ -379,7 +379,7 @@
       display: block;
       margin-top: 2px;
       color: #fff;
-      font-family: var(--font-mont);
+      font-family: var(--sh-font);
       font-size: 1rem;
   }
 

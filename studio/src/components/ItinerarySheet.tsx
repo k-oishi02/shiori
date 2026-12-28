@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -57,6 +57,8 @@ interface ItinerarySheetProps {
   geoByCardId: Record<string, GeoPoint>;
   googleReady: boolean;
   routeLegsByToCardId: Record<string, RouteLegResult>;
+  openRoutePickerCardId: string | null;
+  onChangeOpenRoutePickerCardId: (cardId: string | null) => void;
   onPreviewRoute?: (preview: RoutePreviewPayload | null) => void;
   suggestions: RoomSuggestion[];
   published: boolean;
@@ -253,6 +255,8 @@ export function ItinerarySheet({
   geoByCardId,
   googleReady,
   routeLegsByToCardId,
+  openRoutePickerCardId,
+  onChangeOpenRoutePickerCardId,
   onPreviewRoute,
   suggestions,
   published,
@@ -287,7 +291,6 @@ export function ItinerarySheet({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newCandidateTitle, setNewCandidateTitle] = useState('');
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
-  const [openRoutePickerCardId, setOpenRoutePickerCardId] = useState<string | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -305,6 +308,13 @@ export function ItinerarySheet({
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   })();
   const activeCards = trip.days[activeDayKey] || [];
+  useEffect(() => {
+    if (!openRoutePickerCardId) return;
+    if (tab !== 'timeline' || !activeCards.some((c) => c.cardId === openRoutePickerCardId)) {
+      onChangeOpenRoutePickerCardId(null);
+      onPreviewRoute?.(null);
+    }
+  }, [tab, activeDayKey, activeCards, openRoutePickerCardId, onChangeOpenRoutePickerCardId, onPreviewRoute]);
   const draftCandidates = (planning.candidates || []).filter((c) => c.status !== 'assigned');
   const openSuggestions = suggestions.filter((s) => s.status === 'open');
   const hasComputedLegs = Object.keys(routeLegsByToCardId).length > 0;
@@ -319,7 +329,7 @@ export function ItinerarySheet({
   };
 
   return (
-    <aside className="glass-panel fixed top-4 bottom-4 left-4 z-20 flex w-[calc(100vw-2rem)] max-w-[372px] flex-col overflow-hidden rounded-[24px]">
+    <aside className="glass-panel fixed top-[72px] bottom-4 left-4 z-20 flex w-[calc(100vw-2rem)] max-w-[372px] flex-col overflow-hidden rounded-[24px] sm:top-4">
       {/* Soft Pastel Cover Header */}
       <div
         className="relative shrink-0 p-4 border-b"
@@ -541,7 +551,7 @@ export function ItinerarySheet({
                         computedLeg={routeLegsByToCardId[card.cardId]}
                         pickerOpen={openRoutePickerCardId === card.cardId}
                         onTogglePicker={(open) =>
-                          setOpenRoutePickerCardId(open ? card.cardId : null)
+                          onChangeOpenRoutePickerCardId(open ? card.cardId : null)
                         }
                         onPreviewRoute={onPreviewRoute}
                         onSelect={() => onSelectCard(card.cardId)}

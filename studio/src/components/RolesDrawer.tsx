@@ -67,6 +67,7 @@ export function RolesDrawer({ open, session, onClose, onNotify }: RolesDrawerPro
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     try {
       if (addMode === 'email') {

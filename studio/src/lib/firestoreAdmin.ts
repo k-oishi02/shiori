@@ -861,8 +861,8 @@ export async function pushDistributionToEmails(params: {
     tx.update(distRef, { sharedEmails, updatedAt: serverTimestamp() });
   });
 
-  // Best-effort mirror to strict verified-email collection `userEmailInboxes/{email}`
-  // (silently ignored until firestore.rules is deployed)
+  // Deliver to strict verified-email collection `userEmailInboxes/{email}` (required for non-admin Google participants)
+  const failedDeliveries: string[] = [];
   for (const t of targets) {
     try {
       const strictRef = doc(db, 'userEmailInboxes', t.email);
@@ -886,8 +886,13 @@ export async function pushDistributionToEmails(params: {
         { merge: true }
       );
     } catch {
-      // Optional strict collection until firestore.rules is deployed
+      failedDeliveries.push(t.email);
     }
+  }
+  if (failedDeliveries.length > 0) {
+    throw new Error(
+      `一部の受信箱への配信に失敗しました (${failedDeliveries.length}/${targets.length}件: ${failedDeliveries.slice(0, 3).join(', ')})`
+    );
   }
 
   return targets.length;
@@ -1224,7 +1229,7 @@ export async function inviteAdminByEmail(params: {
   const email = normalizeEmail(params.email);
   if (!isValidEmail(email)) throw new Error('有効なGmailアドレスを入力してください。');
   const emailHash = await computeAdminInviteDocId(email);
-  const name = params.name.trim() || email.split('@')[0];
+  const name = (params.name.trim() || email.split('@')[0]).slice(0, 80);
   const nowIso = new Date().toISOString();
 
   const batch = writeBatch(db);
@@ -1275,10 +1280,15 @@ export async function inviteAdminByEmail(params: {
 }
 
 export async function revokeAdminInvite(emailHash: string): Promise<void> {
+  const inviteRef = doc(db, 'accessGrants', emailHash);
   const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
-  const listSnap = await getDoc(listRef);
+  const [inviteSnap, listSnap] = await Promise.all([getDoc(inviteRef), getDoc(listRef)]);
   const batch = writeBatch(db);
-  batch.set(doc(db, 'accessGrants', emailHash), { status: 'revoked', updatedAt: serverTimestamp() }, { merge: true });
+  let hasWrite = false;
+  if (inviteSnap.exists()) {
+    batch.set(inviteRef, { status: 'revoked', updatedAt: serverTimestamp() }, { merge: true });
+    hasWrite = true;
+  }
   if (listSnap.exists()) {
     const prevItems = (listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
       ? { ...(listSnap.data()?.items as Record<string, unknown>) }
@@ -1290,8 +1300,9 @@ export async function revokeAdminInvite(emailHash: string): Promise<void> {
       items: prevItems,
       updatedAt: serverTimestamp(),
     });
+    hasWrite = true;
   }
-  await batch.commit();
+  if (hasWrite) await batch.commit();
 }
 
 export async function markAdminInviteAccepted(email: string): Promise<void> {
@@ -1299,18 +1310,24 @@ export async function markAdminInviteAccepted(email: string): Promise<void> {
   if (!isValidEmail(clean)) return;
   try {
     const emailHash = await computeAdminInviteDocId(clean);
+    const inviteRef = doc(db, 'accessGrants', emailHash);
     const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
-    const listSnap = await getDoc(listRef);
+    const [inviteSnap, listSnap] = await Promise.all([getDoc(inviteRef), getDoc(listRef)]);
     const prevItems = (listSnap.exists() && listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
       ? { ...listSnap.data()?.items }
       : {}) as Record<string, Record<string, unknown>>;
     const batch = writeBatch(db);
-    batch.set(doc(db, 'accessGrants', emailHash), { status: 'accepted', updatedAt: serverTimestamp() }, { merge: true });
+    let hasWrite = false;
+    if (inviteSnap.exists()) {
+      batch.set(inviteRef, { status: 'accepted', updatedAt: serverTimestamp() }, { merge: true });
+      hasWrite = true;
+    }
     if (prevItems[emailHash]) {
       prevItems[emailHash] = { ...prevItems[emailHash], status: 'accepted' };
       batch.set(listRef, { items: prevItems, updatedAt: serverTimestamp() }, { merge: true });
+      hasWrite = true;
     }
-    await batch.commit();
+    if (hasWrite) await batch.commit();
   } catch {
     // Best-effort invite state cleanup
   }
@@ -1361,11 +1378,12 @@ export async function saveAdminRole(role: {
 }): Promise<void> {
   const cleanUid = role.uid.trim();
   if (!cleanUid) throw new Error('UIDを入力してください。');
+  const cleanEmail = role.email ? normalizeEmail(role.email) : '';
   await setDoc(
     doc(db, 'admins', cleanUid),
     {
-      name: role.name.trim() || 'Admin',
-      ...(role.email ? { email: normalizeEmail(role.email) } : {}),
+      name: (role.name.trim() || 'Admin').slice(0, 80),
+      ...(cleanEmail && isValidEmail(cleanEmail) ? { email: cleanEmail } : {}),
       role: role.role,
       active: role.active,
       updatedAt: serverTimestamp(),

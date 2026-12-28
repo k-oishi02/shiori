@@ -289,7 +289,7 @@
     border-color: color-mix(in srgb, var(--sh-accent) 25%, transparent);
   }
   .j-tab-btn.active {
-    color: #ffffff;
+    color: var(--sh-on-accent);
     background: linear-gradient(135deg, var(--sh-accent) 0%, var(--sh-accent-strong, var(--sh-accent)) 100%);
     border-color: color-mix(in srgb, var(--sh-accent) 80%, #ffffff);
     box-shadow: 0 4px 12px color-mix(in srgb, var(--sh-accent) 30%, transparent);
@@ -734,7 +734,7 @@
   .j-btn.primary:hover {
     background: var(--sh-accent-strong);
     border-color: var(--sh-accent-strong);
-    color: #ffffff;
+    color: var(--sh-on-accent);
   }
   .j-btn.app-accent {
     background: var(--sh-surface);
@@ -1487,15 +1487,12 @@
   .welcome-error {
     padding: 9px 12px;
     border-radius: 9px;
-    background: color-mix(in srgb, #d93829 10%, var(--sh-surface));
-    border: 1px solid color-mix(in srgb, #d93829 30%, var(--sh-line));
-    color: #b42318;
+    background: var(--sh-danger-soft);
+    border: 1px solid color-mix(in srgb, var(--sh-danger) 30%, var(--sh-line));
+    color: var(--sh-danger);
     font-size: .75rem;
     font-weight: 600;
     line-height: 1.5;
-  }
-  html[data-trip-theme="dark"] .welcome-error {
-    color: #ffb4ab;
   }
 
   .portal-tab-bar {
@@ -1567,8 +1564,8 @@
     border-radius: 999px;
     background: var(--sh-surface-glass);
     backdrop-filter: blur(6px);
-    border: 1px solid color-mix(in srgb, var(--sh-accent-strong) 20%, transparent);
-    color: var(--sh-accent-strong);
+    border: 1px solid color-mix(in srgb, var(--sh-accent) 24%, transparent);
+    color: var(--sh-accent);
     font: 700 .68rem/1 var(--sh-font);
     letter-spacing: .04em;
   }
@@ -1619,7 +1616,7 @@
 
   /* Desktop Enhancements (>= 601px) */
   @media (min-width: 601px) {
-    .l-container { padding: 0 20px; }
+    .l-container { padding: 0 28px; }
     .j-hero { padding: 22px 0 18px; }
     .j-hero-bebas { font-size: 2.3rem; }
     .j-card:not(.checklist-card):not(.expense-card) {
@@ -1900,38 +1897,6 @@
     100% { transform: translate(80px, 260px) rotate(-280deg); opacity: 0; }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .j-card:not(.checklist-card):not(.expense-card) {
-      opacity: 1;
-      transform: none;
-      transition: none;
-    }
-    .j-hero::before, .j-hero::after, .travel-car-icon {
-      animation: none;
-      display: none;
-    }
-  }
-  @media (max-width: 600px) {
-    .j-card:not(.checklist-card):not(.expense-card) {
-      margin-left: 18px;
-      padding: 15px 16px 14px;
-    }
-    .j-card:not(.checklist-card):not(.expense-card)::before {
-      left: -15px;
-    }
-    .j-card:not(.checklist-card):not(.expense-card)::after {
-      left: -11px;
-    }
-    .journey-strip {
-      margin-bottom: 16px;
-      padding: 10px 12px;
-    }
-    .j-spot-watermark {
-      font-size: 3rem;
-      right: 10px;
-      top: 4px;
-    }
-  }
   /* ==========================================================================
      NOW Card Slim Consolidation & Tap-to-Expand Card Accordion (v3.4)
      ========================================================================== */
@@ -2115,7 +2080,7 @@
     -webkit-line-clamp: unset;
     font-size: .8rem;
     line-height: 1.62;
-    color: var(--sh-text);
+    color: var(--sh-ink);
     margin-bottom: 8px;
   }
   /* 5. Clean Editorial Cards (Zero Image Clutter, Pure Typography) */
@@ -2263,7 +2228,8 @@
   .j-card:not(.checklist-card):not(.expense-card) {
     position: relative;
     margin: 0 0 22px 36px;
-    padding: 20px 22px 18px;
+    padding: 0;
+    overflow: visible;
     border-radius: 18px;
     background: var(--sh-surface-glass-strong);
     backdrop-filter: blur(14px);
@@ -2344,6 +2310,50 @@
     background: var(--sh-accent);
     z-index: 1;
     border-radius: 999px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .j-card:not(.checklist-card):not(.expense-card) {
+      opacity: 1;
+      transform: none;
+      transition: none;
+    }
+    .j-hero::before, .j-hero::after, .travel-car-icon {
+      animation: none;
+      display: none;
+    }
+  }
+  @media (max-width: 600px) {
+    .j-card:not(.checklist-card):not(.expense-card) {
+      margin-left: 18px;
+      padding: 0;
+    }
+    .j-card-summary {
+      padding: 14px 16px 12px;
+    }
+    .j-card-details {
+      padding: 0 16px 14px;
+    }
+    .j-card:not(.checklist-card):not(.expense-card)::before {
+      left: -17px;
+    }
+    .j-card:not(.checklist-card):not(.expense-card)::after {
+      left: -11px;
+    }
+    .v2-travel-hint {
+      margin-left: 18px;
+    }
+    .v2-travel-hint::before {
+      left: -11px;
+    }
+    .journey-strip {
+      margin-bottom: 16px;
+      padding: 10px 12px;
+    }
+    .j-spot-watermark {
+      font-size: 3rem;
+      right: 10px;
+      top: 4px;
+    }
   }
   .travel-car-icon {
     width: 6px;
@@ -2603,7 +2613,7 @@
   .j-btn-row .j-btn.primary {
     border-radius: 9px;
     background: linear-gradient(135deg, var(--sh-accent) 0%, var(--sh-accent-strong) 100%);
-    color: #ffffff;
+    color: var(--sh-on-accent);
     border: 1px solid color-mix(in srgb, var(--sh-accent) 80%, #ffffff);
     box-shadow:
       0 3px 10px color-mix(in srgb, var(--sh-accent) 30%, transparent),
@@ -2657,7 +2667,7 @@
     display: inline;
   }
   .j-btn.primary .j-btn-mark {
-    color: rgba(255, 255, 255, 0.85);
+    color: color-mix(in srgb, var(--sh-on-accent) 85%, transparent);
   }
   .j-btn:not(.primary) .j-btn-mark {
     color: var(--sh-muted);
@@ -2822,7 +2832,7 @@
     border-radius: 10px;
     border: 0;
     background: linear-gradient(135deg, var(--sh-accent) 0%, var(--sh-accent-strong) 100%);
-    color: #ffffff;
+    color: var(--sh-on-accent);
     font-size: .86rem;
     font-weight: 700;
     letter-spacing: 0.04em;
@@ -2892,7 +2902,7 @@
     padding: 0 18px;
     border-radius: 8px;
     background: linear-gradient(135deg, var(--sh-accent) 0%, var(--sh-accent-strong) 100%);
-    color: #ffffff;
+    color: var(--sh-on-accent);
     border: 1px solid color-mix(in srgb, var(--sh-accent) 80%, #ffffff);
     font-weight: 700;
     font-size: 0.82rem;

@@ -33,7 +33,7 @@ if (Test-Path -LiteralPath $pidFile) {
         $serverPid = [int]((Get-Content -LiteralPath $pidFile -Raw).Trim())
         if ($serverPid -gt 0) {
             $cimProc = Get-CimInstance Win32_Process -Filter "ProcessId = $serverPid" -ErrorAction SilentlyContinue
-            if ($cimProc -and ($cimProc.CommandLine -like "*SHIORI_app*" -or $cimProc.CommandLine -like "*serve.py*")) {
+            if ($cimProc -and ($cimProc.CommandLine -like "*SHIORI_app*" -and $cimProc.CommandLine -like "*serve.py*")) {
                 & taskkill /PID $serverPid /T /F 2>$null | Out-Null
             }
         }
@@ -48,7 +48,7 @@ try {
     foreach ($conn in $connections) {
         if ($conn.OwningProcess -gt 0) {
             $cimProc = Get-CimInstance Win32_Process -Filter "ProcessId = $($conn.OwningProcess)" -ErrorAction SilentlyContinue
-            if ($cimProc -and ($cimProc.CommandLine -like "*SHIORI_app*" -or $cimProc.CommandLine -like "*serve.py*")) {
+            if ($cimProc -and ($cimProc.CommandLine -like "*SHIORI_app*" -and $cimProc.CommandLine -like "*serve.py*")) {
                 & taskkill /PID $conn.OwningProcess /T /F 2>$null | Out-Null
             }
         }

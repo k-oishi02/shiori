@@ -178,6 +178,7 @@ export function buildShioriUI(data) {
     tabHeadersHtml += `<button type="button" id="btn-recap" class="j-tab-btn" role="tab" aria-selected="false" aria-controls="tab-recap" onclick="switchTab('tab-recap', this)" aria-label="旅の記録">旅の記録</button>`;
   }
   if (navBar) navBar.innerHTML = tabHeadersHtml;
+  document.querySelectorAll('#tab-talk, #tab-recap, #tab-checklist, #tab-expenses').forEach(p => { p.classList.remove('active'); p.setAttribute('aria-hidden', 'true'); });
 
   const recapPanel = document.getElementById('tab-recap');
   const recapPreview = document.getElementById('recap-preview');
@@ -368,7 +369,7 @@ export function setupDaySwipe(getTripDataFn) {
   let startX = 0, startY = 0, startTime = 0, tracking = false;
 
   surface.addEventListener('touchstart', (event) => {
-    tracking = !event.target.closest('a, button, input, select, textarea, label');
+    tracking = !event.target.closest('a, button, input, select, textarea, label, .route-map-viewport, .journey-strip-track');
     if (!tracking) return;
     startX = event.touches[0].clientX; startY = event.touches[0].clientY; startTime = Date.now();
   }, opt);

@@ -987,10 +987,16 @@ export function TransitLegConnector({
       setPreviewedCandId(null);
       setSearching(false);
       setAiSearching(false);
+      if (pickerOpen) {
+        clearPreview();
+        onTogglePicker(false);
+      }
     }
     if ((index === 0 || !previousCard) && pickerOpen) {
+      clearPreview();
       onTogglePicker(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [legKey, index, previousCard, pickerOpen, onTogglePicker]);
 
   useEffect(() => {
@@ -1082,6 +1088,7 @@ export function TransitLegConnector({
     const seq = ++searchSeqRef.current;
     aiSearchSeqRef.current += 1;
     setEditing(false);
+    setAiSearching(false);
     setAiCandidates([]);
     setAiError(null);
     setPreviewedCandId(null);
@@ -1239,6 +1246,10 @@ export function TransitLegConnector({
             <button
               type="button"
               onClick={() => {
+                searchSeqRef.current += 1;
+                aiSearchSeqRef.current += 1;
+                setSearching(false);
+                setAiSearching(false);
                 clearPreview();
                 onTogglePicker(false);
               }}

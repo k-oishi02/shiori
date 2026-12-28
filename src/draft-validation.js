@@ -440,6 +440,12 @@ export function validateStoredDraftSize(input) {
     return errors;
   }
 
+  if (payloadJson.length > 750000) {
+    errors.push(`payloadJsonが上限（750,000文字）を超えています（${payloadJson.length}文字）。`);
+  }
+  if (planningJson.length > 260000) {
+    errors.push(`planningJsonが上限（260,000文字）を超えています（${planningJson.length}文字）。`);
+  }
   const jsonStr = JSON.stringify({ payloadJson, planningJson });
   const byteLength = new TextEncoder().encode(jsonStr).length;
   if (byteLength > 900000) {

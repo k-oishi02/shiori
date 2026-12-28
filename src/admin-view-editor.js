@@ -2,32 +2,21 @@
  * Admin Editor View Controller (View 02: しおり編集・公開)
  */
 
-import {
-  $, makeElement, showToast, deepClone, text, formatTimestamp,
-  switchEditorTab, updateEditorHeaderMeta, renderDayQuickTabs, buildEditorCardRow, syncCardDialogSections, syncAtmosphereSwatches, syncLivePhonePreview, runQuickCardAction
-} from './admin-ui.js';
-import {
-  migrateTripToV2, cleanCard, parseCardLinks, formatCardLinks, analyzeTrip, validateTripInput
-} from './trip-v2-index.js';
+import { $, makeElement, showToast, deepClone, text, formatTimestamp, switchEditorTab, updateEditorHeaderMeta, renderDayQuickTabs, buildEditorCardRow, syncCardDialogSections, syncAtmosphereSwatches, syncLivePhonePreview, runQuickCardAction } from './admin-ui.js';
+import { migrateTripToV2, cleanCard, parseCardLinks, formatCardLinks, analyzeTrip, validateTripInput } from './trip-v2-index.js';
 import { validateMapFields } from './map-links.js';
 import { reconcileAssignments, unassignCandidate } from './admin-candidate-state.js';
 import { blankPlanning, blankTrip, normalizeTrip } from './admin-trip-service.js';
 import { getDocs, collection } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 
-export function syncEditorInputs(store) {
-  if (!store.getState().activeTrip) return;
-  readTripBasics(store); readTripPlanning(store); readDaySettings(store);
-}
-
+export function syncEditorInputs(store) { if (store.getState().activeTrip) { readTripBasics(store); readTripPlanning(store); readDaySettings(store); } }
 export function hasUnsavedChanges(store, session) {
   if (!store.getState().activeTrip) return false;
   syncEditorInputs(store);
   return store.getState().dirtyDialogs.size > 0 || session.isDirty(store.getState().activeTrip, store.getState().activePlanning);
 }
-
 export function updateSaveStatus(store, session) {
-  const s = $('editor-save-status');
-  const b = store.getState().tripWriteBusy;
+  const s = $('editor-save-status'); const b = store.getState().tripWriteBusy;
   if (s) {
     const dirty = !b && hasUnsavedChanges(store, session);
     s.textContent = b ? '⏳ 保存中…' : dirty ? '● 未保存の変更あり' : '✓ 保存済み';
@@ -95,14 +84,11 @@ export function readTripPlanning(store) {
 }
 
 export function readDaySettings(store) {
-  const trip = store.getState().activeTrip;
-  const dayKey = store.getState().activeDayKey;
+  const trip = store.getState().activeTrip; const dayKey = store.getState().activeDayKey;
   if (!trip || !dayKey) return;
   trip.daySettings ||= {};
-  const departureTime = $('editor-day-departure').value;
-  const note = $('editor-day-note').value.trim();
-  if (departureTime || note) trip.daySettings[dayKey] = { departureTime, note };
-  else delete trip.daySettings[dayKey];
+  const departureTime = $('editor-day-departure').value; const note = $('editor-day-note').value.trim();
+  if (departureTime || note) trip.daySettings[dayKey] = { departureTime, note }; else delete trip.daySettings[dayKey];
 }
 
 export function renderEditor(store, session, callbacks = {}) {
@@ -183,14 +169,16 @@ export function addPresetLink(presetKey) {
 }
 
 export function cardFieldMap() {
+  const travelRaw = $('card-travel-minutes').value.trim(); const bufferRaw = $('card-arrival-buffer').value.trim();
   return {
-    time: $('card-time').value.trim(), badge: $('card-badge').value.trim(), title: $('card-title').value.trim(),
-    desc: $('card-desc').value.trim(), mapQuery: $('card-map-query').value.trim(), mapUrl: $('card-map-url').value.trim(), routeHint: $('card-route-hint')?.value.trim() || '', waypoints: $('card-waypoints')?.value.trim() || '',
+    time: $('card-time').value.trim(), badge: $('card-badge').value.trim(), title: $('card-title').value.trim(), desc: $('card-desc').value.trim(),
+    mapQuery: $('card-map-query').value.trim(), mapUrl: $('card-map-url').value.trim(), routeHint: $('card-route-hint')?.value.trim() || '', waypoints: $('card-waypoints')?.value.trim() || '',
     official: $('card-official').value.trim(), officialLabel: $('card-official-label').value.trim(), tabelog: $('card-tabelog').value.trim(),
     jalan: $('card-jalan').value.trim(), asoview: $('card-asoview')?.value.trim() || '', image: $('card-image').value.trim(), links: parseCardLinks($('card-links').value),
-    timeLocked: $('card-time-locked').checked, expenseShortcut: $('card-expense').checked, travelMinutesFromPrevious: Number($('card-travel-minutes').value),
+    timeLocked: $('card-time-locked').checked, expenseShortcut: $('card-expense').checked,
+    ...(travelRaw === '' ? { travelMinutesFromPrevious: undefined } : { travelMinutesFromPrevious: Number(travelRaw) }),
     notifyBeforeMinutes: $('card-notify').value.split(',').filter(v => v.trim() !== '').map(v => Number(v.trim())),
-    constraints: { opensAt: $('card-opens-at').value, closesAt: $('card-closes-at').value, reservationAt: $('card-reservation-at').value, lastEntryAt: $('card-last-entry-at').value, departureBy: $('card-departure-by').value, arrivalBufferMinutes: Number($('card-arrival-buffer').value) },
+    constraints: { opensAt: $('card-opens-at').value, closesAt: $('card-closes-at').value, reservationAt: $('card-reservation-at').value, lastEntryAt: $('card-last-entry-at').value, departureBy: $('card-departure-by').value, ...(bufferRaw === '' ? {} : { arrivalBufferMinutes: Number(bufferRaw) }) },
     reservation: { number: $('card-reservation-number').value.trim(), name: $('card-reservation-name').value.trim(), phone: $('card-reservation-phone').value.trim(), deadline: $('card-reservation-deadline').value.trim(), url: $('card-reservation-url').value.trim(), note: $('card-reservation-note').value.trim() }
   };
 }
@@ -200,13 +188,17 @@ export function openCardDialog(store, index = -1) {
   const card = index >= 0 ? cards[index] : {};
   $('card-index').value = String(index);
   $('card-dialog-title').textContent = index >= 0 ? '予定カードを編集' : '予定カードを追加';
+  if ($('card-smart-text')) $('card-smart-text').value = '';
+  if ($('card-smart-image')) $('card-smart-image').value = '';
+  if ($('card-smart-status')) $('card-smart-status').textContent = '';
+  if ($('card-smart-import')) $('card-smart-import').open = false;
   ['time', 'badge', 'title', 'desc', 'mapQuery', 'mapUrl', 'routeHint', 'waypoints', 'official', 'officialLabel', 'tabelog', 'jalan', 'asoview', 'image'].forEach(k => { const el = $(`card-${k.replace(/([A-Z])/g, '-$1').toLowerCase()}`); if (el) el.value = text(card[k]); });
   ['opensAt', 'closesAt', 'reservationAt', 'lastEntryAt', 'departureBy'].forEach(k => { $(`card-${k.replace(/([A-Z])/g, '-$1').toLowerCase()}`).value = card.constraints?.[k] || ''; });
   ['number', 'name', 'phone', 'deadline', 'url', 'note'].forEach(k => { $(`card-reservation-${k}`).value = card.reservation?.[k] || ''; });
   $('card-links').value = formatCardLinks(card.links);
   $('card-time-locked').checked = card.timeLocked === true; $('card-expense').checked = card.expenseShortcut === true;
-  $('card-travel-minutes').value = card.travelMinutesFromPrevious || ''; $('card-notify').value = (card.notifyBeforeMinutes || []).join(', ');
-  $('card-arrival-buffer').value = card.constraints?.arrivalBufferMinutes || '';
+  $('card-travel-minutes').value = card.travelMinutesFromPrevious ?? ''; $('card-notify').value = (card.notifyBeforeMinutes || []).join(', ');
+  $('card-arrival-buffer').value = card.constraints?.arrivalBufferMinutes ?? '';
   $('delete-card').hidden = index < 0; $('move-card-up').hidden = index <= 0; $('move-card-down').hidden = index < 0 || index >= cards.length - 1;
   $('open-move-day').hidden = index < 0; $('open-cascade-adjust').hidden = index < 0;
   syncCardDialogSections(card);
@@ -215,24 +207,23 @@ export function openCardDialog(store, index = -1) {
 
 export function saveCard(store, event, callbacks = {}) {
   event.preventDefault();
-  const index = Number($('card-index').value);
-  const dayKey = store.getState().activeDayKey;
-  const cards = store.getState().activeTrip.days[dayKey] || [];
-  const base = index >= 0 ? cards[index] : {};
-  const raw = { ...base, ...cardFieldMap(), cardId: base.cardId || `card-${crypto.randomUUID()}` };
-  const mapErrors = [...validateTripInput({ tripId: store.getState().activeTrip.tripId, title: store.getState().activeTrip.title, days: { [dayKey]: [raw] } }), ...validateMapFields(raw, { allowLegacy: false })];
+  const index = Number($('card-index').value); const state = store.getState(); const dayKey = state.activeDayKey;
+  const cards = state.activeTrip.days[dayKey] || []; const base = index >= 0 ? cards[index] : {};
+  const mapped = cardFieldMap();
+  if (base.reservation?.status) mapped.reservation = { ...mapped.reservation, status: base.reservation.status };
+  const raw = { ...base, ...mapped, cardId: base.cardId || `card-${crypto.randomUUID()}` };
+  const mapErrors = [...validateTripInput({ tripId: state.activeTrip.tripId || 'draft-trip', title: state.activeTrip.title || '下書き', days: { [dayKey]: [raw] } }), ...validateMapFields(raw, { allowLegacy: false })];
   if (mapErrors.length) return showToast(mapErrors.join('\n'), true);
   const next = cleanCard(raw, dayKey, index >= 0 ? index : cards.length);
   if (!next.title || !next.desc) return showToast('タイトルと説明を入力してください。', true);
-  const beforeTime = base.time || '';
-  const afterTime = next.time || '';
+  const beforeTime = base.time || ''; const afterTime = next.time || '';
   if (index >= 0 && base.timeLocked === true && beforeTime !== afterTime) {
     const msg = afterTime ? `「${base.title || 'この予定'}」は固定予定です。時刻を「${beforeTime || '未定'}」から「${afterTime}」へ変更しますか？` : `「${base.title || 'この予定'}」は固定予定です。設定時刻（${beforeTime}）を削除して未定にしますか？`;
     if (!window.confirm(msg)) return;
   }
-  if (index >= 0) cards[index] = next; else cards.push(next);
-  $('card-dialog').close();
-  renderEditorCards(store, callbacks); callbacks.renderTripAudit?.();
+  const nextCards = [...cards]; if (index >= 0) nextCards[index] = next; else nextCards.push(next);
+  store.setState({ activeTrip: { ...state.activeTrip, days: { ...state.activeTrip.days, [dayKey]: nextCards } } });
+  $('card-dialog').close(); renderEditorCards(store, callbacks); callbacks.renderTripAudit?.();
 }
 
 export function deleteCard(store, callbacks = {}) {
@@ -245,13 +236,13 @@ export function deleteCard(store, callbacks = {}) {
   const candidate = target.cardId && state.activePlanning?.candidates?.find(item => item.assignedCardId === target.cardId);
   const result = candidate ? unassignCandidate(state.activeTrip, state.activePlanning, candidate.id) : null;
   if (result && !result.error) {
-    state.activeTrip = result.trip; state.activePlanning = result.planning;
+    store.setState({ activeTrip: result.trip, activePlanning: result.planning, activeCandidateForAdopt: null });
   } else {
-    cards.splice(index, 1);
-    if (cards[index]) delete cards[index].travelMinutesFromPrevious;
-    state.activePlanning = reconcileAssignments(state.activeTrip, state.activePlanning);
+    const nextCards = cards.filter((_, i) => i !== index);
+    if (nextCards[index]) nextCards[index] = { ...nextCards[index], travelMinutesFromPrevious: undefined };
+    const nextTrip = { ...state.activeTrip, days: { ...state.activeTrip.days, [state.activeDayKey]: nextCards } };
+    store.setState({ activeTrip: nextTrip, activePlanning: reconcileAssignments(nextTrip, state.activePlanning), activeCandidateForAdopt: null });
   }
-  state.activeCandidateForAdopt = null;
   $('card-dialog').close();
   callbacks.renderCandidateList?.(); renderEditorCards(store, callbacks); callbacks.renderTripAudit?.();
   if (result?.warnings?.length) showToast(result.warnings.join(' '));
@@ -348,6 +339,7 @@ export async function showPublishHistory(store, db, session, confirmLeave, callb
   content.textContent = '公開履歴を読み込んでいます…'; $('history-dialog').showModal();
   try {
     const snapshot = await getDocs(collection(db, 'tripHistories', state.activeTrip.tripId, 'versions'));
+    if (session.generation !== generation) return;
     const versions = snapshot.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => (b.publishedAt?.toMillis?.() || 0) - (a.publishedAt?.toMillis?.() || 0));
     const list = makeElement('div', 'v2-history-list');
     if (!versions.length) list.append(makeElement('div', 'empty-state', 'まだ公開履歴はありません。次回公開から自動で記録されます。'));
@@ -361,7 +353,8 @@ export async function showPublishHistory(store, db, session, confirmLeave, callb
         try {
           if (session.generation !== generation) return showToast('編集対象が変わっています。履歴を開き直してください。', true);
           if (typeof confirmLeave === 'function' && !confirmLeave()) return;
-          store.setState({ activeTrip: normalizeTrip(JSON.parse(version.payloadJson), store.getState().activeTrip.tripId), activeDayKey: Object.keys(store.getState().activeTrip.days)[0] || 'day1' });
+          const restored = normalizeTrip(JSON.parse(version.payloadJson), store.getState().activeTrip.tripId);
+          store.setState({ activeTrip: restored, activeDayKey: Object.keys(restored.days || {})[0] || 'day1' });
           renderEditor(store, session, callbacks); $('history-dialog').close(); updateSaveStatus(store, session);
           showToast('選択した公開版を下書きへ復元しました。保存・公開するまで本番は変わりません。');
         } catch { showToast('履歴を復元できません。', true); }
@@ -369,7 +362,7 @@ export async function showPublishHistory(store, db, session, confirmLeave, callb
       row.append(copy, restore); list.append(row);
     });
     content.replaceChildren(list);
-  } catch (error) { content.textContent = `履歴を読み込めません: ${error.message}`; }
+  } catch (error) { if (session.generation === generation) content.textContent = `履歴を読み込めません: ${error.message}`; }
 }
 
 export function initEditorView({ store, session, db, callbacks = {} }) {

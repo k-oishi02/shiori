@@ -162,16 +162,16 @@ export function MagazineHome({
 
       {/* Sticky Editorial Glass Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/82 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-3.5">
-          <div className="flex min-w-0 shrink-0 items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#6e7be2] text-white shadow-[0_6px_18px_rgba(110,123,226,0.28)]">
-              <Sparkles className="h-5 w-5" />
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-6 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#6e7be2] text-white shadow-[0_6px_18px_rgba(110,123,226,0.28)] sm:h-10 sm:w-10">
+              <Sparkles className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-extrabold tracking-tight text-slate-900">SHIORI Studio</h1>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <h1 className="truncate text-sm font-extrabold tracking-tight text-slate-900 sm:text-base">SHIORI Studio</h1>
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide ${
+                  className={`hidden shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide sm:inline-block ${
                     session.mode === 'cloud'
                       ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
                       : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
@@ -180,11 +180,11 @@ export function MagazineHome({
                   {session.mode === 'cloud' ? 'CLOUD SYNC' : 'LOCAL / JSON'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500">旅のしおりマガジンラック</p>
+              <p className="truncate text-[11px] text-slate-500 sm:text-xs">旅のしおりマガジンラック</p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-2.5">
+          <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2.5">
             <div className="relative hidden w-52 lg:block xl:w-64">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -337,8 +337,17 @@ export function MagazineHome({
               return (
                 <article
                   key={trip.tripId}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onOpenTrip(trip.tripId)}
-                  className="group flex cursor-pointer flex-col overflow-hidden rounded-[24px] bg-white shadow-[0_8px_28px_rgba(15,23,42,0.06)] ring-1 ring-slate-900/6 transition duration-200 hover:-translate-y-1 hover:shadow-[0_18px_42px_rgba(15,23,42,0.12)]"
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenTrip(trip.tripId);
+                    }
+                  }}
+                  className="group flex cursor-pointer flex-col overflow-hidden rounded-[24px] bg-white shadow-[0_8px_28px_rgba(15,23,42,0.06)] ring-1 ring-slate-900/6 transition duration-200 hover:-translate-y-1 hover:shadow-[0_18px_42px_rgba(15,23,42,0.12)] focus-visible:ring-2 focus-visible:ring-[#6e7be2] focus-visible:outline-none"
                 >
                   {/* Soft Pastel Magazine Cover */}
                   <div

@@ -67,6 +67,15 @@ export function MapSearchBar({
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
   const areaReqIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      areaReqIdRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -74,9 +83,20 @@ export function MapSearchBar({
         setOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && open) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
-  }, []);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -164,29 +184,33 @@ export function MapSearchBar({
   };
 
   const handleSelectSpot = async (place: PlaceSearchResult | GooglePlaceDetail) => {
+    if (pickingId !== null) return;
     setPickingId(place.id);
     try {
       const resolved = await resolvePlace(place);
+      if (!isMountedRef.current) return;
       onAddSpot(resolved);
       setQuery('');
       setResults([]);
       setOpen(false);
       onClearSearchPins();
     } finally {
-      setPickingId(null);
+      if (isMountedRef.current) setPickingId(null);
     }
   };
 
   const handleSelectCandidate = async (place: PlaceSearchResult | GooglePlaceDetail) => {
+    if (pickingId !== null) return;
     setPickingId(place.id);
     try {
       const resolved = await resolvePlace(place);
+      if (!isMountedRef.current) return;
       onAddCandidate(resolved);
       setQuery('');
       setResults([]);
       setOpen(false);
     } finally {
-      setPickingId(null);
+      if (isMountedRef.current) setPickingId(null);
     }
   };
 
@@ -321,7 +345,7 @@ export function MapSearchBar({
                 >
                   <button
                     type="button"
-                    disabled={pickingId === pin.id}
+                    disabled={pickingId !== null}
                     onClick={() => void handleSelectSpot(pin)}
                     className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
@@ -346,7 +370,7 @@ export function MapSearchBar({
                   </button>
                   <button
                     type="button"
-                    disabled={pickingId === pin.id}
+                    disabled={pickingId !== null}
                     onClick={() => void handleSelectCandidate(pin)}
                     className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#f2f0fb] px-2 py-1 text-[10.5px] font-semibold text-[#555078] transition hover:bg-[#e7e3f7]"
                     title="候補メモへ追加"
@@ -356,7 +380,7 @@ export function MapSearchBar({
                   </button>
                   <button
                     type="button"
-                    disabled={pickingId === pin.id}
+                    disabled={pickingId !== null}
                     onClick={() => void handleSelectSpot(pin)}
                     className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#6e7be2] px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-[#5c6ad8]"
                     title="日程へ追加"
@@ -393,7 +417,7 @@ export function MapSearchBar({
               >
                 <button
                   type="button"
-                  disabled={pickingId === place.id}
+                  disabled={pickingId !== null}
                   onClick={() => void handleSelectSpot(place)}
                   className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                 >
@@ -418,7 +442,7 @@ export function MapSearchBar({
                 </button>
                 <button
                   type="button"
-                  disabled={pickingId === place.id}
+                  disabled={pickingId !== null}
                   onClick={() => void handleSelectCandidate(place)}
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#f2f0fb] px-2 py-1 text-[11px] font-semibold text-[#555078] transition hover:bg-[#e7e3f7] disabled:opacity-50"
                   title="候補メモへ追加"
@@ -428,7 +452,7 @@ export function MapSearchBar({
                 </button>
                 <button
                   type="button"
-                  disabled={pickingId === place.id}
+                  disabled={pickingId !== null}
                   onClick={() => void handleSelectSpot(place)}
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#6e7be2] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#5c6ad8] disabled:opacity-50"
                   title="日程へ追加"

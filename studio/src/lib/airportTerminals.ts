@@ -39,7 +39,7 @@ const AIRLINE_LABELS: Record<AirlineCode, string> = {
 function detectAirline(carrier?: string, serviceName?: string): AirlineCode | null {
   const text = `${carrier || ''} ${serviceName || ''}`.trim();
   if (!text) return null;
-  if (/ジェットスター|jetstar|\bGK\s*\d*/i.test(text) || /(?:\b|^)GK\d+/i.test(text)) return 'JETSTAR';
+  if (/ジェットスター|jetstar|\bGK\s*\d+/i.test(text) || /^GK$/i.test((carrier || '').trim())) return 'JETSTAR';
   if (/ピーチ|peach|\bMM\s*\d+/i.test(text) || /^MM$/i.test((carrier || '').trim())) return 'PEACH';
   if (/エアドゥ|エア・ドゥ|air\s*do|\bHD\s*\d+/i.test(text) || /^HD$/i.test((carrier || '').trim())) return 'AIRDO';
   if (/スカイマーク|skymark|\bBC\s*\d+/i.test(text) || /^BC$/i.test((carrier || '').trim())) return 'SKYMARK';

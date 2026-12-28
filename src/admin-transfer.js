@@ -395,10 +395,13 @@ export async function extractReceiptWithGemini(options = {}) {
     parts.push({ inlineData: { mimeType: imageMimeType || 'image/jpeg', data: String(imageBase64) } });
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
   try {
     const res = await fetchImpl(GEMINI_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
+      ...(controller ? { signal: controller.signal } : {}),
       body: JSON.stringify({
         contents: [{ parts }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
@@ -415,6 +418,8 @@ export async function extractReceiptWithGemini(options = {}) {
     return { data: { amount, category, note }, source: 'gemini' };
   } catch {
     return { data: fallback, source: 'local' };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -482,7 +487,10 @@ export function applyQuickCardAction(trip, dayKey, index, action) {
 
   if (action === 'duplicate') {
     const clone = typeof structuredClone === 'function' ? structuredClone(card) : JSON.parse(JSON.stringify(card));
-    clone.cardId = `${String(card.cardId || 'card').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80)}-copy-${Date.now().toString(36)}`;
+    const randId = typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    clone.cardId = `card-${randId}`;
     clone.title = `${String(card.title || '予定')}（コピー）`.slice(0, 120);
     cards.splice(index + 1, 0, clone);
     return { cards, message: '予定カードを複製しました。' };

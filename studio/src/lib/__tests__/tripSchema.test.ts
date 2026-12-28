@@ -295,4 +295,32 @@ describe('tripSchema', () => {
       { label: 'クレジットカード', checked: false },
     ]);
   });
+
+  it('rejects non-Google-Maps mapUrl and strips URLs passed into mapQuery', () => {
+    const cleaned = cleanCard({
+      title: '横浜赤レンガ倉庫',
+      mapUrl: 'https://evil.example.com/phish',
+      mapQuery: 'https://evil.example.com/redirect',
+    });
+    expect(cleaned.mapUrl).toBeUndefined();
+    expect(cleaned.mapQuery).toBeUndefined();
+
+    const trip = createBlankTrip({
+      title: 'マップ検証旅',
+      startDate: '2026-12-19',
+      endDate: '2026-12-19',
+      atmosphere: 'classic',
+    });
+    trip.days.day1 = [
+      {
+        cardId: 'card-map-bad-1',
+        title: '不正URL',
+        mapUrl: 'https://evil.example.com/not-maps',
+        mapQuery: 'https://evil.example.com/query-url',
+      },
+    ];
+    const errors = validateTripDraft(trip, blankPlanning());
+    expect(errors.some((e) => e.includes('mapUrl') || e.includes('Googleマップ'))).toBe(true);
+    expect(errors.some((e) => e.includes('mapQuery') || e.includes('地図検索'))).toBe(true);
+  });
 });

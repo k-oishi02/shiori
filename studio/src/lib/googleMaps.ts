@@ -178,6 +178,7 @@ export function loadGoogleMapsApi(apiKey: string): Promise<typeof google> {
     loadPromise = null;
     loadedKey = '';
     document.getElementById('shiori-google-maps-sdk')?.remove();
+    (window as unknown as { google?: typeof google }).google = undefined;
     authFailureListeners.forEach((fn) => fn());
   };
 
@@ -189,10 +190,9 @@ export function loadGoogleMapsApi(apiKey: string): Promise<typeof google> {
     return loadPromise;
   }
 
-  // Remove old script tag if switching keys
-  const existing = document.getElementById('shiori-google-maps-sdk');
-  if (existing && loadedKey !== cleanKey) {
-    existing.remove();
+  // Clear old script tag & global SDK if switching keys (even if script was removed after gm_authFailure)
+  if (loadedKey !== cleanKey) {
+    document.getElementById('shiori-google-maps-sdk')?.remove();
     (window as unknown as { google?: typeof google }).google = undefined;
     loadPromise = null;
   }

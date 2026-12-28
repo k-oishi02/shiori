@@ -8,11 +8,11 @@ rules_version = '2';
 // Review and verify against the Firebase Emulator Suite before production rollout.
 //
 // Collection: admins/{uid}
-//   - active: bool (required, immutable for non-owners) - whether admin account is enabled
-//   - role: string 'owner' | 'editor' (required, immutable for non-owners)
+//   - active: bool (required, immutable for non-owners; owners cannot self-deactivate) - whether admin account is enabled
+//   - role: string 'owner' | 'editor' (required, immutable for non-owners; owners cannot self-demote)
 //   - name: string (optional, 0..80 chars) - display name
 //   - email: string (optional, valid email, <= 254 chars) - admin email (PII)
-//   - studioPrefs: map (optional, keys: googleMapsApiKey, mapStyle, updatedAt)
+//   - studioPrefs: map (optional, legacy; active admin may update or delete own studioPrefs; keys: googleMapsApiKey, mapStyle, updatedAt)
 //       - googleMapsApiKey: string (optional, <= 200 chars)
 //       - mapStyle: string 'pale' | 'roadmap' | 'hybrid' (optional)
 //       - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
@@ -313,8 +313,7 @@ service cloud.firestore {
     function isValidAdminStudioPrefsUpdate() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['studioPrefs', 'updatedAt']) &&
         areImmutableFieldsUnchanged(['role', 'active', 'name', 'email', 'updatedBy']) &&
-        'studioPrefs' in request.resource.data &&
-        isValidStudioPrefs(request.resource.data.studioPrefs) &&
+        (!('studioPrefs' in request.resource.data) || isValidStudioPrefs(request.resource.data.studioPrefs)) &&
         isValidOptionalTimestampOrIso(request.resource.data, 'updatedAt') &&
         isValidAdminProfile(request.resource.data);
     }
@@ -716,9 +715,15 @@ service cloud.firestore {
       allow get: if isOwner() || (isSignedIn() && request.auth.uid == uid);
       allow list: if isOwner() || isActiveAdmin();
       allow create: if isOwner() && isValidAdminProfile(request.resource.data);
-      allow update: if (isOwner() && isValidAdminProfile(request.resource.data)) ||
-        (isActiveAdmin() && request.auth.uid == uid && isValidAdminStudioPrefsUpdate());
-      allow delete: if isOwner();
+      allow update: if (
+        isOwner() &&
+        isValidAdminProfile(request.resource.data) &&
+        (
+          !(request.auth.uid == uid && resource.data.role == 'owner') ||
+          (request.resource.data.role == 'owner' && request.resource.data.active == true)
+        )
+      ) || (isActiveAdmin() && request.auth.uid == uid && isValidAdminStudioPrefsUpdate());
+      allow delete: if isOwner() && request.auth.uid != uid;
 
       // Private per-admin settings (e.g. studioPrefs with googleMapsApiKey)
       match /private/{docId} {

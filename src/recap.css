@@ -107,6 +107,20 @@
 
   @media print {
     @page { margin: 14mm; }
+    :root, html[data-trip-theme="dark"] {
+      --sh-bg: #ffffff;
+      --sh-surface: #ffffff;
+      --sh-surface-soft: #f5f7f6;
+      --sh-ink: #1e2725;
+      --sh-muted: #55615e;
+      --sh-line: #d9dfdc;
+      --sh-accent: #356b68;
+      --sh-on-accent: #ffffff;
+      --sh-primary-container: #e3f1ee;
+      --sh-on-primary-container: #123f3b;
+      --sh-tertiary-container: #f8ebdc;
+      --sh-on-tertiary-container: #5a3817;
+    }
     .recap-page { background: white; color: #1e2725; }
     .recap-shell { width: 100%; padding: 0; }
     .recap-toolbar, .recap-nav, .recap-footer-actions, .recap-original { display: none; }

@@ -362,8 +362,19 @@ describe('Draft Validation Suite', () => {
         planningJson: '{}'
       };
       const errors = validateStoredDraftSize(input);
-      assert.equal(errors.length, 1);
-      assert.ok(errors[0].includes('900,000バイト'));
+      assert.ok(errors.some(e => e.includes('900,000バイト')));
+      assert.ok(errors.some(e => e.includes('750,000')));
+    });
+
+    test('rejects payloadJson > 750000 chars and planningJson > 260000 chars even when total < 900KB', () => {
+      assert.ok(
+        validateStoredDraftSize({ payloadJson: 'x'.repeat(750001), planningJson: '{}' })
+          .some(e => e.includes('payloadJson') && e.includes('750,000'))
+      );
+      assert.ok(
+        validateStoredDraftSize({ payloadJson: '{}', planningJson: 'x'.repeat(260001) })
+          .some(e => e.includes('planningJson') && e.includes('260,000'))
+      );
     });
   });
 

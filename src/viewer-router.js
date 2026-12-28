@@ -62,18 +62,21 @@ export function readCachedTripConfig(tripId) {
   try { const cached = JSON.parse(localStorage.getItem(key) || 'null'); return validTripConfig(cached, tripId) ? cached : null; } catch { return null; }
 }
 
+const safeCacheSet = (k, v) => { try { if (typeof localStorage !== 'undefined') localStorage.setItem(k, v); } catch {} };
+
 export function saveTripAccess(tripId, details) {
   const access = readStoredObject(TRIP_ACCESS_KEY);
   const passcode = String(details?.passcode || '').trim().replace(/\s+/g, '').replace(/:/g, '').slice(0, 16);
-  access[tripId] = { ledger: details.ledger, accessId: details.accessId, ...(passcode ? { passcode } : {}), grantId: details.grantId || '' };
-  if (typeof localStorage !== 'undefined') localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(access));
+  access[tripId] = { ledger: details.ledger, accessId: details.accessId, ...(passcode ? { passcode } : {}), grantId: details.grantId || '', updatedAtMs: Date.now() };
+  safeCacheSet(TRIP_ACCESS_KEY, JSON.stringify(access));
 }
 
 export function forgetTripAccess(tripId) {
   if (typeof localStorage === 'undefined') return;
   const access = readStoredObject(TRIP_ACCESS_KEY);
   delete access[tripId];
-  localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(access));
+  safeCacheSet(TRIP_ACCESS_KEY, JSON.stringify(access));
+  if (typeof window !== 'undefined' && typeof window.shioriReadRawOfflineQueue === 'function') window.shioriWriteRawOfflineQueue?.(window.shioriReadRawOfflineQueue().filter(i => i?.tripId !== tripId));
   const prefixes = [`${MANAGED_TRIP_CACHE_PREFIX}${tripId}:`, `shiori-journey-v4:${tripId}`, `shiori-live-itinerary-v1:${tripId}`, `shiori-recap-v4:${tripId}`, `expenses-${tripId}-`, `checklist-${tripId}-`, `shiori-device-owner-v2-${tripId}-`];
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const k = localStorage.key(i) || '';
@@ -97,7 +100,7 @@ export async function fetchTripConfig(tripId) {
     if (typeof window === 'undefined' || typeof window._fetchManagedTripConfig !== 'function') throw new Error('Access service is not ready');
     const managedTrip = await window._fetchManagedTripConfig(tripId, access);
     if (!validTripConfig(managedTrip, tripId)) throw new Error('Invalid managed trip');
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, JSON.stringify(managedTrip));
+    safeCacheSet(key, JSON.stringify(managedTrip));
     return managedTrip;
   } catch (error) {
     if (String(error?.code || '').includes('access/revoked') || String(error?.code || '').includes('access/invalid')) { forgetTripAccess(tripId); throw error; }
@@ -120,7 +123,7 @@ export async function redeemAndStoreAccess(accessId, passcode = '') {
   if (typeof window === 'undefined' || typeof window._redeemAccessId !== 'function') throw Object.assign(new Error('招待確認サービスを準備しています。少し待って再度お試しください。'), { code: 'access/not-ready' });
   const result = await window._redeemAccessId(accessId, passcode);
   saveTripAccess(result.tripId, { ledger: result.ledgerToken, accessId, passcode: result.passcode || passcode, grantId: result.grantId });
-  if (typeof localStorage !== 'undefined') localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${result.tripId}:${result.grantId}`, JSON.stringify(result.trip));
+  safeCacheSet(`${MANAGED_TRIP_CACHE_PREFIX}${result.tripId}:${result.grantId}`, JSON.stringify(result.trip));
   return result;
 }
 
@@ -325,6 +328,7 @@ export function initAppRouter() {
   document.getElementById('welcome-overlay')?.classList.remove('active');
   if (pendingId) return beginAutomaticAccessRegistration(pendingId);
   if (tripId && storedTripAccess(tripId)) {
+    if (typeof window !== 'undefined' && window.currentTripId && window.currentTripId !== tripId) pauseTripRuntime();
     document.getElementById('portal-overlay')?.classList.remove('active');
     const c = document.getElementById('shiori-content'); if (c) c.style.display = 'block';
     if (typeof routerCallbacks.onOpenTrip === 'function') routerCallbacks.onOpenTrip(tripId);

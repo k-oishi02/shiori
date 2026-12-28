@@ -101,8 +101,8 @@ export function refreshAdminDiscussionRooms() {
   if (!adminDiscussionPanel) {
     adminDiscussionPanel = createDiscussionPanel($('admin-discussion'), {
       role: 'admin',
-      getName: () => state.currentUser?.displayName || '管理者',
-      getCandidate: (suggestionId, roomId) => state.activePlanning?.candidates?.find(
+      getName: () => contextStore.getState().currentUser?.displayName || '管理者',
+      getCandidate: (suggestionId, roomId) => contextStore.getState().activePlanning?.candidates?.find(
         c => c.sourceSuggestion?.roomId === roomId && c.sourceSuggestion?.suggestionId === suggestionId
       ),
       onAdminAction: (action, args) => {

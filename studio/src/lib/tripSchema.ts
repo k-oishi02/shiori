@@ -366,10 +366,47 @@ export function shiftTimeRangeToStart(
   return `${formatMinute(start)} - ${formatMinute(end)}`;
 }
 
+export function isGoogleMapsUrl(value: string): boolean {
+  if (!isValidHttpsUrl(value)) return false;
+  try {
+    const u = new URL(value);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname;
+    if (host === 'maps.app.goo.gl') return /^\/[a-zA-Z0-9]+$/.test(path);
+    if (host === 'goo.gl') return /^\/maps\/[a-zA-Z0-9]+$/.test(path);
+    if (
+      host === 'www.google.com' ||
+      host === 'google.com' ||
+      host === 'www.google.co.jp' ||
+      host === 'google.co.jp'
+    ) {
+      return path === '/maps' || path.startsWith('/maps/');
+    }
+    if (host === 'maps.google.com' || host === 'maps.google.co.jp') {
+      return path === '/' || path === '' || path === '/maps' || path.startsWith('/maps/');
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function sanitizeMapQuery(value: unknown): string {
+  const trimmed = str(value, 300);
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return '';
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:|^\/\//.test(trimmed)) return '';
+  return trimmed;
+}
+
 function resolveMapFields(source: Record<string, unknown>): { mapQuery?: string; mapUrl?: string } {
-  const mapQuery = str(source.mapQuery || source.mapLabel || '', 300);
+  const rawQuery = str(source.mapQuery || source.mapLabel || '', 300);
   const rawMapUrl = str(source.mapUrl || source.map || '', 2000);
-  const mapUrl = cleanHttpsUrl(rawMapUrl);
+  const mapUrl = isGoogleMapsUrl(rawMapUrl)
+    ? rawMapUrl
+    : isGoogleMapsUrl(rawQuery)
+      ? rawQuery
+      : '';
+  const mapQuery = sanitizeMapQuery(rawQuery);
   return {
     ...(mapQuery ? { mapQuery } : {}),
     ...(mapUrl ? { mapUrl } : {}),
@@ -734,11 +771,17 @@ export function validateTripDraft(trip: Trip, planning: Planning): string[] {
         if (seenCardIds.has(card.cardId)) errors.push(`${label}: cardId「${card.cardId}」が重複しています。`);
         seenCardIds.add(card.cardId);
       }
-      for (const k of ['official', 'tabelog', 'jalan', 'asoview', 'mapUrl'] as const) {
+      for (const k of ['official', 'tabelog', 'jalan', 'asoview'] as const) {
         const val = card[k];
         if (val && !isValidHttpsUrl(val)) {
           errors.push(`${label}: ${k} は有効な https:// URL で入力してください。`);
         }
+      }
+      if (card.mapUrl && !isGoogleMapsUrl(card.mapUrl)) {
+        errors.push(`${label}: mapUrl は有効な Google Maps URL（https://）で入力してください。`);
+      }
+      if (card.mapQuery && /^[a-zA-Z][a-zA-Z0-9+.-]*:|^\/\//.test(card.mapQuery.trim())) {
+        errors.push(`${label}: 地図検索クエリにはURLではなく施設名・住所を入力してください。`);
       }
       if (card.transit?.bookingUrl && !isValidHttpsUrl(card.transit.bookingUrl)) {
         errors.push(`${label}: 便予約URLは有効な https:// URL で入力してください。`);
@@ -760,11 +803,17 @@ export function validateTripDraft(trip: Trip, planning: Planning): string[] {
     });
   }
   (planning.candidates || []).forEach((cand, ci) => {
-    for (const k of ['official', 'tabelog', 'jalan', 'asoview', 'mapUrl'] as const) {
+    for (const k of ['official', 'tabelog', 'jalan', 'asoview'] as const) {
       const val = cand[k];
       if (val && !isValidHttpsUrl(val)) {
         errors.push(`候補#${ci + 1}: ${k} は有効な https:// URL で入力してください。`);
       }
+    }
+    if (cand.mapUrl && !isGoogleMapsUrl(cand.mapUrl)) {
+      errors.push(`候補#${ci + 1}: mapUrl は有効な Google Maps URL（https://）で入力してください。`);
+    }
+    if (cand.mapQuery && /^[a-zA-Z][a-zA-Z0-9+.-]*:|^\/\//.test(cand.mapQuery.trim())) {
+      errors.push(`候補#${ci + 1}: 地図検索クエリにはURLではなく施設名・住所を入力してください。`);
     }
   });
   try {

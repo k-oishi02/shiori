@@ -29,7 +29,7 @@ export function ToastStack({
           <div
             key={toast.id}
             role="status"
-            className={`pointer-events-auto flex max-w-md items-center gap-2.5 rounded-full border px-4 py-2.5 text-sm font-medium shadow-lg backdrop-blur-xl animate-popover-in ${tone}`}
+            className={`pointer-events-auto flex max-w-[min(28rem,calc(100vw-2rem))] items-center gap-2.5 rounded-full border px-4 py-2.5 text-sm font-medium shadow-lg backdrop-blur-xl animate-popover-in ${tone}`}
           >
             <Icon className="h-4 w-4 shrink-0" />
             <span className="leading-snug">{toast.message}</span>

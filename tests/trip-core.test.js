@@ -80,6 +80,11 @@ describe('Trip Core Suite', () => {
       assert.equal(cleaned.travelMinutesFromPrevious, 15);
     });
 
+    test('preserves travelMinutesFromPrevious when explicitly 0', () => {
+      const cleaned = cleanCard({ cardId: 'card-zero-01', title: '隣接スポット', travelMinutesFromPrevious: 0 }, 'day1', 1);
+      assert.equal(cleaned.travelMinutesFromPrevious, 0);
+    });
+
     test('generates deterministic fallback cardId if missing or malformed', () => {
       const card = {
         title: 'スカイツリー',

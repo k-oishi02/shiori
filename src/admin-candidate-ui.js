@@ -157,7 +157,7 @@ export function saveCandidate(store, event, callbacks = {}) {
   const raw = {
     ...existing, id: candidateId || `cand-${crypto.randomUUID()}`,
     title: $('candidate-title').value.trim(), category: $('candidate-category').value, priority: $('candidate-priority').value,
-    durationMinutes: $('candidate-duration').value.trim() === '' ? NaN : Number($('candidate-duration').value),
+    durationMinutes: $('candidate-duration').value.trim() === '' ? undefined : Number($('candidate-duration').value),
     mapQuery: $('candidate-map-query').value.trim(), mapUrl: $('candidate-map-url').value.trim(),
     official: $('candidate-official').value.trim(), officialLabel: $('candidate-official-label').value.trim(),
     tabelog: $('candidate-tabelog').value.trim(), jalan: $('candidate-jalan').value.trim(), notes: $('candidate-notes').value.trim(),
@@ -336,6 +336,7 @@ export function confirmAdoptCandidate(store, event, callbacks = {}) {
     cardId: `card-${crypto.randomUUID()}`, time: result.time, badge: CATEGORY_BADGES[candidate.category] || 'SPOT',
     title: candidate.title, desc, mapQuery: mapSearchQuery(candidate), mapUrl: resolveMapFields(candidate).mapUrl,
     official: candidate.official, officialLabel: candidate.officialLabel, tabelog: candidate.tabelog, jalan: candidate.jalan,
+    asoview: candidate.asoview, routeHint: candidate.routeHint, waypoints: candidate.waypoints,
     travelMinutesFromPrevious: Number($('adopt-travel-minutes').value) || undefined
   });
   if (result.nextCard) {

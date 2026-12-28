@@ -269,6 +269,10 @@ function setSyncUi(mode, title, message) {
             expenseSubmit.textContent = '立替を登録して共有';
             expenseSubmit.disabled = false;
             expenseSubmit.dataset.syncMode = 'live';
+        } else if (mode === 'error') {
+            expenseSubmit.textContent = '共有停止中（登録できません）';
+            expenseSubmit.disabled = true;
+            expenseSubmit.dataset.syncMode = 'error';
         } else {
             expenseSubmit.textContent = 'この端末に保存（通信復帰後に自動共有）';
             expenseSubmit.disabled = false;
@@ -328,7 +332,7 @@ function cleanExpense(expense) {
         creatorUid: String(expense.creatorUid || '').slice(0, 128),
         splitMode,
         participantIds: splitMode === 'equal' ? [] : participantIds,
-        pendingSync: expense.pendingSync === true
+        pendingSync: expense.pendingSync === true || expense.syncStatus === 'pending' || expense.synced === false
     };
 }
 
@@ -434,12 +438,24 @@ async function flushPendingActions(tripId, ledgerToken) {
 }
 
 export async function flushOfflineExpensesQueue() {
-    if (!syncContext?.expensesCollection || !navigator.onLine) return;
+    const ctx = syncContext;
+    const runId = syncRunId;
+    if (
+        !ctx?.expensesCollection ||
+        !ctx.roomReady ||
+        !ctx.participantsReady ||
+        !ctx.roomVerified ||
+        !ctx.participantsVerified ||
+        !navigator.onLine
+    ) return;
     await drainOfflineExpenseQueue({
-        tripId: syncContext.tripId,
+        tripId: ctx.tripId,
         syncHandler: async (item) => {
+            if (runId !== syncRunId || syncContext !== ctx) return false;
+            if (item?.ledgerToken && item.ledgerToken !== ctx.ledgerToken) return false;
             const expense = expenseForCurrentRoom(item);
-            await setDoc(doc(syncContext.expensesCollection, expense.id), expense);
+            if (!validExpenseForSync(expense)) return false;
+            await setDoc(doc(ctx.expensesCollection, expense.id), expense);
             return true;
         },
         onProgress: ({ remaining }) => {
@@ -450,6 +466,7 @@ export async function flushOfflineExpensesQueue() {
             });
         }
     });
+    if (runId !== syncRunId || syncContext !== ctx) return;
     window.tripStore?.setSlice('syncState', { mode: 'live', status: 'ready', pendingCount: 0 });
     if (typeof window.recalculateExpenses === 'function') window.recalculateExpenses();
 }
@@ -492,12 +509,24 @@ async function createOrJoinRoom(db, uid, roomId, accessId) {
         // Non-members cannot read a room before proving the distribution ID.
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return { roomRef };
-    await withTimeout(updateDoc(roomRef, {
-        [`members.${uid}`]: true,
-        joined: true,
-        joinProof: accessIdHash,
-        updatedAt: serverTimestamp()
-    }), 5000, 'access/timeout');
+    try {
+        await withTimeout(updateDoc(roomRef, {
+            [`members.${uid}`]: true,
+            joined: true,
+            joinProof: accessIdHash,
+            updatedAt: serverTimestamp()
+        }), 5000, 'access/timeout');
+    } catch (joinErr) {
+        if (String(joinErr?.code || '').includes('permission-denied')) {
+            try {
+                const checkSnap = await getDoc(roomRef);
+                if (checkSnap.exists() && checkSnap.data()?.members?.[uid] === true) {
+                    return { roomRef };
+                }
+            } catch {}
+        }
+        throw joinErr;
+    }
     return { roomRef };
 }
 
@@ -744,19 +773,12 @@ export async function initSyncEngine(tripId) {
             window.memberNames = Object.fromEntries(allParticipants.map(person => [person.uid, person.nickname]));
             window.liveTripMembers = optionData;
             window.currentTripMembers = optionData;
-            window.dispatchEvent(new CustomEvent('shiori-members-changed', { detail: optionData }));
 
             const pElem = document.getElementById('hero-participants');
             const displayNames = names.length > 0 ? names : [nickname];
             if (pElem) pElem.textContent = '参加メンバー: ' + displayNames.join('・');
             const participantsWereReady = syncContext.participantsReady;
             syncContext.participantsReady = true;
-            renderLiveSyncState();
-            if (!participantsWereReady && syncContext.roomReady) {
-                flushPendingActions(syncContext.tripId, syncContext.ledgerToken).catch(() => {
-                    setSyncUi('error', '台帳の送信に失敗しました', '通信状態を確認してください。入力内容はこの端末に残っています。');
-                });
-            }
 
             const deviceOwner = document.getElementById('device-owner');
             const expensePayer = document.getElementById('expense-payer');
@@ -778,6 +800,14 @@ export async function initSyncEngine(tripId) {
                     deviceOwner.value = optionIds.has(canonicalSavedOwner) ? canonicalSavedOwner : deviceOwnerId;
                     expensePayer.value = optionIds.has(canonicalSavedPayer) ? canonicalSavedPayer : deviceOwner.value;
                 }
+            }
+
+            window.dispatchEvent(new CustomEvent('shiori-members-changed', { detail: optionData }));
+            renderLiveSyncState();
+            if (!participantsWereReady && syncContext.roomReady) {
+                flushPendingActions(syncContext.tripId, syncContext.ledgerToken).catch(() => {
+                    setSyncUi('error', '台帳の送信に失敗しました', '通信状態を確認してください。入力内容はこの端末に残っています。');
+                });
             }
 
             if (window.recalculateExpenses) window.recalculateExpenses();
@@ -815,11 +845,16 @@ export async function initSyncEngine(tripId) {
             if (currentRunId !== syncRunId || !syncContext) return;
             const roomData = snapshot.data() || {};
             if (snapshot.exists() && roomData.status && roomData.status !== 'active') {
+                syncContext = null;
+                if (unsubscribeExpenses) { unsubscribeExpenses(); unsubscribeExpenses = null; }
+                if (unsubscribeParticipants) { unsubscribeParticipants(); unsubscribeParticipants = null; }
+                if (participantHeartbeat) { window.clearInterval(participantHeartbeat); participantHeartbeat = null; }
                 if (suggestionSyncService) {
                     suggestionSyncService.destroy();
                     suggestionSyncService = null;
                 }
                 window.suggestionSyncService = null;
+                window.dispatchEvent(new CustomEvent('shiori-suggestions-state', { detail: { state: 'revoked' } }));
                 window.expensePayerAliases = {};
                 publishLedgerAccess('', false, 'revoked');
                 setIdentityControlLocked(false);
@@ -1081,12 +1116,14 @@ function buildShelfItemsPayload(accessMap) {
         const passcode = normalizePasscode(entry.passcode || parsed.passcode);
         const ledgerToken = String(entry.ledger || entry.ledgerToken || '').trim();
         if (!/^[a-zA-Z0-9_-]{1,40}$/.test(tripId) || !ACCESS_ID_PATTERN.test(accessId) || !/^[A-Za-z0-9_-]{43}$/.test(ledgerToken)) return;
+        const savedMs = Number(entry.updatedAtMs);
+        const sharedAt = Number.isFinite(savedMs) && savedMs > 0 ? new Date(savedMs).toISOString() : nowIso;
         items[tripId] = {
             tripId,
             accessId: buildAccessSecret(accessId, passcode),
             ledgerToken,
             grantId: String(entry.grantId || ''),
-            sharedAt: nowIso
+            sharedAt
         };
     });
     return items;
@@ -1147,18 +1184,21 @@ async function redeemAndPersistCandidate(candidate, addedSet) {
     if (candidate.grantId && failedInboxGrantIds.has(candidate.grantId)) return;
     const saved = storedAccessForTrip(candidate.tripId);
     const savedParsed = parseAccessSecret(saved?.accessId);
-    if (saved && savedParsed.accessId === candidate.accessId && saved.ledger === candidate.ledgerToken) return;
+    const savedPin = normalizePasscode(saved?.passcode || savedParsed.passcode);
+    const candPin = normalizePasscode(candidate.passcode || '');
+    if (saved && savedParsed.accessId === candidate.accessId && saved.ledger === candidate.ledgerToken && savedPin === candPin) return;
     try {
-        const redeemed = await redeemAccessId(candidate.accessId, candidate.passcode || '');
+        const redeemed = await redeemAccessId(candidate.accessId, candPin);
         const allAccess = readAllStoredTripAccess();
         allAccess[redeemed.tripId] = {
             ledger: redeemed.ledgerToken,
             accessId: candidate.accessId,
             ...(redeemed.passcode ? { passcode: redeemed.passcode } : {}),
-            grantId: redeemed.grantId
+            grantId: redeemed.grantId,
+            updatedAtMs: Date.now()
         };
-        localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(allAccess));
-        localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${redeemed.tripId}:${redeemed.grantId}`, JSON.stringify(redeemed.trip));
+        try { localStorage.setItem(TRIP_ACCESS_KEY, JSON.stringify(allAccess)); } catch {}
+        try { localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${redeemed.tripId}:${redeemed.grantId}`, JSON.stringify(redeemed.trip)); } catch {}
         clearPendingLockedInvite(redeemed.tripId);
         addedSet.add(redeemed.tripId);
     } catch (err) {
@@ -1350,8 +1390,18 @@ export async function syncAccountShelfFromCloud(force = false) {
                         }
                     }
                 }
-                const localMissingInRemote = Object.keys(localAccess).some(id => !remoteItems[id]);
-                if (localMissingInRemote || isAdmin || needsEmailSync) {
+                const localNeedsPush = Object.entries(localAccess).some(([id, localEntry]) => {
+                    const remoteEntry = remoteItems[id];
+                    if (!remoteEntry) return true;
+                    const lp = parseAccessSecret(localEntry?.accessId);
+                    const rp = parseAccessSecret(remoteEntry?.accessId);
+                    const lPin = normalizePasscode(localEntry?.passcode || lp.passcode);
+                    const rPin = normalizePasscode(remoteEntry?.passcode || rp.passcode);
+                    const lLedger = String(localEntry?.ledger || localEntry?.ledgerToken || '');
+                    const rLedger = String(remoteEntry?.ledger || remoteEntry?.ledgerToken || '');
+                    return lp.accessId !== rp.accessId || lLedger !== rLedger || lPin !== rPin;
+                });
+                if (localNeedsPush || isAdmin || needsEmailSync) {
                     await pushLocalShelfToCloud(db, user, isAdmin);
                 }
             } else {
@@ -1563,12 +1613,15 @@ function initAuthSyncLifecycle() {
                     setPortalStatusMessage('Googleログインを完了できませんでした。Safari / Chrome で再度お試しください。');
                 }
             });
+        let authStateSeq = 0;
         onAuthStateChanged(auth, async user => {
+            const seq = ++authStateSeq;
             if (!user) {
                 publishAccountState(null, false);
                 return;
             }
             const isAdmin = !user.isAnonymous ? await checkIsAdminUser(db, user.uid) : false;
+            if (seq !== authStateSeq || auth.currentUser?.uid !== user.uid) return;
             publishAccountState(user, isAdmin);
             if (!user.isAnonymous || localStorage.getItem('user_nickname')) {
                 syncAccountShelfFromCloud(false).catch(() => {});

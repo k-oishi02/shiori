@@ -31,11 +31,11 @@ function buildQuadraticCurve(
   const path: LatLngPoint[] = [];
   for (let i = 0; i <= count; i += 1) {
     if (i === 0) {
-      path.push({ lat: origin.lat, lng: origin.lng });
+      path.push({ lat: clampLat(origin.lat), lng: normalizeLng(origin.lng) });
       continue;
     }
     if (i === count) {
-      path.push({ lat: destination.lat, lng: destination.lng });
+      path.push({ lat: clampLat(destination.lat), lng: normalizeLng(destination.lng) });
       continue;
     }
     const t = i / count;

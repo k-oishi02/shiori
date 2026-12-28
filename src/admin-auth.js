@@ -26,14 +26,14 @@ export async function verifyAdministrator(db, user) {
     ]);
     if (!snapshot.exists() || snapshot.data()?.active !== true) return null;
     const data = snapshot.data();
-    return { ...data, role: data.role === 'editor' ? 'editor' : 'owner' };
+    return { ...data, role: data.role === 'owner' ? 'owner' : 'editor' };
   } finally {
     if (timeoutId) window.clearTimeout(timeoutId);
   }
 }
 
 export async function enterAdmin({ user, profile, store, onEnter }) {
-  const currentRole = profile?.role === 'editor' ? 'editor' : 'owner';
+  const currentRole = profile?.role === 'owner' ? 'owner' : 'editor';
   store.setState({
     currentUser: user,
     currentRole

@@ -264,7 +264,7 @@ export function openPlannerCompareDialog(store, {
 
   $('planner-compare-auto-adjust').hidden = !(isReorder && planResult.canAutoAdjust);
   $('confirm-planner-compare').disabled = errors.length > 0;
-  $('planner-compare-dialog').showModal();
+  if (!$('planner-compare-dialog').open) $('planner-compare-dialog').showModal();
 }
 
 export function confirmPlannerCompare(store, event, callbacks = {}) {

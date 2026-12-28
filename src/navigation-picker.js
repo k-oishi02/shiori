@@ -24,7 +24,7 @@ function coordinatePair(value) {
   if (!source) return null;
   let decoded = source;
   try { decoded = decodeURIComponent(source); } catch (error) { /* Use the original string. */ }
-  const match = decoded.match(/(?:^|[@?=,&/\s])(-?\d{1,2}(?:\.\d+)?)[,\s]+(-?\d{1,3}(?:\.\d+)?)(?:$|[?&#,/\s])/);
+  const match = decoded.match(/(?:^|[@?=,&/\s])(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)(?:$|[?&#,/\s])/);
   if (!match) return null;
   const latitude = Number(match[1]);
   const longitude = Number(match[2]);

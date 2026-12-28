@@ -249,6 +249,15 @@ describe('Admin Console Japanese UX & Progressive Disclosure Architecture', () =
     assert.equal(dup.cards.length, 3);
     assert.notEqual(dup.cards[1].cardId, 'c1');
     assert.ok(dup.cards[1].title.includes('コピー'));
+
+    // Repeated duplication must keep cardId <= 80 chars
+    let currentTrip = { days: { day1: [{ cardId: 'a'.repeat(70), title: '長ID', time: '10:00 - 11:00' }] } };
+    for (let i = 0; i < 5; i++) {
+      const r = applyQuickCardAction(currentTrip, 'day1', 0, 'duplicate');
+      assert.equal(r.error, undefined);
+      assert.ok(r.cards[1].cardId.length <= 80, `cardId exceeded 80 chars: ${r.cards[1].cardId.length}`);
+      currentTrip = { days: { day1: [r.cards[1]] } };
+    }
   });
 
   it('filters trip library entries by search query and publish/archive status', () => {

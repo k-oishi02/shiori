@@ -94,8 +94,21 @@
         const setExpenseControlsDisabled = disabled => {
             document.querySelectorAll('#tab-expenses input, #tab-expenses select, #tab-expenses button, #tab-expenses a').forEach(control => {
                 if (guard?.contains(control)) return;
-                if ('disabled' in control) control.disabled = disabled;
-                control.setAttribute('aria-disabled', String(disabled));
+                if (disabled) {
+                    if ('disabled' in control && !control.disabled) {
+                        control.disabled = true;
+                        control.dataset.privacyLocked = '1';
+                    }
+                    control.setAttribute('aria-disabled', 'true');
+                } else {
+                    if ('disabled' in control && control.dataset.privacyLocked === '1') {
+                        control.disabled = false;
+                        delete control.dataset.privacyLocked;
+                    }
+                    if (!('disabled' in control) || !control.disabled) {
+                        control.setAttribute('aria-disabled', 'false');
+                    }
+                }
             });
         };
 
@@ -707,7 +720,8 @@
         }
         if (payer) {
             const payerIds = [...payer.options].map(option => option.value);
-            const desiredPayer = deviceOwner?.value || fallbackOwner;
+            const currentPayer = payer.value;
+            const desiredPayer = payerIds.includes(currentPayer) ? currentPayer : (deviceOwner?.value || fallbackOwner);
             if (payerIds.includes(desiredPayer)) payer.value = desiredPayer;
             else if (payerIds.length) payer.value = payerIds[0];
         }
@@ -732,6 +746,10 @@
                 const rawAmountStr = String(document.getElementById('expense-amount')?.value || '').replace(/[,，\s￥¥]/g, '');
                 const amount = Number(rawAmountStr);
                 if (!Number.isFinite(amount) || amount <= 0) return;
+                if (amount >= 10000000) {
+                    window.alert('金額は1,000万円未満で入力してください。');
+                    return;
+                }
                 const expenses = safeLoad(EXPENSE_KEY, []);
                 const access = currentLedgerAccess();
                 const members = expenseMembers();

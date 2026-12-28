@@ -1,5 +1,5 @@
 // Admin Distribution View Controller (View 03: メンバーへ共有)
-import { collection, doc, getDoc, getDocs, onSnapshot, runTransaction, serverTimestamp, setDoc, writeBatch, deleteDoc, query, limit } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
+import { collection, doc, getDoc, getDocs, onSnapshot, runTransaction, serverTimestamp, setDoc, updateDoc, deleteField, writeBatch, deleteDoc, query, limit } from 'https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js';
 import { $, makeElement, showToast, setBusy, copyText, formatTimestamp, formatAccessId, randomToken, randomAccessId, sha256, text } from './admin-ui.js';
 import { cleanupRoomSuggestionsAndComments, KNOWN_MEMBERS_DOC_ID, collectKnownParticipants, syncKnownParticipantsDirectory, pushDistributionToMembers, revokeMemberInboxEntries } from './admin-trip-store.js';
 import { renderDistributionLedger, deleteDocumentsInChunks, clearDistributionLedger, renderKnownMemberPicker, renderCardDirectShareBox, renderCardInviteAndAdvanced, renderParticipantDeviceList } from './admin-distribution-ledger.js';
@@ -39,7 +39,7 @@ function scheduleDirectorySync(db, store) {
     const knownList = knownListFromState(state, '');
     if (!knownList.length) return;
     syncKnownParticipantsDirectory({ db, doc, getDoc, setDoc, serverTimestamp, knownList, existingDirectory: state.knownMembersDirectory })
-      .then(merged => { state.knownMembersDirectory = merged; }).catch(() => {});
+      .then(merged => { store.setState({ knownMembersDirectory: merged }); }).catch(() => {});
   }, 600);
 }
 
@@ -66,27 +66,24 @@ export function openDistribution(store, tripId = '', showView) {
 }
 
 export function startDistributionListener(db, store, callbacks = {}) {
-  const state = store.getState();
-  state.distributionsUnsubscribe?.();
-  if (!state.knownMembersDirectory) {
+  const initial = store.getState();
+  initial.distributionsUnsubscribe?.();
+  if (!initial.knownMembersDirectory) {
     getDoc(doc(db, 'accessGrants', KNOWN_MEMBERS_DOC_ID)).then(snap => {
-      state.knownMembersDirectory = (snap.exists() && snap.data()?.members) ? snap.data().members : {};
+      store.setState({ knownMembersDirectory: (snap.exists() && snap.data()?.members) ? snap.data().members : {} });
       renderDistributions(db, store, callbacks);
-    }).catch(() => { state.knownMembersDirectory = state.knownMembersDirectory || {}; });
+    }).catch(() => { if (!store.getState().knownMembersDirectory) store.setState({ knownMembersDirectory: {} }); });
   }
-  state.distributionsUnsubscribe = onSnapshot(collection(db, 'adminDistributions'), snapshot => {
-    const prevById = new Map(state.distributions.map(i => [i.id, i]));
-    state.distributions = snapshot.docs.map(item => {
+  const unsub = onSnapshot(collection(db, 'adminDistributions'), snapshot => {
+    const prevById = new Map((store.getState().distributions || []).map(i => [i.id, i]));
+    const nextDistributions = snapshot.docs.map(item => {
       const prev = prevById.get(item.id);
-      return {
-        id: item.id, ...item.data(),
-        participants: prev?.participants || [], roomMembers: prev?.roomMembers || [],
-        roomReady: prev?.roomReady === true, expenses: prev?.expenses || [],
-        expensesReady: prev?.expensesReady === true, expensesError: prev?.expensesError || ''
-      };
+      return { id: item.id, ...item.data(), participants: prev?.participants || [], roomMembers: prev?.roomMembers || [], roomReady: prev?.roomReady === true, expenses: prev?.expenses || [], expensesReady: prev?.expensesReady === true, expensesError: prev?.expensesError || '' };
     }).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    store.setState({ distributions: nextDistributions });
     renderDistributions(db, store, callbacks);
   }, error => { console.error(error); showToast('共有ルーム一覧を取得できませんでした。', true); });
+  store.setState({ distributionsUnsubscribe: unsub });
 }
 
 export function participantAppUrl() { const u = new URL('./', window.location.href); u.search = ''; u.hash = ''; return u.toString(); }
@@ -147,48 +144,45 @@ export async function createDistribution(db, store) {
 }
 
 export function subscribeDistributionParticipants(db, store, distribution, callbacks = {}) {
-  const state = store.getState();
-  if (state.participantUnsubscribers.has(distribution.id)) return;
-  state.participantUnsubscribers.set(distribution.id, onSnapshot(collection(db, 'rooms', distribution.roomId || distribution.id, 'participants'), snap => {
-    const cur = state.distributions.find(i => i.id === distribution.id);
+  const initial = store.getState();
+  if (initial.participantUnsubscribers.has(distribution.id)) return;
+  initial.participantUnsubscribers.set(distribution.id, onSnapshot(collection(db, 'rooms', distribution.roomId || distribution.id, 'participants'), snap => {
+    const latest = store.getState(); const cur = (latest.distributions || []).find(i => i.id === distribution.id);
     if (cur) cur.participants = snap.docs.map(i => ({ uid: i.id, ...i.data() }));
     scheduleDirectorySync(db, store); renderDistributions(db, store, callbacks);
   }, err => console.warn('participants/' + distribution.id, err)));
 }
 
 export function subscribeDistributionRoom(db, store, distribution, callbacks = {}) {
-  const state = store.getState();
-  if (state.roomUnsubscribers.has(distribution.id)) return;
-  state.roomUnsubscribers.set(distribution.id, onSnapshot(doc(db, 'rooms', distribution.roomId || distribution.id), snap => {
-    const cur = state.distributions.find(i => i.id === distribution.id);
-    if (cur) {
-      const roomData = snap.data() || {};
-      cur.roomMembers = Object.keys(roomData.members || {}); cur.roomReady = true;
-      cur.capacity = Number.isInteger(Number(roomData.capacity)) ? Number(roomData.capacity) : cur.capacity;
-    }
+  const initial = store.getState();
+  if (initial.roomUnsubscribers.has(distribution.id)) return;
+  initial.roomUnsubscribers.set(distribution.id, onSnapshot(doc(db, 'rooms', distribution.roomId || distribution.id), snap => {
+    const latest = store.getState(); const cur = (latest.distributions || []).find(i => i.id === distribution.id);
+    if (cur) { const roomData = snap.data() || {}; cur.roomMembers = Object.keys(roomData.members || {}); cur.roomReady = true; cur.capacity = Number.isInteger(Number(roomData.capacity)) ? Number(roomData.capacity) : cur.capacity; }
     renderDistributions(db, store, callbacks);
   }, err => console.warn('room/' + distribution.id, err)));
 }
 
 export function subscribeDistributionExpenses(db, store, distribution, callbacks = {}) {
-  const state = store.getState();
-  if (state.expenseUnsubscribers.has(distribution.id)) return;
-  state.expenseUnsubscribers.set(distribution.id, onSnapshot(collection(db, 'rooms', distribution.roomId || distribution.id, 'expenses'), snap => {
-    const cur = state.distributions.find(i => i.id === distribution.id);
+  const initial = store.getState();
+  if (initial.expenseUnsubscribers.has(distribution.id)) return;
+  const unsub = onSnapshot(collection(db, 'rooms', distribution.roomId || distribution.id, 'expenses'), snap => {
+    const cur = (store.getState().distributions || []).find(i => i.id === distribution.id);
     if (cur) {
       cur.expenses = snap.docs.map(item => {
         const d = item.data() || {};
-        return { id: item.id, amount: Number(d.amount) || 0, payer: text(d.payer), category: text(d.category || 'その他'), note: [text(d.note), text(d.comment)].map(v => v.trim()).filter(Boolean).join(' — ').slice(0, 120), createdAt: text(d.createdAt), creatorUid: text(d.creatorUid) };
+        return { id: item.id, amount: Number(d.amount) || 0, payer: text(d.payer), category: text(d.category || 'その他'), note: [text(d.note), text(d.comment)].map(v => v.trim()).filter(Boolean).join(' — ').slice(0, 120), createdAt: text(d.createdAt), creatorUid: text(d.creatorUid), splitMode: d.splitMode === 'selected' ? 'selected' : 'equal', participantIds: Array.isArray(d.participantIds) ? d.participantIds.map(v => text(v)).filter(Boolean) : [] };
       }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       cur.expensesReady = true; cur.expensesError = '';
     }
     renderDistributions(db, store, callbacks);
   }, err => {
     console.warn('expenses/' + distribution.id, err);
-    const cur = state.distributions.find(i => i.id === distribution.id);
+    const cur = (store.getState().distributions || []).find(i => i.id === distribution.id);
     if (cur) { cur.expensesReady = true; cur.expensesError = '共有台帳を取得できません'; }
     renderDistributions(db, store, callbacks);
-  }));
+  });
+  initial.expenseUnsubscribers.set(distribution.id, unsub);
 }
 
 export async function deleteDistribution(db, store, distribution, button) {
@@ -218,12 +212,14 @@ export async function deleteDistribution(db, store, distribution, button) {
     const [delParts, delExp] = await Promise.all([getDocs(collection(roomRef, 'participants')), getDocs(collection(roomRef, 'expenses'))]);
     const cleanupUids = [...delParts.docs.map(d => d.id), ...(distribution.roomMembers || []), ...Object.keys(initData.sharedMembers || {})];
     await revokeMemberInboxEntries({ db, doc, getDoc, setDoc, serverTimestamp, sha256Fn: sha256, uids: cleanupUids, roomId });
+    for (const email of Object.keys(initData.sharedEmails || {}).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)) {
+      try { await updateDoc(doc(db, 'userEmailInboxes', email), { [`items.${roomId}`]: deleteField(), updatedAt: serverTimestamp() }); } catch {}
+      try { await updateDoc(doc(db, 'accessGrants', await sha256(`shiori-email-inbox-v1:${email}`)), { [`items.${roomId}`]: deleteField(), updatedAt: serverTimestamp() }); } catch {}
+    }
     await deleteDocumentsInChunks(db, [...delParts.docs, ...delExp.docs]);
     const latestData = (await getDoc(initialRef)).data() || initData;
-    const finalBatch = writeBatch(db);
-    finalBatch.delete(roomRef); finalBatch.delete(initialRef);
-    const grantId = latestData.grantId || distribution.grantId;
-    if (grantId) finalBatch.delete(doc(db, 'accessGrants', grantId));
+    const finalBatch = writeBatch(db); finalBatch.delete(roomRef); finalBatch.delete(initialRef);
+    const grantId = latestData.grantId || distribution.grantId; if (grantId) finalBatch.delete(doc(db, 'accessGrants', grantId));
     await finalBatch.commit();
     showToast(`「${label}」を完全削除しました。`);
   } catch (error) { console.error(error); showToast(`削除できません: ${error.message}`, true); setBusy(button, false); }
@@ -233,15 +229,15 @@ export { clearDistributionLedger };
 
 export async function migrateParticipantExpenseReferences(db, expensesRef, uid, replacementUid) {
   const snapshot = await getDocs(expensesRef);
-  const migrations = snapshot.docs.filter(item => { const d = item.data() || {}; return d.payer === uid || d.creatorUid === uid; });
+  const migrations = snapshot.docs.filter(item => { const d = item.data() || {}; return d.payer === uid || d.creatorUid === uid || (Array.isArray(d.participantIds) && d.participantIds.includes(uid)); });
   if (!replacementUid || !migrations.length) return migrations.length;
   for (let offset = 0; offset < migrations.length; offset += 400) {
     const batch = writeBatch(db);
     migrations.slice(offset, offset + 400).forEach(item => {
-      const d = item.data() || {};
-      const upd = {};
+      const d = item.data() || {}; const upd = {};
       if (d.payer === uid) upd.payer = replacementUid;
       if (d.creatorUid === uid) upd.creatorUid = replacementUid;
+      if (Array.isArray(d.participantIds) && d.participantIds.includes(uid)) upd.participantIds = Array.from(new Set(d.participantIds.map(pid => (pid === uid ? replacementUid : pid))));
       batch.update(item.ref, upd);
     });
     await batch.commit();
@@ -265,7 +261,7 @@ export async function removeParticipantDevice(db, distribution, uid, button) {
     const replacement = partsSnap.docs.filter(i => i.id !== uid && roomMembers[i.id]).map(i => ({ uid: i.id, ...i.data() }))
       .filter(i => targetName && normalizeParticipantName(i.nickname) === normalizeParticipantName(targetName))
       .sort((a, b) => (a.joinedAt?.seconds || Number.MAX_SAFE_INTEGER) - (b.joinedAt?.seconds || Number.MAX_SAFE_INTEGER) || a.uid.localeCompare(b.uid))[0] || null;
-    if (expSnap.docs.some(i => { const d = i.data() || {}; return d.payer === uid || d.creatorUid === uid; }) && !replacement) {
+    if (expSnap.docs.some(i => { const d = i.data() || {}; return d.payer === uid || d.creatorUid === uid || (Array.isArray(d.participantIds) && d.participantIds.includes(uid)); }) && !replacement) {
       return showToast('この端末を参照する支出があります。同じ表示名の新端末を登録してから解除してください。', true);
     }
     if (!window.confirm(`「${targetName || '名称未設定の端末'}」（…${uid.slice(-6)}）の共有を解除しますか？${replacement ? '\n同じ表示名の端末へ支払者・登録者を移行します。' : ''}`)) return;

@@ -3,6 +3,7 @@ import {
   clearGoogleMapsApiKey,
   getStoredGoogleMapsApiKey,
   inferBadgeFromGoogleTypes,
+  loadGoogleMapsApi,
   saveGoogleMapsApiKey,
   SHIORI_PALE_MAP_STYLES,
 } from '../googleMaps';
@@ -59,5 +60,56 @@ describe('googleMaps helpers', () => {
     expect(formatDistanceLabel(2.34)).toBe('2.3km');
     expect(formatDistanceLabel(18.7)).toBe('19km');
     expect(formatDistanceLabel(undefined)).toBe('');
+  });
+
+  it('clears window.google on gm_authFailure so a subsequent key injects a fresh script', async () => {
+    const scripts: Array<{ id: string; src: string; async: boolean; defer: boolean; onload?: () => void; onerror?: () => void; remove: () => void }> = [];
+    const fakeWindow: Record<string, unknown> = {
+      google: { maps: { Map: function FakeMap() {} } },
+    };
+    const fakeDoc = {
+      getElementById: (id: string) => scripts.find((s) => s.id === id) ?? null,
+      createElement: () => {
+        const s = {
+          id: '',
+          src: '',
+          async: false,
+          defer: false,
+          onload: undefined as (() => void) | undefined,
+          onerror: undefined as (() => void) | undefined,
+          remove: () => {
+            const idx = scripts.indexOf(s);
+            if (idx >= 0) scripts.splice(idx, 1);
+          },
+        };
+        return s;
+      },
+      head: {
+        appendChild: (el: (typeof scripts)[number]) => {
+          scripts.push(el);
+          fakeWindow.google = { maps: { Map: function FreshMap() {} } };
+          el.onload?.();
+        },
+      },
+    };
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    const prevDoc = (globalThis as Record<string, unknown>).document;
+    (globalThis as Record<string, unknown>).window = fakeWindow;
+    (globalThis as Record<string, unknown>).document = fakeDoc;
+    try {
+      await loadGoogleMapsApi('AIzaBadKey');
+      expect(typeof fakeWindow.gm_authFailure).toBe('function');
+      (fakeWindow.gm_authFailure as () => void)();
+      expect(fakeWindow.google).toBeUndefined();
+
+      await loadGoogleMapsApi('AIzaNewGoodKey');
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0].src).toContain('AIzaNewGoodKey');
+    } finally {
+      if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window;
+      else (globalThis as Record<string, unknown>).window = prevWin;
+      if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
+      else (globalThis as Record<string, unknown>).document = prevDoc;
+    }
   });
 });
