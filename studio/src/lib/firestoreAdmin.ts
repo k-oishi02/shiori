@@ -782,86 +782,36 @@ export async function pushDistributionToEmails(params: {
 
   const nowIso = new Date().toISOString();
   const distRef = doc(db, 'adminDistributions', distribution.id);
-  const inboxRefs = targets.map((t) => doc(db, 'accessGrants', t.inboxId));
-  let mirrorPayload: Record<string, unknown> = {
-    tripId: distribution.tripId,
+  const distSnapPre = await getDoc(distRef);
+  if (!distSnapPre.exists()) throw new Error('共有ルームが見つかりません。');
+  const preData = distSnapPre.data() || {};
+  if (preData.status !== 'active') throw new Error('有効な共有ルームのみ配信できます。');
+
+  const tripIdPre = String(preData.tripId || distribution.tripId);
+  const ledgerTokenPre = String(preData.ledgerToken || distribution.ledgerToken);
+  const rawAccessPre = String(preData.accessId || buildAccessSecret(distribution.accessId, distribution.passcode));
+  const { accessId: bareAccessIdPre, passcode: passcodePre } = splitAccessSecret(rawAccessPre);
+  const requiresPasscodePre = Boolean(passcodePre) && !includePasscode;
+  const inboxAccessIdPre = requiresPasscodePre ? bareAccessIdPre : buildAccessSecret(bareAccessIdPre, passcodePre);
+  const grantIdPre = requiresPasscodePre ? '' : String(preData.grantId || distribution.grantId);
+  const labelPre = String(preData.label || distribution.label || '').slice(0, 40);
+  const itemTitlePre = String(tripTitle || '').trim().slice(0, 120);
+
+  const mirrorPayload: Record<string, unknown> = {
+    tripId: tripIdPre,
     roomId: distribution.roomId,
-    ledgerToken: distribution.ledgerToken,
-    accessId: distribution.accessId,
-    grantId: distribution.grantId,
-    label: String(distribution.label || '').slice(0, 40),
+    ledgerToken: ledgerTokenPre,
+    accessId: inboxAccessIdPre,
+    grantId: grantIdPre,
+    label: labelPre,
     sharedAt: nowIso,
+    ...(itemTitlePre ? { title: itemTitlePre } : {}),
+    ...(requiresPasscodePre ? { requiresPasscode: true } : {}),
   };
 
-  await runTransaction(db, async (tx) => {
-    const [distSnap, ...inboxSnaps] = await Promise.all([
-      tx.get(distRef),
-      ...inboxRefs.map((r) => tx.get(r)),
-    ]);
-    if (!distSnap.exists()) throw new Error('共有ルームが見つかりません。');
-    const distData = distSnap.data() || {};
-    if (distData.status !== 'active') throw new Error('有効な共有ルームのみ配信できます。');
-
-    const tripId = String(distData.tripId || distribution.tripId);
-    const ledgerToken = String(distData.ledgerToken || distribution.ledgerToken);
-    const rawAccess = String(distData.accessId || buildAccessSecret(distribution.accessId, distribution.passcode));
-    const { accessId: bareAccessId, passcode } = splitAccessSecret(rawAccess);
-    const requiresPasscode = Boolean(passcode) && !includePasscode;
-    const inboxAccessId = requiresPasscode ? bareAccessId : buildAccessSecret(bareAccessId, passcode);
-    const grantId = requiresPasscode ? '' : String(distData.grantId || distribution.grantId);
-    const label = String(distData.label || distribution.label || '').slice(0, 40);
-    const itemTitle = String(tripTitle || '').trim().slice(0, 120);
-
-    mirrorPayload = {
-      tripId,
-      roomId: distribution.roomId,
-      ledgerToken,
-      accessId: inboxAccessId,
-      grantId,
-      label,
-      sharedAt: nowIso,
-      ...(itemTitle ? { title: itemTitle } : {}),
-      ...(requiresPasscode ? { requiresPasscode: true } : {}),
-    };
-
-    const sharedEmails = {
-      ...(distData.sharedEmails || {}),
-    } as Record<string, { nickname: string; sharedAt: string }>;
-
-    // Never write plaintext passcodes or grantId into enumerable legacy accessGrants/{emailHash}.
-    const legacyPayload: Record<string, unknown> = {
-      tripId,
-      roomId: distribution.roomId,
-      ledgerToken,
-      accessId: bareAccessId,
-      grantId: '',
-      label,
-      sharedAt: nowIso,
-      ...(itemTitle ? { title: itemTitle } : {}),
-      ...(passcode ? { requiresPasscode: true } : {}),
-    };
-
-    targets.forEach((t, idx) => {
-      sharedEmails[t.email] = { nickname: t.nickname, sharedAt: nowIso };
-      const prev = inboxSnaps[idx].exists() ? (inboxSnaps[idx].data() || {}) : {};
-      const prevItems = (prev.items && typeof prev.items === 'object' ? prev.items : {}) as Record<string, unknown>;
-      tx.set(inboxRefs[idx], {
-        kind: 'emailInbox',
-        targetEmailHash: t.inboxId,
-        status: 'active',
-        items: {
-          ...prevItems,
-          [distribution.roomId]: legacyPayload,
-        },
-        updatedAt: serverTimestamp(),
-        updatedBy: adminUid,
-      });
-    });
-
-    tx.update(distRef, { sharedEmails, updatedAt: serverTimestamp() });
-  });
-
-  // Deliver to strict verified-email collection `userEmailInboxes/{email}` (required for non-admin Google participants)
+  // 1. Deliver to strict verified-email collection `userEmailInboxes/{email}` FIRST
+  // so `sharedEmails` only marks recipients whose inbox write actually succeeded.
+  const succeededTargets: typeof targets = [];
   const failedDeliveries: string[] = [];
   for (const t of targets) {
     try {
@@ -885,17 +835,80 @@ export async function pushDistributionToEmails(params: {
         },
         { merge: true }
       );
+      succeededTargets.push(t);
     } catch {
       failedDeliveries.push(t.email);
     }
   }
+
+  if (succeededTargets.length === 0) {
+    throw new Error(
+      `受信箱への配信に失敗しました (${failedDeliveries.length}/${targets.length}件: ${failedDeliveries.slice(0, 3).join(', ')})`
+    );
+  }
+
+  // 2. Commit `sharedEmails` and legacy `accessGrants/{emailHash}` only for succeeded targets
+  const inboxRefs = succeededTargets.map((t) => doc(db, 'accessGrants', t.inboxId));
+  await runTransaction(db, async (tx) => {
+    const [distSnap, ...inboxSnaps] = await Promise.all([
+      tx.get(distRef),
+      ...inboxRefs.map((r) => tx.get(r)),
+    ]);
+    if (!distSnap.exists()) throw new Error('共有ルームが見つかりません。');
+    const distData = distSnap.data() || {};
+    if (distData.status !== 'active') throw new Error('有効な共有ルームのみ配信できます。');
+
+    const tripId = String(distData.tripId || distribution.tripId);
+    const ledgerToken = String(distData.ledgerToken || distribution.ledgerToken);
+    const rawAccess = String(distData.accessId || buildAccessSecret(distribution.accessId, distribution.passcode));
+    const { accessId: bareAccessId, passcode } = splitAccessSecret(rawAccess);
+    const label = String(distData.label || distribution.label || '').slice(0, 40);
+    const itemTitle = String(tripTitle || '').trim().slice(0, 120);
+
+    const sharedEmails = {
+      ...(distData.sharedEmails || {}),
+    } as Record<string, { nickname: string; sharedAt: string }>;
+
+    // Never write plaintext passcodes or grantId into enumerable legacy accessGrants/{emailHash}.
+    const legacyPayload: Record<string, unknown> = {
+      tripId,
+      roomId: distribution.roomId,
+      ledgerToken,
+      accessId: bareAccessId,
+      grantId: '',
+      label,
+      sharedAt: nowIso,
+      ...(itemTitle ? { title: itemTitle } : {}),
+      ...(passcode ? { requiresPasscode: true } : {}),
+    };
+
+    succeededTargets.forEach((t, idx) => {
+      sharedEmails[t.email] = { nickname: t.nickname, sharedAt: nowIso };
+      const prev = inboxSnaps[idx].exists() ? (inboxSnaps[idx].data() || {}) : {};
+      const prevItems = (prev.items && typeof prev.items === 'object' ? prev.items : {}) as Record<string, unknown>;
+      tx.set(inboxRefs[idx], {
+        kind: 'emailInbox',
+        targetEmailHash: t.inboxId,
+        status: 'active',
+        items: {
+          ...prevItems,
+          [distribution.roomId]: legacyPayload,
+        },
+        updatedAt: serverTimestamp(),
+        updatedBy: adminUid,
+      });
+    });
+
+    tx.update(distRef, { sharedEmails, updatedAt: serverTimestamp() });
+  });
+
   if (failedDeliveries.length > 0) {
     throw new Error(
       `一部の受信箱への配信に失敗しました (${failedDeliveries.length}/${targets.length}件: ${failedDeliveries.slice(0, 3).join(', ')})`
     );
   }
 
-  return targets.length;
+  return succeededTargets.length;
 }
 
 // Reusable member groups & Google Contacts stored in accessGrants/admin_member_groups_v1

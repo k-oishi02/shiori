@@ -448,7 +448,7 @@ export async function flushOfflineExpensesQueue() {
         !ctx.participantsVerified ||
         !navigator.onLine
     ) return;
-    await drainOfflineExpenseQueue({
+    const result = await drainOfflineExpenseQueue({
         tripId: ctx.tripId,
         syncHandler: async (item) => {
             if (runId !== syncRunId || syncContext !== ctx) return false;
@@ -467,7 +467,16 @@ export async function flushOfflineExpensesQueue() {
         }
     });
     if (runId !== syncRunId || syncContext !== ctx) return;
-    window.tripStore?.setSlice('syncState', { mode: 'live', status: 'ready', pendingCount: 0 });
+    const pendingCount = getPendingQueueCount(ctx.tripId);
+    if (!result?.offline && !result?.skipped && (result?.failedCount || 0) === 0 && pendingCount === 0) {
+        window.tripStore?.setSlice('syncState', { mode: 'live', status: 'ready', pendingCount: 0 });
+    } else {
+        window.tripStore?.setSlice('syncState', {
+            mode: result?.offline ? 'offline' : 'error',
+            status: result?.offline ? 'offline' : 'pending',
+            pendingCount
+        });
+    }
     if (typeof window.recalculateExpenses === 'function') window.recalculateExpenses();
 }
 
@@ -520,7 +529,7 @@ async function createOrJoinRoom(db, uid, roomId, accessId) {
         if (String(joinErr?.code || '').includes('permission-denied')) {
             try {
                 const checkSnap = await getDoc(roomRef);
-                if (checkSnap.exists() && checkSnap.data()?.members?.[uid] === true) {
+                if (checkSnap.exists() && checkSnap.data()?.status === 'active' && checkSnap.data()?.members?.[uid] === true) {
                     return { roomRef };
                 }
             } catch {}
@@ -1129,9 +1138,13 @@ function buildShelfItemsPayload(accessMap) {
     return items;
 }
 
-async function pushLocalShelfToCloud(db, user, isAdmin = false) {
+async function pushLocalShelfToCloud(db, user, isAdmin = false, skipTripIds = null) {
     if (!db || !user || user.isAnonymous) return { pushed: false };
-    const items = buildShelfItemsPayload(readAllStoredTripAccess());
+    const rawAccess = readAllStoredTripAccess();
+    const filteredAccess = skipTripIds && skipTripIds.size > 0
+        ? Object.fromEntries(Object.entries(rawAccess).filter(([id]) => !skipTripIds.has(id)))
+        : rawAccess;
+    const items = buildShelfItemsPayload(filteredAccess);
     const hasItems = Object.keys(items).length > 0;
     const cleanEmail = String(user.email || '').trim().toLowerCase();
     const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
@@ -1181,12 +1194,12 @@ async function pushLocalShelfToCloud(db, user, isAdmin = false) {
 }
 
 async function redeemAndPersistCandidate(candidate, addedSet) {
-    if (candidate.grantId && failedInboxGrantIds.has(candidate.grantId)) return;
+    if (candidate.grantId && failedInboxGrantIds.has(candidate.grantId)) return false;
     const saved = storedAccessForTrip(candidate.tripId);
     const savedParsed = parseAccessSecret(saved?.accessId);
     const savedPin = normalizePasscode(saved?.passcode || savedParsed.passcode);
     const candPin = normalizePasscode(candidate.passcode || '');
-    if (saved && savedParsed.accessId === candidate.accessId && saved.ledger === candidate.ledgerToken && savedPin === candPin) return;
+    if (saved && savedParsed.accessId === candidate.accessId && saved.ledger === candidate.ledgerToken && savedPin === candPin) return true;
     try {
         const redeemed = await redeemAccessId(candidate.accessId, candPin);
         const allAccess = readAllStoredTripAccess();
@@ -1201,11 +1214,13 @@ async function redeemAndPersistCandidate(candidate, addedSet) {
         try { localStorage.setItem(`${MANAGED_TRIP_CACHE_PREFIX}${redeemed.tripId}:${redeemed.grantId}`, JSON.stringify(redeemed.trip)); } catch {}
         clearPendingLockedInvite(redeemed.tripId);
         addedSet.add(redeemed.tripId);
+        return true;
     } catch (err) {
         const code = String(err?.code || '');
         if ((code.includes('access/revoked') || code.includes('access/invalid') || code.includes('access/passcode-invalid')) && candidate.grantId) {
             failedInboxGrantIds.add(candidate.grantId);
         }
+        return false;
     }
 }
 
@@ -1376,21 +1391,25 @@ export async function syncAccountShelfFromCloud(force = false) {
             const needsEmailSync = Boolean(user.email) && remoteEmail !== String(user.email).trim().toLowerCase();
             if (remoteItems) {
                 const { merged, addedTripIds, updatedTripIds = [], changed } = mergeShelfAccessEntries(localAccess, remoteItems);
+                const failedRemoteIds = new Set();
                 if (changed) {
                     for (const tripId of [...addedTripIds, ...updatedTripIds]) {
                         const entry = merged[tripId];
                         if (entry) {
-                            await redeemAndPersistCandidate({
+                            const ok = await redeemAndPersistCandidate({
                                 tripId,
                                 accessId: entry.accessId,
                                 passcode: entry.passcode || '',
                                 ledgerToken: entry.ledger,
                                 grantId: entry.grantId
                             }, addedSet);
+                            if (!ok) failedRemoteIds.add(tripId);
                         }
                     }
                 }
-                const localNeedsPush = Object.entries(localAccess).some(([id, localEntry]) => {
+                const refreshedLocalAccess = readAllStoredTripAccess();
+                const localNeedsPush = Object.entries(refreshedLocalAccess).some(([id, localEntry]) => {
+                    if (failedRemoteIds.has(id)) return false;
                     const remoteEntry = remoteItems[id];
                     if (!remoteEntry) return true;
                     const lp = parseAccessSecret(localEntry?.accessId);
@@ -1399,10 +1418,12 @@ export async function syncAccountShelfFromCloud(force = false) {
                     const rPin = normalizePasscode(remoteEntry?.passcode || rp.passcode);
                     const lLedger = String(localEntry?.ledger || localEntry?.ledgerToken || '');
                     const rLedger = String(remoteEntry?.ledger || remoteEntry?.ledgerToken || '');
-                    return lp.accessId !== rp.accessId || lLedger !== rLedger || lPin !== rPin;
+                    const localTs = Number(localEntry?.updatedAtMs || localEntry?.sharedAtMs || 0);
+                    const remoteTs = Number(remoteEntry?.updatedAtMs || (typeof remoteEntry?.sharedAt === 'string' ? Date.parse(remoteEntry.sharedAt) || 0 : 0));
+                    return (lp.accessId !== rp.accessId || lLedger !== rLedger || lPin !== rPin) && localTs >= remoteTs;
                 });
                 if (localNeedsPush || isAdmin || needsEmailSync) {
-                    await pushLocalShelfToCloud(db, user, isAdmin);
+                    await pushLocalShelfToCloud(db, user, isAdmin, failedRemoteIds);
                 }
             } else {
                 await pushLocalShelfToCloud(db, user, isAdmin);

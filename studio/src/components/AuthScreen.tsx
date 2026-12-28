@@ -109,6 +109,28 @@ export function AuthScreen({
           )}
         </div>
 
+        <div className="mt-7 flex flex-col gap-2.5">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onGoogleSignIn}
+            className="flex h-12 w-full items-center justify-center gap-2.5 rounded-2xl bg-[#6e7be2] text-sm font-semibold text-white shadow-[0_8px_22px_rgba(110,123,226,0.28)] transition hover:bg-[#5c6ad8] disabled:opacity-50"
+          >
+            <LogIn className="h-4 w-4" />
+            Googleアカウントでログイン
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onEnterLocalMode}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-slate-50"
+          >
+            <FolderOpen className="h-4 w-4 text-slate-500" />
+            サンプル / 手元のJSONで試す（オフライン）
+          </button>
+        </div>
+
         {pendingInvite && unauthorizedUid && (
           <div className="mt-4 rounded-2xl border border-[#d6cffb] bg-[#f4f2ff] p-4 text-xs text-[#3f326b]">
             <div className="flex items-center gap-1.5 font-bold">
@@ -150,28 +172,6 @@ export function AuthScreen({
             </div>
           </div>
         )}
-
-        <div className="mt-7 flex flex-col gap-2.5">
-          <button
-            type="button"
-            disabled={loading}
-            onClick={onGoogleSignIn}
-            className="flex h-12 w-full items-center justify-center gap-2.5 rounded-2xl bg-[#6e7be2] text-sm font-semibold text-white shadow-[0_8px_22px_rgba(110,123,226,0.28)] transition hover:bg-[#5c6ad8] disabled:opacity-50"
-          >
-            <LogIn className="h-4 w-4" />
-            Googleアカウントでログイン
-          </button>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={onEnterLocalMode}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-slate-50"
-          >
-            <FolderOpen className="h-4 w-4 text-slate-500" />
-            サンプル / 手元のJSONで試す（オフライン）
-          </button>
-        </div>
 
         <div className="mt-6 flex items-center justify-between border-t border-slate-200/70 pt-4 text-[11px] text-slate-400">
           <a href="../admin.html" className="hover:text-slate-700 hover:underline">

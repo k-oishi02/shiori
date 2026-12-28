@@ -1,5 +1,6 @@
 import type { CardReservation, CardTransit, TransitMode, TripCard } from '../types/trip';
 import { suggestAirportTerminals } from './airportTerminals';
+import { isGoogleMapsUrl } from './tripSchema';
 import {
   GEMINI_ACTIVE_MODELS,
   extractGeminiTextFromParts,
@@ -93,22 +94,13 @@ export function parseSmartCardInput(rawText: string): SmartExtractResult {
     const cleaned = safeHttpsUrl(rawUrl.replace(/[.,;]+$/, ''));
     if (!cleaned) continue;
     let host = '';
-    let pathName = '';
     try {
       const u = new URL(cleaned);
       host = u.hostname.toLowerCase();
-      pathName = u.pathname.toLowerCase();
     } catch {
       continue;
     }
-    if (
-      !mapUrl &&
-      (host === 'maps.app.goo.gl' ||
-        (host === 'goo.gl' && pathName.startsWith('/maps/')) ||
-        (/(?:^|\.)google\.(?:com|co\.jp)$/.test(host) && (pathName === '/maps' || pathName.startsWith('/maps/'))) ||
-        host === 'maps.google.com' ||
-        host === 'maps.google.co.jp')
-    ) {
+    if (!mapUrl && isGoogleMapsUrl(cleaned)) {
       mapUrl = cleaned;
     } else if (!tabelog && (host === 'tabelog.com' || host.endsWith('.tabelog.com'))) {
       tabelog = cleaned;

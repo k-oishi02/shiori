@@ -70,7 +70,7 @@
     --sh-input-bg: #1b2220;
     --sh-border-glass: rgba(255, 255, 255, 0.14);
     --sh-ink: #f1f0eb; --sh-muted: #b8bfbb; --sh-line: #46534f;
-    --sh-accent: #9cc6be; --sh-accent-strong: #315f5b; --sh-accent-soft: #2d4540;
+    --sh-accent: #9cc6be; --sh-accent-strong: #7ab0a6; --sh-accent-soft: #2d4540;
     --sh-on-accent: #17312e; --sh-danger: #f0a39b; --sh-danger-soft: #432b2a;
     --sh-primary-container: #315f5b; --sh-on-primary-container: #d1f5ed;
     --sh-secondary: #d8b9cd; --sh-secondary-container: #563f50; --sh-on-secondary-container: #f6dced;
@@ -109,7 +109,7 @@
       --sh-input-bg: #1b2220;
       --sh-border-glass: rgba(255, 255, 255, 0.14);
       --sh-ink: #f1f0eb; --sh-muted: #b8bfbb; --sh-line: #46534f;
-      --sh-accent: #9cc6be; --sh-accent-strong: #315f5b; --sh-accent-soft: #2d4540;
+      --sh-accent: #9cc6be; --sh-accent-strong: #7ab0a6; --sh-accent-soft: #2d4540;
       --sh-on-accent: #17312e; --sh-danger: #f0a39b; --sh-danger-soft: #432b2a;
       --sh-primary-container: #315f5b; --sh-on-primary-container: #d1f5ed;
       --sh-secondary: #d8b9cd; --sh-secondary-container: #563f50; --sh-on-secondary-container: #f6dced;

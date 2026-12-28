@@ -1016,6 +1016,18 @@ export function TransitLegConnector({
   }, [pickerOpen, allCandidates.length, previewedCandId]);
 
   useEffect(() => {
+    if (!editing) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setEditing(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [editing]);
+
+  useEffect(() => {
     return () => {
       if (pickerOpenRef.current) {
         onPreviewRoute?.(null);
@@ -1486,6 +1498,8 @@ export function TransitLegConnector({
                   } catch {
                     // ignore storage errors
                   }
+                  aiSearchSeqRef.current += 1;
+                  setAiSearching(false);
                   setGeminiKeyInput('');
                   setAiCandidates([]);
                   setAiError(null);

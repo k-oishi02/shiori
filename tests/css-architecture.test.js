@@ -131,4 +131,25 @@ describe('CSS Cascade Layers & Semantic Token Architecture', () => {
       assert.ok(darkMediaBlock.includes(`${token}:`), `@media (prefers-color-scheme: dark) must define ${token}`);
     }
   });
+
+  it('places recap.css @media print light token overrides in @layer themes and keeps dark primary button contrast >= 4.5:1', () => {
+    const recapCss = fs.readFileSync(path.join(SRC_DIR, 'recap.css'), 'utf8');
+    assert.match(recapCss, /@layer\s+themes\s*\{[\s\S]*?@media\s+print[\s\S]*?--sh-surface:\s*#ffffff/i);
+
+    const themeCss = fs.readFileSync(path.join(SRC_DIR, 'theme-v31.css'), 'utf8');
+    const relLum = (hex) => {
+      const n = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map(v => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+      return 0.2126 * n[0] + 0.7152 * n[1] + 0.0722 * n[2];
+    };
+    const contrast = (a, b) => {
+      const [hi, lo] = [relLum(a), relLum(b)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+    const darkBlock = themeCss.match(/html\[data-trip-theme="dark"\]\s*\{([^}]*)\}/)?.[1] || '';
+    const strong = darkBlock.match(/--sh-accent-strong:\s*(#[0-9a-f]{6})/i)?.[1];
+    const onAccent = darkBlock.match(/--sh-on-accent:\s*(#[0-9a-f]{6})/i)?.[1];
+    assert.ok(strong && onAccent, 'dark block must define hex --sh-accent-strong and --sh-on-accent');
+    assert.ok(contrast(strong, onAccent) >= 4.5, `dark button contrast must be >= 4.5 (got ${contrast(strong, onAccent).toFixed(2)})`);
+  });
 });

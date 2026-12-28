@@ -68,7 +68,7 @@ rules_version = '2';
 //   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
 //
 // Collection: accessGrants/{grantId}
-//   Internal directory doc IDs (admin-only get/list/write):
+//   Internal directory doc IDs (admin-only get/list/write; admin_pending_invites_v1 owner-only write):
 //     - admin_known_members_v1 (kind == 'knownMembersDirectory', status == 'directory', members map <= 500)
 //     - admin_member_groups_v1 (kind == 'memberGroupsDirectory', status == 'directory', groups list <= 100)
 //     - admin_pending_invites_v1 (kind == 'pendingAdminInvitesDirectory', status == 'directory', items map <= 200)
@@ -82,7 +82,7 @@ rules_version = '2';
 //     - emailInbox (legacy hashed fallback): admin-only get (verified Google clients read
 //       userEmailInboxes/{email}); kind, targetEmailHash (1..128), status ('active'|'revoked'),
 //       items map <= 200, updatedAt (opt), updatedBy (opt)
-//     - adminInvite: verified Google get only when token.email.lower() == email; kind, emailHash (1..128),
+//     - adminInvite (owner-only write): verified Google get only when token.email.lower() == email; kind, emailHash (1..128),
 //       email (valid lowercase email), name (0..80), role ('owner'|'editor'),
 //       status ('pending'|'accepted'|'revoked'), invitedBy (opt), invitedAt (opt), updatedAt (opt)
 //     - Any other/unknown kind: admin-only get.
@@ -776,12 +776,23 @@ service cloud.firestore {
       allow delete: if isActiveAdmin();
     }
 
-    // Access grants & internal admin directories (kind-aware get; admin-only list/write)
+    // Access grants & internal admin directories (kind-aware get; admin-only list/write; owner-only admin invites)
     match /accessGrants/{grantId} {
       allow get: if isActiveAdmin() || canGetAccessGrant(grantId);
       allow list: if isActiveAdmin();
-      allow create: if isActiveAdmin() && isValidAccessGrant(request.resource.data, grantId);
-      allow update: if isActiveAdmin() &&
+      allow create: if (
+        (grantId == 'admin_pending_invites_v1' ||
+          (request.resource != null && request.resource.data.get('kind', '') == 'adminInvite'))
+          ? isOwner()
+          : isActiveAdmin()
+      ) && isValidAccessGrant(request.resource.data, grantId);
+      allow update: if (
+        (grantId == 'admin_pending_invites_v1' ||
+          (resource != null && resource.data.get('kind', '') == 'adminInvite') ||
+          (request.resource != null && request.resource.data.get('kind', '') == 'adminInvite'))
+          ? isOwner()
+          : isActiveAdmin()
+      ) &&
         isValidAccessGrant(request.resource.data, grantId) &&
         isAccessGrantKindUnchanged() &&
         isImmutableIfPresent('tripId') &&
@@ -790,7 +801,12 @@ service cloud.firestore {
         isImmutableIfPresent('targetUid') &&
         isImmutableIfPresent('createdAt') &&
         isImmutableIfPresent('createdBy');
-      allow delete: if isActiveAdmin();
+      allow delete: if (
+        (grantId == 'admin_pending_invites_v1' ||
+          (resource != null && resource.data.get('kind', '') == 'adminInvite'))
+          ? isOwner()
+          : isActiveAdmin()
+      );
     }
 
     // Strict verified-email inbox (lowercase email doc ID)

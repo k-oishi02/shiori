@@ -47,9 +47,27 @@ class ShioriRequestHandler(SimpleHTTPRequestHandler):
         decoded = unquote(raw_path).replace("\\", "/")
         return any(seg.startswith(".") for seg in decoded.split("/") if seg)
 
+    def send_health_json(self, include_body=True):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        payload = json.dumps({
+            "app": "SHIORI",
+            "status": "ok",
+            "port": self.server.server_port,
+            "version": "2.0.0"
+        }).encode("utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        if include_body:
+            self.wfile.write(payload)
+
     def do_HEAD(self):
         if self.is_hidden_path():
             self.send_error(404, "Not Found")
+            return
+        if urlsplit(self.path).path in ("/api/health", "/api/health/"):
+            self.send_health_json(include_body=False)
             return
         return super().do_HEAD()
 
@@ -57,18 +75,8 @@ class ShioriRequestHandler(SimpleHTTPRequestHandler):
         if self.is_hidden_path():
             self.send_error(404, "Not Found")
             return
-        if self.path == "/api/health" or self.path == "/api/health/":
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            payload = {
-                "app": "SHIORI",
-                "status": "ok",
-                "port": self.server.server_port,
-                "version": "2.0.0"
-            }
-            self.wfile.write(json.dumps(payload).encode("utf-8"))
+        if urlsplit(self.path).path in ("/api/health", "/api/health/"):
+            self.send_health_json(include_body=True)
             return
 
         return super().do_GET()

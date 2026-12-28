@@ -1174,7 +1174,11 @@ export function GoogleMapCanvas({
 
       {/* API Key Setup Overlay when no key or auth failure */}
       {(!apiKey || errorText) && !promptDismissed && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[2px] lg:pointer-events-none lg:z-10 lg:bg-transparent lg:p-6 lg:pl-[404px] lg:backdrop-blur-none">
+        <div
+          className={`fixed inset-0 z-30 flex items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[2px] lg:pointer-events-none lg:z-10 lg:bg-transparent lg:p-6 lg:pl-[404px] lg:backdrop-blur-none ${
+            rightDrawerOpen ? 'lg:pr-[388px]' : ''
+          }`}
+        >
           <form
             onSubmit={handleSaveKey}
             className="glass-panel-strong pointer-events-auto w-full max-w-[440px] rounded-[28px] p-7 text-slate-900 animate-popover-in"

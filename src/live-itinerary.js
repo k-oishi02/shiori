@@ -185,13 +185,13 @@ export function createLiveItineraryController() {
     writeJson(stateKey(trip.tripId), state);
   }
 
-  function remember(label) {
-    state.history.push({ label, snapshot: snapshotState(state), at: new Date().toISOString() });
+  function remember(label, extra = {}) {
+    state.history.push({ label, snapshot: snapshotState(state), at: new Date().toISOString(), ...extra });
     state.history = state.history.slice(-10);
   }
 
-  function mutate(label, callback) {
-    remember(label);
+  function mutate(label, callback, extra = {}) {
+    remember(label, extra);
     callback();
     persist();
     render();
@@ -246,7 +246,27 @@ export function createLiveItineraryController() {
     if (!previous) return;
     state.selectedDay = previous.snapshot.selectedDay || '';
     state.days = previous.snapshot.days;
-    state.records = previous.snapshot.records || {};
+    const prevRecords = previous.snapshot.records || {};
+    const currentRecords = state.records || {};
+    const mergedRecords = {};
+    Object.entries(prevRecords).forEach(([id, rec]) => {
+      if (!rec || typeof rec !== 'object') return;
+      mergedRecords[id] = currentRecords[id]?.photo ? { ...rec, photo: currentRecords[id].photo } : rec;
+    });
+    Object.entries(currentRecords).forEach(([id, rec]) => {
+      if (rec?.photo && !mergedRecords[id]) mergedRecords[id] = { photo: rec.photo };
+    });
+    if (previous.photoChange) {
+      const { cardId, prevPhoto } = previous.photoChange;
+      if (prevPhoto) {
+        mergedRecords[cardId] = { ...(mergedRecords[cardId] || {}), photo: prevPhoto };
+      } else if (mergedRecords[cardId]) {
+        const { photo: _drop, ...rest } = mergedRecords[cardId];
+        if (Object.keys(rest).length) mergedRecords[cardId] = rest;
+        else delete mergedRecords[cardId];
+      }
+    }
+    state.records = mergedRecords;
     state.updatedAt = new Date().toISOString();
     persist();
     render();
@@ -519,9 +539,10 @@ export function createLiveItineraryController() {
           window.alert('写真サイズが大きすぎるため保存できませんでした。別の写真をお試しください。');
           return;
         }
+        const prevPhoto = state.records?.[item.card.cardId]?.photo || '';
         mutate('写真を更新', () => {
           state.records = setJourneyPhoto(state.records, item.card.cardId, dataUrl);
-        });
+        }, { photoChange: { cardId: item.card.cardId, prevPhoto } });
       }, rowOpt);
       photoLabel.append(photoInput);
       actions.append(up, down, toggle, edit, photoLabel);

@@ -239,7 +239,7 @@ export function deleteCard(store, callbacks = {}) {
     store.setState({ activeTrip: result.trip, activePlanning: result.planning, activeCandidateForAdopt: null });
   } else {
     const nextCards = cards.filter((_, i) => i !== index);
-    if (nextCards[index]) nextCards[index] = { ...nextCards[index], travelMinutesFromPrevious: undefined };
+    if (nextCards[index]) { const { travelMinutesFromPrevious: _omit, ...rest } = nextCards[index]; nextCards[index] = rest; }
     const nextTrip = { ...state.activeTrip, days: { ...state.activeTrip.days, [state.activeDayKey]: nextCards } };
     store.setState({ activeTrip: nextTrip, activePlanning: reconcileAssignments(nextTrip, state.activePlanning), activeCandidateForAdopt: null });
   }

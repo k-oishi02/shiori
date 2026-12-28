@@ -115,11 +115,6 @@ export function StudioWorkspace({
       isMountedRef.current = false;
     };
   }, []);
-  useEffect(() => {
-    if (!version && initialRecord.version) {
-      setVersion(initialRecord.version);
-    }
-  }, [version, initialRecord.version]);
   const tripRef = useRef(trip);
   tripRef.current = trip;
   const planningRef = useRef(planning);
@@ -213,7 +208,7 @@ export function StudioWorkspace({
 
   const [geoByCardId, setGeoByCardId] = useState<Record<string, GeoPoint>>({});
   const [geocodingCardId, setGeocodingCardId] = useState<string | null>(null);
-  const lastGeocodedSigRef = useRef<Record<string, string>>({});
+  const lastGeocodedSigRef = useRef<Record<string, { sig: string; googleReady: boolean }>>({});
   const fittedDaysRef = useRef<Set<string>>(new Set());
 
   // Undo/Redo stacks (ref-based for pure updates with rapid-edit coalescing)
@@ -313,14 +308,19 @@ export function StudioWorkspace({
         for (const card of activeCards) {
           const sig = `${card.mapQuery || ''}|${card.mapUrl || ''}`;
           const existing = geoByCardId[card.cardId];
-          const sigMatches = lastGeocodedSigRef.current[card.cardId] === sig;
-          if (sigMatches && !(googleReady && existing?.source === 'seed')) continue;
-          lastGeocodedSigRef.current[card.cardId] = sig;
+          const prev = lastGeocodedSigRef.current[card.cardId];
+          const skip =
+            prev &&
+            prev.sig === sig &&
+            (prev.googleReady || !googleReady) &&
+            !(googleReady && existing?.source === 'seed');
+          if (skip) continue;
           const pt = await geocodeCard(card);
           if (cancelled) return;
+          lastGeocodedSigRef.current[card.cardId] = { sig, googleReady };
           if (pt) {
             updates[card.cardId] = pt;
-            setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+            setGeoByCardId((prevMap) => ({ ...prevMap, [card.cardId]: pt }));
           }
         }
         if (!cancelled && Object.keys(updates).length > 0 && !fittedDaysRef.current.has(activeDayKey)) {
@@ -764,7 +764,7 @@ export function StudioWorkspace({
         source: place.source,
       };
       saveManualGeoPoint(card.mapQuery || card.title || '', pt);
-      lastGeocodedSigRef.current[card.cardId] = `${card.mapQuery || ''}|${card.mapUrl || ''}`;
+      lastGeocodedSigRef.current[card.cardId] = { sig: `${card.mapQuery || ''}|${card.mapUrl || ''}`, googleReady: true };
       setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
     }
     const latestTrip = tripRef.current;
@@ -868,7 +868,7 @@ export function StudioWorkspace({
       if (!isMountedRef.current) return;
       if (pt) {
         const canonicalUrl = buildCanonicalGoogleMapsUrl(pt.lat, pt.lng);
-        lastGeocodedSigRef.current[card.cardId] = `${card.mapQuery || ''}|${canonicalUrl}`;
+        lastGeocodedSigRef.current[card.cardId] = { sig: `${card.mapQuery || ''}|${canonicalUrl}`, googleReady: true };
         setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
         patchCardById(targetDayKey, card.cardId, (latest) => ({ ...latest, mapUrl: canonicalUrl }), false);
         onNotify(`ピン位置を更新して固定しました (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`, 'success');

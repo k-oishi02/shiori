@@ -93,4 +93,11 @@ JR東海 のぞみ15号
     expect(transit.departureTime).toBeUndefined();
     expect(transit.arrivalTime).toBeUndefined();
   });
+
+  it('uses strict isGoogleMapsUrl matching for mapUrl extraction', () => {
+    const res = parseSmartCardInput('テスト\nhttps://docs.google.com/maps/foo\nhttps://maps.app.goo.gl/');
+    expect(res.mapUrl).toBe('');
+    const ok = parseSmartCardInput('赤レンガ\nhttps://maps.app.goo.gl/AbCdEf123');
+    expect(ok.mapUrl).toBe('https://maps.app.goo.gl/AbCdEf123');
+  });
 });

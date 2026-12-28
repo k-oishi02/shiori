@@ -363,20 +363,29 @@ export function App() {
   );
 
   const handleCreateTrip = async (rec: TripRecord) => {
-    handleRecordUpdated(rec);
     if (session?.mode === 'cloud') {
+      const activeUid = session.uid;
       const saved = await persistCloudDraft(rec, '新規しおり');
-      setActiveTripId((saved || rec).trip.tripId);
+      if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== activeUid) return;
+      if (!saved) return;
+      setActiveTripId(saved.trip.tripId);
+      notify(`「${saved.trip.title}」を作成しました。`, 'success');
     } else {
+      handleRecordUpdated(rec);
       setActiveTripId(rec.trip.tripId);
+      notify(`「${rec.trip.title}」を作成しました。`, 'success');
     }
-    notify(`「${rec.trip.title}」を作成しました。`, 'success');
   };
 
   const handleImportJsonFile = async (file: File) => {
     try {
       const text = await file.text();
       const parsed = parseTripImport(text);
+      const existing = recordsRef.current.get(parsed.trip.tripId);
+      if (session?.mode === 'cloud' && existing) {
+        const ok = window.confirm(`同じID「${parsed.trip.tripId}」のしおりがすでに存在します。インポート内容で上書きしますか？`);
+        if (!ok) return;
+      }
       const rec: TripRecord = {
         trip: parsed.trip,
         planning: parsed.planning || {
@@ -385,19 +394,23 @@ export function App() {
           notes: '',
           lastSavedAt: new Date().toISOString(),
         },
-        version: '',
+        version: session?.mode === 'cloud' ? (existing?.version || '') : '',
         source: session?.mode || 'local',
         published: publishedIds.has(parsed.trip.tripId),
         updatedAt: new Date(),
       };
-      handleRecordUpdated(rec);
       if (session?.mode === 'cloud') {
+        const activeUid = session.uid;
         const saved = await persistCloudDraft(rec, 'インポートしおり');
-        setActiveTripId((saved || rec).trip.tripId);
+        if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== activeUid) return;
+        if (!saved) return;
+        setActiveTripId(saved.trip.tripId);
+        notify(`「${saved.trip.title}」を読み込みました。`, 'success');
       } else {
+        handleRecordUpdated(rec);
         setActiveTripId(rec.trip.tripId);
+        notify(`「${rec.trip.title}」を読み込みました。`, 'success');
       }
-      notify(`「${rec.trip.title}」を読み込みました。`, 'success');
     } catch (err) {
       notify(`JSONを読み込めませんでした: ${(err as Error).message}`, 'error');
     }
@@ -423,7 +436,9 @@ export function App() {
     };
     handleRecordUpdated(copyRec);
     if (session?.mode === 'cloud') {
+      const activeUid = session.uid;
       void persistCloudDraft(copyRec, '複製しおり').then((saved) => {
+        if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== activeUid) return;
         if (saved) {
           notify('しおりを複製して保存しました。', 'success');
         } else {
@@ -446,9 +461,11 @@ export function App() {
     const nextRec: TripRecord = { ...src, trip: nextTrip };
     handleRecordUpdated(nextRec);
     if (session?.mode === 'cloud') {
+      const activeUid = session.uid;
       archivingIdsRef.current.add(tripId);
       void persistCloudDraft(nextRec, 'アーカイブ変更')
         .then((saved) => {
+          if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== activeUid) return;
           if (!saved) {
             handleRecordUpdated(src);
           } else {
