@@ -201,7 +201,7 @@ export function SharePopover({
         admins: discoveredContacts.filter((c) => c.source === 'admin'),
         members: discoveredContacts.filter((c) => c.source === 'member'),
         history: [...liveHistory, ...discoveredContacts.filter((c) => c.source === 'history')],
-        groups: [...liveGroups, ...discoveredContacts.filter((c) => c.source === 'group')],
+        groups: liveGroups,
       },
       session.email
     );

@@ -823,20 +823,26 @@ export function StudioWorkspace({
         if (
           e.defaultPrevented ||
           document.querySelector('[data-transit-editor]') ||
-          document.querySelector('[data-studio-modal]')
+          document.querySelector('[data-studio-modal]') ||
+          document.querySelector('[data-map-preview-pill]')
         ) {
           return;
         }
         if (mobileSearchOpen) {
+          e.preventDefault();
           setMobileSearchOpen(false);
         } else if (openRoutePickerCardId || previewRoute) {
+          e.preventDefault();
           setOpenRoutePickerCardId(null);
           setPreviewRoute(null);
         } else if (searchPins.length > 0) {
+          e.preventDefault();
           handleClearSearchPins();
         } else if (addMode) {
+          e.preventDefault();
           setAddMode(false);
         } else if (selectedCardId) {
+          e.preventDefault();
           setSelectedCardId(null);
         }
       }

@@ -158,6 +158,54 @@ JR東海 のぞみ15号
     expect(trailingRange.departure).toBe('羽田空港');
     expect(trailingRange.arrival).toBe('新千歳空港');
 
+    // Round 4 regression coverage: trailing clock+suffix, dummy arrow lines, long parens, prefixes, dates
+    expect(parseTransitPasteText('ANA53\n出発: 羽田空港 10:00〜11:35\n到着: 新千歳空港 11:35').departure).toBe('羽田空港');
+    expect(parseTransitPasteText('出発: 羽田空港 10:00 (JST)\n到着: 新千歳空港 11:35 (確定)')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('ANA53\n出発: 羽田空港 10:00 第2ターミナル\n到着: 新千歳空港 11:35 到着ロビー')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('ANA53\n10:00 (予定) → 11:35 (予定)\n羽田空港 → 新千歳空港')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('ANA53\n12/19 10:00 → 12/19 11:35\n羽田空港 → 新千歳空港')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('ANA53\n羽田空港(国内線第2旅客ターミナルビル) → 新千歳空港')).toMatchObject({
+      departure: '羽田空港(国内線第2旅客ターミナルビル)',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('7G12 羽田空港 → 北九州空港').departure).toBe('羽田空港');
+    expect(parseTransitPasteText('ana53 羽田空港 → 新千歳空港').departure).toBe('羽田空港');
+    expect(parseTransitPasteText('あずさ5号 新宿 → 松本').departure).toBe('新宿');
+    expect(parseTransitPasteText('ANA53\n12/19(土)10:00 羽田空港 → 12/19(土)11:35 新千歳空港')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('ANA53\n羽田空港 → 新千歳空港\n出発: 2026/12/19 (Sat) 10:00\n到着: 11:35(着)')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('ANA53\n羽田空港 → 新千歳空港\n出発: 10:00から11:35').departure).toBe('羽田空港');
+    expect(parseTransitPasteText('ANA53\n出発: 羽田空港 (2026/12/19 10:00)\n到着: 新千歳空港 (2026/12/19 11:35)')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('ANA53\n羽田空港(10:00)発 → 新千歳空港(11:35)着')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('出発: 羽田空港 10:00 12/19\n到着: 新千歳空港').departure).toBe('羽田空港');
+    expect(parseTransitPasteText('ANA53\n出発: 羽田空港 10：00\n到着: 新千歳空港 11：35')).toMatchObject({
+      departureTime: '10:00',
+      arrivalTime: '11:35',
+    });
+
     const weekdayDate = parseTransitPasteText('ANA53\n羽田空港 → 新千歳空港\n出発: 2026/12/19(土) 10:00\n到着: 2026/12/19(土) 11:35');
     expect(weekdayDate.departure).toBe('羽田空港');
     expect(weekdayDate.arrival).toBe('新千歳空港');

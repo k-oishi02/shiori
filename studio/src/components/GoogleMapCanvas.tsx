@@ -1346,21 +1346,13 @@ export function GoogleMapCanvas({
         <div
           className={`pointer-events-none fixed top-[72px] left-4 right-4 z-[25] mx-auto max-w-[480px] flex-col items-center gap-2 ${
             rightDrawerOpen
-              ? mobileView === 'list'
-                ? 'hidden xl:flex'
-                : 'flex md:hidden xl:flex'
-              : mobileView === 'list'
-                ? 'hidden md:flex'
-                : 'flex'
-          } ${
-            rightDrawerOpen
-              ? 'xl:left-[404px] xl:right-[420px]'
-              : 'md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'
+              ? 'hidden xl:flex xl:left-[404px] xl:right-[420px]'
+              : `${mobileView === 'list' ? 'hidden md:flex' : 'flex'} md:left-[372px] md:right-4 lg:left-[404px] lg:right-4`
           }`}
         >
           {/* Native Google Maps POI Click Preview Pill */}
           {(poiLoading || poiDetail) && (
-            <div className="pointer-events-auto w-full animate-popover-in">
+            <div data-map-preview-pill="" className="pointer-events-auto w-full animate-popover-in">
               <div className="glass-panel-strong flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-4 py-2.5 text-slate-900">
                 {poiLoading ? (
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
@@ -1429,7 +1421,7 @@ export function GoogleMapCanvas({
 
           {/* Participant Suggestion Pin Preview Pill */}
           {selectedSuggestion && (
-            <div className="pointer-events-auto w-full animate-popover-in">
+            <div data-map-preview-pill="" className="pointer-events-auto w-full animate-popover-in">
               <div className="glass-panel-strong flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-200 px-4 py-2.5 text-slate-900">
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
