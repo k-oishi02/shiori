@@ -85,6 +85,7 @@ export function MapSearchBar({
     const onOutside = (e: MouseEvent) => {
       if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
         setOpen(false);
+        onCloseMobile?.();
       }
     };
     const onKey = (e: KeyboardEvent) => {
@@ -92,6 +93,8 @@ export function MapSearchBar({
       if (e.key === 'Escape' && (open || mobileOpen)) {
         e.preventDefault();
         e.stopImmediatePropagation();
+        areaReqIdRef.current += 1;
+        setAreaLoading(false);
         setOpen(false);
         onCloseMobile?.();
       }
@@ -191,6 +194,8 @@ export function MapSearchBar({
 
   const handleSelectSpot = async (place: PlaceSearchResult | GooglePlaceDetail) => {
     if (pickingId !== null) return;
+    areaReqIdRef.current += 1;
+    setAreaLoading(false);
     setPickingId(place.id);
     try {
       const resolved = await resolvePlace(place);
@@ -199,6 +204,7 @@ export function MapSearchBar({
       setQuery('');
       setResults([]);
       setOpen(false);
+      onCloseMobile?.();
       onClearSearchPins();
     } finally {
       if (isMountedRef.current) setPickingId(null);
@@ -207,6 +213,8 @@ export function MapSearchBar({
 
   const handleSelectCandidate = async (place: PlaceSearchResult | GooglePlaceDetail) => {
     if (pickingId !== null) return;
+    areaReqIdRef.current += 1;
+    setAreaLoading(false);
     setPickingId(place.id);
     try {
       const resolved = await resolvePlace(place);
@@ -215,6 +223,7 @@ export function MapSearchBar({
       setQuery('');
       setResults([]);
       setOpen(false);
+      onCloseMobile?.();
     } finally {
       if (isMountedRef.current) setPickingId(null);
     }
@@ -226,14 +235,14 @@ export function MapSearchBar({
   return (
     <div
       ref={wrapperRef}
-      className={`pointer-events-auto fixed z-50 mx-auto max-w-[500px] transition-all duration-200 ${
+      className={`pointer-events-auto fixed mx-auto max-w-[500px] transition-all duration-200 ${
         mobileOpen
-          ? `block top-[68px] left-4 right-4 ${
-              rightOffset ? 'xl:top-4 xl:left-[404px] xl:right-[420px]' : 'lg:top-4 lg:left-[404px] lg:right-[364px]'
+          ? `z-50 block top-[68px] left-4 right-4 ${
+              rightOffset ? 'xl:z-30 xl:top-4 xl:left-[404px] xl:right-[420px]' : 'lg:z-30 lg:top-4 lg:left-[404px] lg:right-[364px]'
             }`
           : rightOffset
-            ? 'hidden xl:block top-4 left-[404px] right-[420px] z-30'
-            : 'hidden lg:block top-4 left-[404px] right-[364px] z-30'
+            ? 'z-30 hidden xl:block top-4 left-[404px] right-[420px]'
+            : 'z-30 hidden lg:block top-4 left-[404px] right-[364px]'
       }`}
     >
       <form

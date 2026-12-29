@@ -1008,6 +1008,9 @@ export async function saveGoogleContacts(contacts: GoogleContact[], adminUid: st
       ? (snap.data()?.groups as MemberGroup[])
       : [];
     const otherGroups = existing.filter((g) => g && g.id !== CONTACTS_GROUP_ID);
+    if (otherGroups.length >= 100) {
+      throw new Error('メンバーグループ数が上限（100件）に達しているため連絡先を保存できません。不要なグループを1件以上削除してください。');
+    }
     tx.set(ref, {
       kind: 'memberGroupsDirectory',
       status: 'directory',
@@ -1223,7 +1226,10 @@ export async function saveAdminStudioPrefs(
         // non-fatal cleanup
       }
       return true;
-    } catch {
+    } catch (err) {
+      if (!String((err as { code?: string })?.code || '').includes('permission-denied')) {
+        throw err;
+      }
       // Fallback only if private subcollection rule hasn't been deployed yet
       await setDoc(
         doc(db, 'admins', uid),

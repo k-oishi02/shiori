@@ -50,7 +50,6 @@ class ShioriRequestHandler(SimpleHTTPRequestHandler):
     def send_health_json(self, include_body=True):
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
         payload = json.dumps({
             "app": "SHIORI",
             "status": "ok",
@@ -82,6 +81,7 @@ class ShioriRequestHandler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def end_headers(self):
+        self.send_header("Cache-Control", "no-cache")
         origin = self.headers.get("Origin", "")
         if origin and LOCAL_ORIGIN_RE.match(origin):
             self.send_header("Access-Control-Allow-Origin", origin)

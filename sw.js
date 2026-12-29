@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v404';
+const CACHE_VERSION = 'v405';
 const CACHE_NAME = `shiori-pwa-${CACHE_VERSION}`;
 const APP_SHELL = [
   './',

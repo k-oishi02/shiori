@@ -87,7 +87,7 @@ export function startDistributionListener(db, store, callbacks = {}) {
 }
 
 export function participantAppUrl() { const u = new URL('./', window.location.href); u.search = ''; u.hash = ''; return u.toString(); }
-export function participantRegistrationUrl(accessId) { const u = new URL('./', window.location.href); u.search = ''; u.hash = `join=${encodeURIComponent(text(accessId).toUpperCase().replace(/[^A-Z0-9]/g, ''))}`; return u.toString(); }
+export function participantRegistrationUrl(accessId) { const [rawCode = '', rawPin = ''] = text(accessId).split(':'); const code = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, ''); const u = new URL('./', window.location.href); u.search = ''; u.hash = rawPin.trim() ? `join=${encodeURIComponent(code)}&lock=1` : `join=${encodeURIComponent(code)}`; return u.toString(); }
 export function normalizeParticipantName(v) { return text(v).normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ja-JP'); }
 
 export async function shareDistributionDirectly(db, store, distribution, targets, button) {
@@ -129,13 +129,7 @@ export async function createDistribution(db, store) {
     if (!accessId) throw new Error('共有IDを生成できませんでした。もう一度お試しください。');
     const distDoc = { roomId, tripId, label, ledgerToken, accessId, grantId, status: 'active', capacity, createdAt: serverTimestamp(), createdBy: state.currentUser.uid };
     const joinSecretHash = await sha256(grantId);
-    const makeBatch = (hardened) => {
-      const b = writeBatch(db);
-      b.set(doc(db, 'rooms', roomId), { schemaVersion: 2, tripId, label, status: 'active', capacity, members: {}, accessIdHash: hardened ? joinSecretHash : grantId, ...(hardened ? { joinSecretHash } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: state.currentUser.uid });
-      b.set(doc(db, 'adminDistributions', roomId), distDoc);
-      b.set(doc(db, 'accessGrants', grantId), { tripId, roomId, ledgerToken, status: 'active', title: trip.title, payloadJson: JSON.stringify(trip), createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: state.currentUser.uid });
-      return b.commit();
-    };
+    const makeBatch = (hardened) => { const b = writeBatch(db); b.set(doc(db, 'rooms', roomId), { schemaVersion: 2, tripId, label, status: 'active', capacity, members: {}, accessIdHash: hardened ? joinSecretHash : grantId, ...(hardened ? { joinSecretHash } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: state.currentUser.uid }); b.set(doc(db, 'adminDistributions', roomId), distDoc); b.set(doc(db, 'accessGrants', grantId), { tripId, roomId, ledgerToken, status: 'active', title: trip.title, payloadJson: JSON.stringify(trip), createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: state.currentUser.uid }); return b.commit(); };
     try { await makeBatch(true); } catch (err) {
       if (!String(err?.code || '').includes('permission-denied')) throw err;
       await makeBatch(false);
@@ -277,14 +271,16 @@ export async function removeParticipantDevice(db, distribution, uid, button) {
     const runRemoveTx = async (withRevoked) => runTransaction(db, async tr => {
       const [snap, dSnap] = await Promise.all([tr.get(roomRef), tr.get(distRef)]);
       if (!snap.exists()) throw new Error('共有ルームが見つかりません。');
-      const members = { ...(snap.data()?.members || {}) }, revokedMembers = { ...(snap.data()?.revokedMembers || {}), [uid]: true };
-      if (Object.prototype.hasOwnProperty.call(members, uid) || withRevoked) {
+      const members = { ...(snap.data()?.members || {}) }, prevRevoked = snap.data()?.revokedMembers || {}, nextRevoked = { ...prevRevoked, [uid]: true };
+      const hadMember = Object.prototype.hasOwnProperty.call(members, uid);
+      if (withRevoked && Object.keys(nextRevoked).length > 200) throw new Error('解除済み端末の記録上限（200件）に達しました。共有ルームを再作成してください。');
+      if (hadMember || (withRevoked && prevRevoked[uid] !== true)) {
         delete members[uid];
-        tr.update(roomRef, { members, ...(withRevoked ? { revokedMembers } : {}), updatedAt: serverTimestamp() });
+        tr.update(roomRef, { members, ...(withRevoked ? { revokedMembers: nextRevoked } : {}), updatedAt: serverTimestamp() });
       }
       if (dSnap.exists() && dSnap.data()?.sharedMembers?.[uid]) { const sm = { ...(dSnap.data()?.sharedMembers || {}) }; delete sm[uid]; tr.update(distRef, { sharedMembers: sm, updatedAt: serverTimestamp() }); }
     });
-    try { await runRemoveTx(true); } catch (e) { if (!String(e?.code || '').includes('permission-denied')) throw e; await runRemoveTx(false); }
+    try { await runRemoveTx(true); } catch (e) { if (!String(e?.code || '').includes('permission-denied') || roomSnap.data()?.joinSecretHash) throw e; await runRemoveTx(false); }
     try { await deleteDoc(doc(roomRef, 'joinProofs', uid)); } catch {}
     await revokeMemberInboxEntries({ db, doc, getDoc, setDoc, serverTimestamp, sha256Fn: sha256, uids: [uid], roomId });
     if ((await migrateParticipantExpenseReferences(db, expensesRef, uid, replacement?.uid || '')) && !replacement) throw new Error('解除中にこの端末の支出が追加されました。再試行してください。');

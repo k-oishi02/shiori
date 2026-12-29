@@ -78,6 +78,7 @@ interface GoogleMapCanvasProps {
   onMapClickAdd: (lat: number, lng: number) => void;
   onAddPoiSpot: (detail: GooglePlaceDetail) => void;
   onAddPoiCandidate: (detail: GooglePlaceDetail) => void;
+  poiAdding?: boolean;
   onGoogleReadyChange: (ready: boolean) => void;
   onViewportChange?: (viewport: MapViewport) => void;
   onUpdateStudioPrefs?: (patch: Partial<AdminStudioPrefs>) => void;
@@ -184,6 +185,7 @@ export function GoogleMapCanvas({
   onMapClickAdd,
   onAddPoiSpot,
   onAddPoiCandidate,
+  poiAdding = false,
   onGoogleReadyChange,
   onViewportChange,
   onUpdateStudioPrefs,
@@ -1159,8 +1161,8 @@ export function GoogleMapCanvas({
         else if (selectedSuggestion) setSelectedSuggestion(null);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [keyModalOpen, poiDetail, selectedSuggestion]);
 
   const handleSaveKey = async (e: React.FormEvent) => {
@@ -1327,8 +1329,14 @@ export function GoogleMapCanvas({
 
       {/* Native Google Maps POI Click Preview Pill */}
       {(poiLoading || poiDetail) && (
-        <div className="fixed bottom-7 left-1/2 z-30 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-popover-in">
-          <div className="glass-panel-strong flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-slate-900">
+        <div
+          className={`fixed top-[72px] left-4 right-4 z-[45] mx-auto max-w-[480px] animate-popover-in ${
+            rightDrawerOpen
+              ? 'xl:z-30 xl:left-[404px] xl:right-[420px]'
+              : 'md:z-30 md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'
+          }`}
+        >
+          <div className="glass-panel-strong flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-4 py-2.5 text-slate-900">
             {poiLoading ? (
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
                 <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
@@ -1336,39 +1344,45 @@ export function GoogleMapCanvas({
               </div>
             ) : poiDetail ? (
               <>
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-                  <MapPin className="h-4 w-4" />
-                </div>
-                <div className="max-w-[230px]">
-                  <div className="truncate text-xs font-bold text-slate-900">{poiDetail.name}</div>
-                  <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                    {poiDetail.distanceKm != null && (
-                      <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 font-bold text-rose-600 tabular-time">
-                        {formatDistanceLabel(poiDetail.distanceKm)}
-                      </span>
-                    )}
-                    <span className="truncate">{poiDetail.address}</span>
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+                    <MapPin className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-slate-900">{poiDetail.name}</div>
+                    <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                      {poiDetail.distanceKm != null && (
+                        <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 font-bold text-rose-600 tabular-time">
+                          {formatDistanceLabel(poiDetail.distanceKm)}
+                        </span>
+                      )}
+                      <span className="truncate">{poiDetail.address}</span>
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
+                    disabled={poiAdding}
                     onClick={() => {
+                      if (poiAdding) return;
                       onAddPoiSpot(poiDetail);
                       setPoiDetail(null);
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#6e7be2] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#6e7be2] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     日程へ
                   </button>
                   <button
                     type="button"
+                    disabled={poiAdding}
                     onClick={() => {
+                      if (poiAdding) return;
                       onAddPoiCandidate(poiDetail);
                       setPoiDetail(null);
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+                    className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
                   >
                     <BookmarkPlus className="h-3.5 w-3.5" />
                     候補
@@ -1390,22 +1404,30 @@ export function GoogleMapCanvas({
 
       {/* Participant Suggestion Pin Preview Pill */}
       {selectedSuggestion && (
-        <div className="fixed bottom-7 left-1/2 z-30 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-popover-in">
-          <div className="glass-panel-strong flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 px-4 py-3 text-slate-900">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-              <Lightbulb className="h-4 w-4" />
-            </div>
-            <div className="max-w-[220px]">
-              <div className="truncate text-xs font-bold text-slate-800">{selectedSuggestion.title}</div>
-              <div className="flex items-center gap-1.5 text-[10px] text-amber-800">
-                <span>{selectedSuggestion.creatorName}</span>
-                <span className="inline-flex items-center gap-0.5">
-                  <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
-                  {selectedSuggestion.likesCount}
-                </span>
+        <div
+          className={`fixed top-[72px] left-4 right-4 z-[45] mx-auto max-w-[480px] animate-popover-in ${
+            rightDrawerOpen
+              ? 'xl:z-30 xl:left-[404px] xl:right-[420px]'
+              : 'md:z-30 md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'
+          }`}
+        >
+          <div className="glass-panel-strong flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-200 px-4 py-2.5 text-slate-900">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                <Lightbulb className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-bold text-slate-800">{selectedSuggestion.title}</div>
+                <div className="flex items-center gap-1.5 text-[10px] text-amber-800">
+                  <span>{selectedSuggestion.creatorName}</span>
+                  <span className="inline-flex items-center gap-0.5">
+                    <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
+                    {selectedSuggestion.likesCount}
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -1452,8 +1474,12 @@ export function GoogleMapCanvas({
       {/* Routes API error banner */}
       {routeError && travelMode !== 'STRAIGHT' && (
         <div
-          className={`pointer-events-auto fixed bottom-20 left-4 right-4 z-30 mx-auto max-w-[560px] animate-popover-in md:left-[372px] lg:left-[404px] ${
-            rightDrawerOpen ? 'md:right-[364px] lg:right-[420px]' : 'md:right-4'
+          className={`pointer-events-auto fixed top-[72px] left-4 right-4 z-[45] mx-auto max-w-[460px] animate-popover-in ${
+            mobileView === 'list' ? 'hidden md:block' : 'block'
+          } ${
+            rightDrawerOpen
+              ? 'xl:z-30 xl:left-[404px] xl:right-[420px]'
+              : 'md:z-30 md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'
           }`}
         >
           <div className="glass-panel-strong flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/95 px-4 py-2.5 text-[11px] leading-relaxed font-medium text-amber-950 shadow-lg">
@@ -1473,18 +1499,26 @@ export function GoogleMapCanvas({
 
       {/* Add-mode banner */}
       {addMode && ready && (
-        <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 -translate-x-1/2">
+        <div
+          className={`pointer-events-none fixed top-[72px] left-4 right-4 z-30 mx-auto flex max-w-[460px] justify-center ${
+            mobileView === 'list' ? 'hidden md:flex' : 'flex'
+          } ${rightDrawerOpen ? 'xl:left-[404px] xl:right-[420px]' : 'md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'}`}
+        >
           <div className="glass-panel-strong flex items-center gap-2 rounded-full bg-[#6e7be2]/95 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/30">
-            <MapPinPlus className="h-4 w-4 text-sky-300" />
-            地図上の好きな場所やお店をクリックするとスポットを追加できます
+            <MapPinPlus className="h-4 w-4 shrink-0 text-sky-300" />
+            <span className="truncate">地図上の場所をクリックしてスポット追加</span>
           </div>
         </div>
       )}
 
       {/* Floating Route Preview Badge */}
       {ready && previewRoute && (
-        <div className="pointer-events-none fixed bottom-6 left-1/2 z-[35] -translate-x-1/2 animate-popover-in">
-          <div className="glass-panel-strong flex max-w-[90vw] items-center gap-2 rounded-full border border-white/90 px-3.5 py-2 text-[11px] font-bold text-slate-800 shadow-lg">
+        <div
+          className={`pointer-events-none fixed top-[72px] left-4 right-4 z-[35] mx-auto flex max-w-[460px] justify-center animate-popover-in ${
+            mobileView === 'list' ? 'hidden md:flex' : 'flex'
+          } ${rightDrawerOpen ? 'xl:left-[404px] xl:right-[420px]' : 'md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'}`}
+        >
+          <div className="glass-panel-strong flex max-w-full items-center gap-2 rounded-full border border-white/90 px-3.5 py-2 text-[11px] font-bold text-slate-800 shadow-lg">
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white"
               style={{ backgroundColor: previewRoute.color }}
@@ -1616,12 +1650,20 @@ export function GoogleMapCanvas({
           <KeyRound className="h-3 w-3" />
           <span>APIキー</span>
         </button>
+      </div>
 
-        {keyModalOpen && (
+      {/* Centered API Key Modal (never clipped by sidebars on narrow desktops/tablets) */}
+      {keyModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setKeyModalOpen(false);
+          }}
+        >
           <form
             data-studio-modal=""
             onSubmit={handleSaveKey}
-            className="glass-panel-strong mt-1 w-72 rounded-2xl p-4 space-y-2.5 animate-popover-in"
+            className="glass-panel-strong w-full max-w-sm rounded-2xl p-5 space-y-3 animate-popover-in"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
@@ -1636,6 +1678,7 @@ export function GoogleMapCanvas({
                 type="button"
                 onClick={() => setKeyModalOpen(false)}
                 className="rounded p-0.5 text-slate-400 hover:text-slate-700"
+                aria-label="閉じる"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1663,8 +1706,8 @@ export function GoogleMapCanvas({
               </button>
             </div>
           </form>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

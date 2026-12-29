@@ -255,6 +255,8 @@ export function createLiveItineraryController() {
   }
 
   function undo() {
+    if (!state.history.length) return;
+    const prevState = safeCopy(state);
     const previous = state.history.pop();
     if (!previous) return;
     state.selectedDay = previous.snapshot.selectedDay || '';
@@ -286,7 +288,12 @@ export function createLiveItineraryController() {
     }
     state.records = mergedRecords;
     state.updatedAt = new Date().toISOString();
-    persist();
+    if (!persist()) {
+      state = prevState;
+      render();
+      window.alert('端末の保存容量が不足しているため元に戻せませんでした。');
+      return;
+    }
     render();
   }
 
@@ -434,10 +441,14 @@ export function createLiveItineraryController() {
     const recap = buildJourneyRecap(trip, state);
     const recapKey = journeyRecapStorageKey(trip.tripId);
     if (!writeJson(recapKey, recap)) {
-      const stripPhotos = v => Array.isArray(v)
-        ? v.map(stripPhotos)
-        : (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'photo').map(([k, val]) => [k, stripPhotos(val)])) : v);
-      if (!writeJson(recapKey, stripPhotos(recap))) {
+      const strippedRecords = Object.fromEntries(
+        Object.entries(state.records || {}).map(([id, rec]) => {
+          if (!rec || typeof rec !== 'object') return [id, rec];
+          const { photo: _omit, ...rest } = rec;
+          return [id, rest];
+        })
+      );
+      if (!writeJson(recapKey, buildJourneyRecap(trip, { ...state, records: strippedRecords }))) {
         window.alert('端末の保存容量が不足しているため、旅の記録を保存できませんでした。');
         return;
       }

@@ -13,6 +13,7 @@ import {
   mergeShelfAccessEntries,
   selectLatestActiveDistributions,
 } from '../src/trip-store.js';
+import { changeSuggestionStatusTransaction } from '../src/admin-trip-store.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VALID_LEDGER = 'C'.repeat(43);
@@ -131,5 +132,44 @@ describe('Passcode-protected invites & contact-sharing security', () => {
     const rules = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
     assert.match(rules, /function isValidUserShelf\(data\)[\s\S]*?hasOnlyAllowedFields\(\['items',\s*'nickname',\s*'email',\s*'updatedAt'\]\)/);
     assert.match(rules, /function isValidUserShelf\(data\)[\s\S]*?data\.email == request\.auth\.token\.email\.lower\(\)/);
+  });
+
+  it('accepts hardened v2 room in checkSuggestionScope and encodes passcode rooms with lock=1', async () => {
+    const grantId = 'g'.repeat(64);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(grantId));
+    const joinSecretHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+    const ledgerToken = 'L'.repeat(43);
+    const tripId = 'tripv2';
+    const roomId = `${tripId}_${ledgerToken}`;
+    const docs = new Map([
+      [`rooms/${roomId}`, { status: 'active', tripId, accessIdHash: joinSecretHash, joinSecretHash }],
+      [`adminDistributions/${roomId}`, { status: 'active', tripId, roomId, ledgerToken, grantId }],
+      [`accessGrants/${grantId}`, { status: 'active', tripId, roomId, ledgerToken }],
+      [`rooms/${roomId}/suggestions/s1`, { id: 's1', status: 'open' }],
+    ]);
+    const docFn = (_db, ...parts) => ({ path: parts.join('/') });
+    const res = await changeSuggestionStatusTransaction({
+      db: {},
+      doc: docFn,
+      runTransaction: async (_db, fn) => fn({
+        get: async (ref) => ({ exists: () => docs.has(ref.path), data: () => docs.get(ref.path) }),
+        set: (ref, data) => docs.set(ref.path, { ...(docs.get(ref.path) || {}), ...data }),
+        update: (ref, data) => docs.set(ref.path, { ...(docs.get(ref.path) || {}), ...data }),
+      }),
+      roomId,
+      tripId,
+      roomRef: docFn({}, 'rooms', roomId),
+      suggestionRef: docFn({}, 'rooms', roomId, 'suggestions', 's1'),
+      expectedStatus: 'open',
+      nextStatus: 'declined',
+    });
+    assert.equal(res.status, 'declined');
+
+    const distUi = fs.readFileSync(path.join(ROOT, 'src', 'admin-distribution-ui.js'), 'utf8');
+    const urlFnMatch = distUi.match(/^export function participantRegistrationUrl\(accessId\)[^\r\n]*$/m);
+    assert.ok(urlFnMatch, 'participantRegistrationUrl exists');
+    assert.match(urlFnMatch[0], /split\(':'\)/);
+    assert.match(urlFnMatch[0], /&lock=1/);
+    assert.doesNotMatch(urlFnMatch[0], /encodeURIComponent\(rawPin\)/);
   });
 });

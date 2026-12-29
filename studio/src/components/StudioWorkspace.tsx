@@ -221,6 +221,8 @@ export function StudioWorkspace({
   const lastUndoPushAtRef = useRef(0);
   const lastUndoTagRef = useRef('');
   const poiBusyRef = useRef(false);
+  const [poiAdding, setPoiAdding] = useState(false);
+  const adoptedSuggestionKeysRef = useRef<Set<string>>(new Set());
   const localPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLocalRecordRef = useRef<TripRecord | null>(null);
   const [undoCount, setUndoCount] = useState(0);
@@ -364,6 +366,13 @@ export function StudioWorkspace({
           if (pt) {
             updates[card.cardId] = pt;
             setGeoByCardId((prevMap) => ({ ...prevMap, [card.cardId]: pt }));
+          } else {
+            setGeoByCardId((prevMap) => {
+              if (!(card.cardId in prevMap)) return prevMap;
+              const copy = { ...prevMap };
+              delete copy[card.cardId];
+              return copy;
+            });
           }
         }
         if (!cancelled && Object.keys(updates).length > 0 && !fittedDaysRef.current.has(activeDayKey)) {
@@ -548,17 +557,32 @@ export function StudioWorkspace({
   };
 
   const handleAdoptSuggestion = (s: RoomSuggestion, target: 'day' | 'candidate') => {
-    const pt = suggestionGeo[`${s.roomId}:${s.id}`];
+    const sugKey = `${s.roomId}:${s.id}`;
+    if (s.status !== 'open' || adoptedSuggestionKeysRef.current.has(sugKey)) {
+      onNotify(`提案「${s.title}」はすでに処理済みです。`, 'info');
+      return;
+    }
+    const pt = suggestionGeo[sugKey];
     const mapUrl = s.mapUrl || (pt ? buildCanonicalGoogleMapsUrl(pt.lat, pt.lng) : undefined);
     if (target === 'day') {
-      const { card, inferredTransit } = buildAddedCard({
-        title: s.title,
-        desc: s.comment ? s.comment.slice(0, 75) : '',
-        mapQuery: s.mapQuery || s.title,
-        mapUrl,
-      });
+      adoptedSuggestionKeysRef.current.add(sugKey);
+      const targetDayKey = activeDayKeyRef.current;
+      const latestTrip = tripRef.current;
+      const latestCards = latestTrip.days[targetDayKey] || [];
+      const { card, inferredTransit } = buildAddedCard(
+        {
+          title: s.title,
+          desc: s.comment ? s.comment.slice(0, 75) : '',
+          mapQuery: s.mapQuery || s.title,
+          mapUrl,
+        },
+        targetDayKey
+      );
       if (pt) setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
-      updateActiveDayCards([...activeCards, card]);
+      commitChange({
+        ...latestTrip,
+        days: { ...latestTrip.days, [targetDayKey]: [...latestCards, card] },
+      });
       setSelectedCardId(card.cardId);
       onNotify(
         inferredTransit
@@ -570,6 +594,7 @@ export function StudioWorkspace({
       const alreadyAdopted = planningRef.current.candidates.some(
         (c) => c.sourceSuggestion?.roomId === s.roomId && c.sourceSuggestion?.suggestionId === s.id
       );
+      adoptedSuggestionKeysRef.current.add(sugKey);
       if (alreadyAdopted) {
         onNotify(`提案「${s.title}」はすでに候補メモへ採用済みです。`, 'info');
       } else {
@@ -1067,6 +1092,7 @@ export function StudioWorkspace({
         onAddPoiSpot={(detail) => {
           if (poiBusyRef.current) return;
           poiBusyRef.current = true;
+          setPoiAdding(true);
           setAddMode(false);
           void (async () => {
             try {
@@ -1079,12 +1105,14 @@ export function StudioWorkspace({
               handleClearSearchPins();
             } finally {
               poiBusyRef.current = false;
+              if (isMountedRef.current) setPoiAdding(false);
             }
           })();
         }}
         onAddPoiCandidate={(detail) => {
           if (poiBusyRef.current) return;
           poiBusyRef.current = true;
+          setPoiAdding(true);
           void (async () => {
             try {
               const enriched =
@@ -1095,9 +1123,11 @@ export function StudioWorkspace({
               handleAddCandidateFromPlace(enriched);
             } finally {
               poiBusyRef.current = false;
+              if (isMountedRef.current) setPoiAdding(false);
             }
           })();
         }}
+        poiAdding={poiAdding}
         onGoogleReadyChange={setGoogleReady}
         onViewportChange={setViewport}
         onUpdateStudioPrefs={onUpdateStudioPrefs}
@@ -1118,6 +1148,7 @@ export function StudioWorkspace({
         </button>
         <button
           type="button"
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={() => setMobileSearchOpen((v) => !v)}
           className={`glass-pill flex h-11 w-11 items-center justify-center rounded-full text-slate-700 transition hover:bg-white ${
             selectedCard ? 'xl:hidden md:ml-[356px] lg:ml-[388px]' : 'lg:hidden md:ml-[356px]'

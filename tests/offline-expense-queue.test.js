@@ -215,5 +215,46 @@ describe('Offline Expense Queue Suite (Feature F16)', () => {
       writeRawQueue('not a valid json string');
       assert.deepEqual(readRawQueue(), []);
     });
+
+    it('fallbackQueue remains authoritative on QuotaExceededError and never resurrects cleared items', () => {
+      const origLS = globalThis.localStorage;
+      const backing = new Map();
+      let failWrites = false;
+      globalThis.localStorage = {
+        getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+        setItem: (k, v) => {
+          if (failWrites) throw new Error('QuotaExceededError');
+          backing.set(k, String(v));
+        },
+        removeItem: (k) => backing.delete(k),
+        clear: () => backing.clear(),
+      };
+      try {
+        clearAllQueuedExpenses();
+        enqueueOfflineExpense({ id: 'q-a', tripId: 'trip-1', ledgerToken: 'tok-1', amount: 500 });
+        enqueueOfflineExpense({ id: 'q-b', tripId: 'trip-2', ledgerToken: 'tok-2', amount: 700 });
+        failWrites = true;
+        enqueueOfflineExpense({ id: 'q-c', tripId: 'trip-2', ledgerToken: 'tok-2', amount: 900 });
+        updateQueuedExpenseStatus('q-a', 'synced');
+        assert.equal(clearSyncedExpenses('trip-1'), 1);
+        assert.deepEqual(getOfflineExpensesQueue('trip-1'), []);
+        clearAllQueuedExpenses();
+        assert.deepEqual(readRawQueue(), []);
+      } finally {
+        failWrites = false;
+        globalThis.localStorage = origLS;
+        clearAllQueuedExpenses();
+      }
+    });
+
+    it('isolates queued expenses by ledgerToken when provided', () => {
+      enqueueOfflineExpense({ id: 'tok-a', tripId: 'trip-x', ledgerToken: 'L1', amount: 1000 });
+      enqueueOfflineExpense({ id: 'tok-b', tripId: 'trip-x', ledgerToken: 'L2', amount: 2000 });
+      assert.equal(getPendingQueueCount('trip-x', 'L1'), 1);
+      assert.equal(getPendingQueueCount('trip-x', 'L2'), 1);
+      assert.equal(isExpensePendingSync('tok-a', 'trip-x', 'L2'), false);
+      assert.equal(isExpensePendingSync('tok-b', 'trip-x', 'L2'), true);
+      assert.equal(getPendingQueueCount('trip-x'), 2);
+    });
   });
 });

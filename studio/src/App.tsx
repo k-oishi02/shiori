@@ -245,12 +245,15 @@ export function App() {
   };
 
   const handleGoogleSignIn = async () => {
+    const seq = ++authSeqRef.current;
     setAuthLoading(true);
     setAuthError(null);
     try {
       const user = await signInWithGoogle();
+      if (authSeqRef.current !== seq) return;
       await verifyAdminUser(user, true);
     } catch (err) {
+      if (authSeqRef.current !== seq) return;
       setAuthError((err as Error).message);
       setAuthLoading(false);
     }

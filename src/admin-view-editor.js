@@ -98,7 +98,7 @@ export function renderEditor(store, session, callbacks = {}) {
   store.setState({ activePlanning: reconcileAssignments(trip, store.getState().activePlanning || blankPlanning()), activeCandidateForAdopt: null });
   $('trip-id').value = trip.tripId; $('trip-title').value = trip.title; $('trip-subtitle').value = trip.subtitle;
   $('trip-catchphrase').value = trip.catchphrase; $('trip-start-date').value = trip.startDate; $('trip-end-date').value = trip.endDate;
-  $('trip-archived').checked = trip.archived === true; $('trip-theme-mode').value = trip.theme?.mode || 'auto'; $('trip-theme-accent').value = trip.theme?.accent || '#f4d35e'; syncAtmosphereSwatches(trip.theme?.atmosphere || 'classic');
+  $('trip-archived').checked = trip.archived === true; $('trip-theme-mode').value = trip.theme?.mode || 'auto'; $('trip-theme-accent').value = trip.theme?.accent || '#f4d35e'; syncAtmosphereSwatches(trip.theme?.atmosphere || '');
   $('feature-now').checked = trip.features?.nowMode !== false; $('feature-expenses').checked = trip.features?.expenses !== false; $('feature-notifications').checked = trip.features?.notifications === true;
   if ($('trip-planning-notes')) $('trip-planning-notes').value = store.getState().activePlanning?.notes || '';
   updateEditorHeaderMeta(trip, store.getState().activePlanning);

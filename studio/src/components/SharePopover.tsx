@@ -348,6 +348,7 @@ export function SharePopover({
       nextMap.set(email, { email, nickname: nickname || email.split('@')[0] });
       const next = Array.from(nextMap.values()).sort((a, b) => a.nickname.localeCompare(b.nickname, 'ja'));
       await saveGoogleContacts(next, session.uid);
+      fetchSeqRef.current += 1;
       setContacts(next);
       setNewContactName('');
       setNewContactEmail('');
@@ -367,6 +368,7 @@ export function SharePopover({
     setSavingContact(true);
     try {
       await saveGoogleContacts(next, session.uid);
+      fetchSeqRef.current += 1;
       setContacts(next);
       setSelectedEmails((prev) => {
         const copy = new Set(prev);
@@ -413,6 +415,7 @@ export function SharePopover({
     setSavingGroup(true);
     try {
       await saveMemberGroups(next, session.uid);
+      fetchSeqRef.current += 1;
       setGroups(next);
       setNewGroupName('');
       setNewGroupEmails('');
@@ -431,6 +434,7 @@ export function SharePopover({
     setSavingGroup(true);
     try {
       await saveMemberGroups(next, session.uid);
+      fetchSeqRef.current += 1;
       setGroups(next);
     } catch (err) {
       onNotify(`削除できませんでした: ${(err as Error).message}`, 'error');

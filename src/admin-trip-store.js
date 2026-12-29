@@ -33,6 +33,11 @@ function refPath(ref) { return typeof ref === 'string' ? ref : ref?.path; }
 function scopeError() { const error = new Error('配布先・旅行・提案の参照が一致しないか、有効な配布ではありません。'); error.code = 'distribution-conflict'; return error; }
 function segment(value) { return typeof value === 'string' && value.length > 0 && !value.includes('/'); }
 
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(value || '')));
+  return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 async function checkSuggestionScope(tx, { db, doc, roomId, roomRef, suggestionRef, adminTripRef, tripId }) {
   if (typeof doc !== 'function' || !segment(roomId) || !segment(tripId) ||
       refPath(roomRef) !== `rooms/${roomId}` ||
@@ -45,7 +50,15 @@ async function checkSuggestionScope(tx, { db, doc, roomId, roomRef, suggestionRe
   const r = room.data(), d = distribution.data();
   if (r.status !== 'active' || d.status !== 'active' || r.tripId !== tripId || d.tripId !== tripId ||
       d.roomId !== roomId || !segment(d.ledgerToken) || roomId !== `${tripId}_${d.ledgerToken}` ||
-      !segment(d.grantId) || r.accessIdHash !== d.grantId) throw scopeError();
+      !segment(d.grantId)) throw scopeError();
+  if (typeof r.joinSecretHash === 'string' && r.joinSecretHash.length > 0) {
+    const expectedHash = await sha256Hex(d.grantId);
+    if (r.joinSecretHash.toLowerCase() !== expectedHash || String(r.accessIdHash || '').toLowerCase() !== expectedHash) {
+      throw scopeError();
+    }
+  } else if (r.accessIdHash !== d.grantId) {
+    throw scopeError();
+  }
   const grant = await tx.get(doc(db, 'accessGrants', d.grantId));
   if (!snapExists(grant)) throw scopeError();
   const g = grant.data();

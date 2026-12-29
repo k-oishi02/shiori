@@ -338,17 +338,34 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     }
   }
 
-  // Extract departure & arrival places: prefer explicit labels before arrow/prose heuristics
-  let departure = '';
-  let arrival = '';
-  const depM =
-    text.match(/(?:^|\n)\s*(?:出発地?|出発空港|乗車駅|乗車地|発)[：:\s]+([^\n]{2,30})/) ||
-    text.match(/(?:出発地?|出発空港|乗車駅|乗車地)[：:\s]+([^\n]{2,30})/);
-  const arrM =
-    text.match(/(?:^|\n)\s*(?:到着地?|到着空港|降車駅|降車地|着)[：:\s]+([^\n]{2,30})/) ||
-    text.match(/(?:到着地?|到着空港|降車駅|降車地)[：:\s]+([^\n]{2,30})/);
-  if (depM) departure = depM[1].trim();
-  if (arrM) arrival = arrM[1].trim();
+  // Extract departure & arrival places: prefer explicit non-time labels before arrow/prose heuristics
+  const isTimeOrDateOnly = (val: string) =>
+    /^(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*)?(?:[01]?\d|2[0-3])[:：時][0-5]\d(?:\s*分)?(?:\s*(?:発|着|出発|到着))?$/.test(val.trim());
+  const stripEdgeClock = (val: string) =>
+    val
+      .replace(/^(?:[01]?\d|2[0-3]):[0-5]\d\s*(?:発|着)?\s*/, '')
+      .replace(/\s+(?:[01]?\d|2[0-3]):[0-5]\d.*$/, '')
+      .trim();
+  const matchPlaceLabel = (patterns: RegExp[]) => {
+    for (const pattern of patterns) {
+      for (const m of text.matchAll(pattern)) {
+        const candidate = m[1].trim();
+        if (!candidate || isTimeOrDateOnly(candidate)) continue;
+        const cleaned = stripEdgeClock(candidate);
+        if (cleaned && !isTimeOrDateOnly(cleaned)) return cleaned;
+      }
+    }
+    return '';
+  };
+
+  let departure = matchPlaceLabel([
+    /(?:^|\n)\s*(?:出発地?|出発空港|乗車駅|乗車地|発)[：:\s]+([^\n]{2,30})/g,
+    /(?:出発地?|出発空港|乗車駅|乗車地)[：:\s]+([^\n]{2,30})/g,
+  ]);
+  let arrival = matchPlaceLabel([
+    /(?:^|\n)\s*(?:到着地?|到着空港|降車駅|降車地|着)[：:\s]+([^\n]{2,30})/g,
+    /(?:到着地?|到着空港|降車駅|降車地)[：:\s]+([^\n]{2,30})/g,
+  ]);
 
   if (!departure || !arrival) {
     const stripTimeRanges = (line: string) =>
@@ -373,12 +390,11 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
       }
     }
     if (matchedPair) {
-      if (!departure) departure = matchedPair[1].replace(/^(?:出発地?|発|区間)[：:\s]+/g, '').trim();
+      if (!departure) {
+        departure = stripEdgeClock(matchedPair[1].replace(/^(?:出発地?|発|区間)[：:\s]+/g, '').trim());
+      }
       if (!arrival) {
-        arrival = matchedPair[2]
-          .replace(/^(?:到着地?|着)[：:\s]+/g, '')
-          .replace(/\s*\d{1,2}:\d{2}.*$/, '')
-          .trim();
+        arrival = stripEdgeClock(matchedPair[2].replace(/^(?:到着地?|着)[：:\s]+/g, '').trim());
       }
     }
   }

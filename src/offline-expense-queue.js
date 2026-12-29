@@ -16,23 +16,17 @@ function getStorage() {
 }
 
 export function readRawQueue() {
-  let storageItems = [], memItems = [];
+  if (useMemoryFallback && fallbackQueue !== null) {
+    try {
+      const parsedMem = JSON.parse(fallbackQueue);
+      return Array.isArray(parsedMem) ? parsedMem.filter(item => item && typeof item === 'object') : [];
+    } catch { return []; }
+  }
   try {
     const raw = getStorage().getItem(OFFLINE_QUEUE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(parsed)) storageItems = parsed.filter(item => item && typeof item === 'object');
-  } catch { storageItems = []; }
-  if (!useMemoryFallback || !fallbackQueue) return storageItems;
-  try {
-    const parsedMem = JSON.parse(fallbackQueue);
-    if (Array.isArray(parsedMem)) memItems = parsedMem.filter(item => item && typeof item === 'object');
-  } catch { memItems = []; }
-  if (!memItems.length) return storageItems;
-  if (!storageItems.length) return memItems;
-  const map = new Map();
-  storageItems.forEach(item => { const k = item.id || item.queueId; if (k) map.set(k, item); });
-  memItems.forEach(item => { const k = item.id || item.queueId; if (k) map.set(k, item); });
-  return [...map.values()];
+    return Array.isArray(parsed) ? parsed.filter(item => item && typeof item === 'object') : [];
+  } catch { return []; }
 }
 
 export function writeRawQueue(queue) {
@@ -45,21 +39,21 @@ export function writeRawQueue(queue) {
   return true;
 }
 
-export function getOfflineExpensesQueue(tripId) {
+export function getOfflineExpensesQueue(tripId, ledgerToken = '') {
   const all = readRawQueue();
-  return tripId ? all.filter(item => item.tripId === tripId) : all;
+  return all.filter(item => (!tripId || item.tripId === tripId) && (!ledgerToken || !item.ledgerToken || item.ledgerToken === ledgerToken));
 }
 
-export function getPendingExpenses(tripId) {
-  return getOfflineExpensesQueue(tripId).filter(item => item.syncStatus === 'pending' || item.synced === false);
+export function getPendingExpenses(tripId, ledgerToken = '') {
+  return getOfflineExpensesQueue(tripId, ledgerToken).filter(item => item.syncStatus === 'pending' || item.synced === false);
 }
 
-export function isExpensePendingSync(expenseId, tripId) {
+export function isExpensePendingSync(expenseId, tripId, ledgerToken = '') {
   if (!expenseId) return false;
-  return getPendingExpenses(tripId).some(item => item.id === expenseId || item.queueId === expenseId);
+  return getPendingExpenses(tripId, ledgerToken).some(item => item.id === expenseId || item.queueId === expenseId);
 }
 
-export function getPendingQueueCount(tripId) { return getPendingExpenses(tripId).length; }
+export function getPendingQueueCount(tripId, ledgerToken = '') { return getPendingExpenses(tripId, ledgerToken).length; }
 
 export function enqueueOfflineExpense(expense) {
   const queue = readRawQueue();
@@ -135,8 +129,8 @@ export function clearAllQueuedExpenses(tripId) {
   writeRawQueue(queue.filter(item => item.tripId && item.tripId !== tripId));
 }
 
-export function mergeWithOfflineQueue(remoteExpenses = [], tripId) {
-  const pending = getPendingExpenses(tripId);
+export function mergeWithOfflineQueue(remoteExpenses = [], tripId, ledgerToken = '') {
+  const pending = getPendingExpenses(tripId, ledgerToken);
   const remoteMap = new Map();
   (Array.isArray(remoteExpenses) ? remoteExpenses : []).forEach(item => {
     if (item?.id) remoteMap.set(item.id, { ...item, syncStatus: 'synced', pendingSync: false });
@@ -152,7 +146,7 @@ export function isNetworkOffline() { return typeof navigator !== 'undefined' && 
 
 let isSyncDraining = false;
 
-export async function drainOfflineExpenseQueue({ tripId, syncHandler, onProgress, onError } = {}) {
+export async function drainOfflineExpenseQueue({ tripId, ledgerToken = '', syncHandler, onProgress, onError } = {}) {
   if (isSyncDraining) return { total: 0, syncedCount: 0, failedCount: 0, skipped: true };
   if (isNetworkOffline()) return { total: 0, syncedCount: 0, failedCount: 0, offline: true };
   if (typeof syncHandler !== 'function') throw new TypeError('syncHandler function required');
@@ -161,7 +155,7 @@ export async function drainOfflineExpenseQueue({ tripId, syncHandler, onProgress
   let syncedCount = 0, failedCount = 0;
 
   try {
-    const pending = getPendingExpenses(tripId).filter(item => (Number(item.retryCount) || 0) < 3);
+    const pending = getPendingExpenses(tripId, ledgerToken).filter(item => (Number(item.retryCount) || 0) < 3);
     const total = pending.length;
     if (total === 0) return { total: 0, syncedCount: 0, failedCount: 0 };
 

@@ -298,10 +298,10 @@ try {
 
 // CACHE_VERSION
 const versionMatch = swCode.match(/const\s+CACHE_VERSION\s*=\s*['"]([^'"]+)['"]/);
-if (!versionMatch || versionMatch[1] !== 'v404') {
-  swErrors.push(`sw.js CACHE_VERSION must be 'v404' (got '${versionMatch ? versionMatch[1] : 'null'}')`);
+if (!versionMatch || versionMatch[1] !== 'v405') {
+  swErrors.push(`sw.js CACHE_VERSION must be 'v405' (got '${versionMatch ? versionMatch[1] : 'null'}')`);
 } else {
-  console.log('  sw.js CACHE_VERSION: v404');
+  console.log('  sw.js CACHE_VERSION: v405');
 }
 
 // Admin bypass removal

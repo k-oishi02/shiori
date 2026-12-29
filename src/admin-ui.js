@@ -205,12 +205,12 @@ export function buildEditorCardRow({ card, index, total, onReorder, onEdit, onQu
   return row;
 }
 
-export function syncAtmosphereSwatches(atmosphere = 'classic') {
+export function syncAtmosphereSwatches(atmosphere = '') {
   if (typeof document === 'undefined') return;
-  const val = ATMOSPHERE_PRESETS.some(p => p.id === atmosphere) ? atmosphere : 'classic';
+  const val = atmosphere === '' ? '' : (ATMOSPHERE_PRESETS.some(p => p.id === atmosphere) ? atmosphere : 'classic');
   const sel = $('trip-theme-atmosphere'); if (sel) sel.value = val;
   document.querySelectorAll('[data-atmosphere-swatch]').forEach(btn => {
-    const active = btn.dataset.atmosphereSwatch === val;
+    const active = val !== '' && btn.dataset.atmosphereSwatch === val;
     btn.classList.toggle('active', active); btn.setAttribute('aria-pressed', String(active));
   });
 }
@@ -219,8 +219,9 @@ export function syncLivePhonePreview(store, onSelectCard) {
   if (typeof document === 'undefined') return;
   const mount = $('editor-live-phone-mount'); if (!mount) return;
   const state = store?.getState?.(); if (!state?.activeTrip) return;
-  const preset = ATMOSPHERE_PRESETS.find(p => p.id === (state.activeTrip.theme?.atmosphere || 'classic')) || ATMOSPHERE_PRESETS[0];
-  const badge = $('live-preview-theme-badge'); if (badge) badge.textContent = preset.label;
+  const rawAtm = state.activeTrip.theme?.atmosphere || '';
+  const preset = ATMOSPHERE_PRESETS.find(p => p.id === (rawAtm || 'classic')) || ATMOSPHERE_PRESETS[0];
+  const badge = $('live-preview-theme-badge'); if (badge) badge.textContent = rawAtm ? preset.label : '自動';
   mount.replaceChildren(buildLivePhonePreviewDom(state.activeTrip, state.activeDayKey || 'day1', { onSelectCard }));
 }
 

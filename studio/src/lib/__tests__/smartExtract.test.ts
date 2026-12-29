@@ -100,4 +100,18 @@ JR東海 のぞみ15号
     const ok = parseSmartCardInput('赤レンガ\nhttps://maps.app.goo.gl/AbCdEf123');
     expect(ok.mapUrl).toBe('https://maps.app.goo.gl/AbCdEf123');
   });
+
+  it('ignores time-only 出発:/到着: labels and strips leading clocks from arrow pairs', () => {
+    const labeled = parseTransitPasteText('ANA53\n羽田空港 → 新千歳空港\n出発: 10:00\n到着: 11:35');
+    expect(labeled.departure).toBe('羽田空港');
+    expect(labeled.arrival).toBe('新千歳空港');
+    expect(labeled.departureTime).toBe('10:00');
+    expect(labeled.arrivalTime).toBe('11:35');
+
+    const inlineTimes = parseTransitPasteText('ANA53\n10:00 羽田空港 → 11:35 新千歳空港');
+    expect(inlineTimes.departure).toBe('羽田空港');
+    expect(inlineTimes.arrival).toBe('新千歳空港');
+    expect(inlineTimes.departureTime).toBe('10:00');
+    expect(inlineTimes.arrivalTime).toBe('11:35');
+  });
 });

@@ -21,10 +21,10 @@ describe('Service Worker Manifest & Offline Suite (Feature F16)', () => {
     }, 'sw.js should be valid JavaScript syntax');
   });
 
-  it('declares CACHE_VERSION v404 and matching CACHE_NAME', () => {
+  it('declares CACHE_VERSION v405 and matching CACHE_NAME', () => {
     const versionMatch = swCode.match(/const\s+CACHE_VERSION\s*=\s*['"]([^'"]+)['"]/);
     assert.ok(versionMatch, 'CACHE_VERSION declaration found');
-    assert.equal(versionMatch[1], 'v404', 'CACHE_VERSION must be bumped to v404');
+    assert.equal(versionMatch[1], 'v405', 'CACHE_VERSION must be bumped to v405');
 
     assert.ok(
       swCode.includes('`shiori-pwa-${CACHE_VERSION}`') || swCode.includes("'shiori-pwa-' + CACHE_VERSION"),

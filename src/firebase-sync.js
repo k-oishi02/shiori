@@ -516,6 +516,7 @@ export async function flushOfflineExpensesQueue() {
     ) return;
     const result = await drainOfflineExpenseQueue({
         tripId: ctx.tripId,
+        ledgerToken: ctx.ledgerToken,
         syncHandler: async (item) => {
             if (runId !== syncRunId || syncContext !== ctx) return false;
             if (item?.ledgerToken && item.ledgerToken !== ctx.ledgerToken) return false;
@@ -533,7 +534,7 @@ export async function flushOfflineExpensesQueue() {
         }
     });
     if (runId !== syncRunId || syncContext !== ctx) return;
-    const pendingCount = getPendingQueueCount(ctx.tripId);
+    const pendingCount = getPendingQueueCount(ctx.tripId, ctx.ledgerToken);
     if (!result?.offline && !result?.skipped && (result?.failedCount || 0) === 0 && pendingCount === 0) {
         window.tripStore?.setSlice('syncState', { mode: 'live', status: 'ready', pendingCount: 0 });
     } else {
@@ -564,9 +565,34 @@ window.addEventListener('shiori-expense-action', event => {
         tripId,
         ledgerToken
     };
+    const ctxAtDispatch = syncContext;
+    const targetExpKey = `expenses-${tripId}-${ledgerToken || 'local'}-v2`;
     persistAction(action).catch(err => {
         const code = String(err?.code || '');
         const isRevoked = /permission-denied|unauthenticated/.test(code);
+        const isStillActiveRoom = Boolean(
+            syncContext === ctxAtDispatch &&
+            String(window.currentTripId || '') === tripId &&
+            (!ledgerToken || syncContext?.ledgerToken === ledgerToken)
+        );
+        if (isRevoked) {
+            markRoomRevoked(tripId, ledgerToken);
+            if (action.type === 'upsert' && action.expense?.id && typeof window.shioriReadRawOfflineQueue === 'function' && typeof window.shioriWriteRawOfflineQueue === 'function') {
+                window.shioriWriteRawOfflineQueue(
+                    window.shioriReadRawOfflineQueue().filter(item => !(item?.id === action.expense.id && item?.tripId === tripId && (!ledgerToken || item?.ledgerToken === ledgerToken)))
+                );
+            }
+            if (isStillActiveRoom) {
+                teardownRoomListeners(ctxAtDispatch);
+                publishLedgerAccess('', false, 'revoked');
+                setIdentityControlLocked(false);
+                setSyncUi('error', '配布ルームが停止されました', '管理者から新しい登録リンクを受け取ってください。');
+                if (action.type === 'remove' && typeof window.alert === 'function') {
+                    window.alert('共有ルームが停止されたため削除できませんでした。');
+                }
+            }
+            return;
+        }
         if (action.type === 'upsert' && action.expense) {
             enqueueOfflineExpense({
                 ...action.expense,
@@ -574,33 +600,28 @@ window.addEventListener('shiori-expense-action', event => {
                 ledgerToken
             });
             try {
-                const items = readCachedExpenses();
+                const parsed = JSON.parse(localStorage.getItem(targetExpKey) || '[]');
+                const items = Array.isArray(parsed) ? parsed : [];
                 const idx = items.findIndex(item => item?.id === action.expense.id);
                 if (idx >= 0) {
                     items[idx] = { ...items[idx], pendingSync: true, syncStatus: 'pending' };
                 } else {
                     items.unshift({ ...action.expense, pendingSync: true, syncStatus: 'pending' });
                 }
-                localStorage.setItem(EXPENSE_KEY, JSON.stringify(items));
+                localStorage.setItem(targetExpKey, JSON.stringify(items));
             } catch {}
-            window.recalculateExpenses?.();
-        } else if (action.type === 'remove' && action.id) {
+            if (isStillActiveRoom) window.recalculateExpenses?.();
+        } else if (action.type === 'remove' && action.id && isStillActiveRoom) {
             if (typeof window.alert === 'function') {
                 window.alert('削除を同期できませんでした。通信状態を確認してください。共有台帳の内容を復元します。');
             }
-            if (syncContext && Array.isArray(syncContext.verifiedExpenses)) {
-                emitRemoteExpenses(syncContext.verifiedExpenses);
+            if (ctxAtDispatch && Array.isArray(ctxAtDispatch.verifiedExpenses)) {
+                emitRemoteExpenses(ctxAtDispatch.verifiedExpenses);
             } else {
                 window.recalculateExpenses?.();
             }
         }
-        if (isRevoked) {
-            markRoomRevoked(tripId, ledgerToken);
-            teardownRoomListeners();
-            publishLedgerAccess('', false, 'revoked');
-            setIdentityControlLocked(false);
-            setSyncUi('error', '配布ルームが停止されました', '管理者から新しい登録リンクを受け取ってください。');
-        } else {
+        if (isStillActiveRoom) {
             setSyncUi('local', '端末に保存しました', '通信状態を確認してください。入力内容はこの端末に残り、復帰後に自動共有されます。');
         }
     });
@@ -697,7 +718,7 @@ export async function redeemAccessId(value, passcodeInput = '') {
     try { trip = JSON.parse(grant.payloadJson); } catch (error) { throw accessError('access/invalid', 'Trip payload invalid'); }
     if (trip?.tripId !== grant.tripId || !trip?.days || typeof trip.days !== 'object' || Array.isArray(trip.days)) throw accessError('access/invalid', 'Trip payload mismatch');
     try {
-        await withTimeout(createOrJoinRoom(db, uid, grant.roomId, grantSecret), 10000, 'access/timeout');
+        await withTimeout(createOrJoinRoom(db, uid, grant.roomId, grantSecret), 11000, 'access/timeout');
     } catch (error) {
         if (String(error?.code || '').includes('permission-denied')) throw accessError('access/full', 'Room is full or inactive');
         throw error;
@@ -766,6 +787,7 @@ export async function initSyncEngine(tripId) {
     if (unsubscribeExpenses) { unsubscribeExpenses(); unsubscribeExpenses = null; }
     if (unsubscribeParticipants) { unsubscribeParticipants(); unsubscribeParticipants = null; }
     if (participantHeartbeat) { window.clearInterval(participantHeartbeat); participantHeartbeat = null; }
+    let activeLedgerToken = '';
     try {
         const roomParameters = ensureRoomParameters(tripId);
         if (!roomParameters) {
@@ -776,6 +798,7 @@ export async function initSyncEngine(tripId) {
             return;
         }
         const { roomId, grantSecret, ledgerToken } = roomParameters;
+        activeLedgerToken = ledgerToken;
         setSyncUi('connecting', '共有ルームへ接続中…', '参加権限とルーム状態を確認しています。');
         setIdentityControlLocked(true);
         EXPENSE_KEY = `expenses-${tripId}-${ledgerToken}-v2`;
@@ -805,7 +828,7 @@ export async function initSyncEngine(tripId) {
 
         let roomRef = doc(db, 'rooms', roomId);
         try {
-            ({ roomRef } = await withTimeout(createOrJoinRoom(db, uid, roomId, grantSecret), 6000, 'access/timeout'));
+            ({ roomRef } = await withTimeout(createOrJoinRoom(db, uid, roomId, grantSecret), 11000, 'access/timeout'));
         } catch (joinError) {
             if (String(joinError?.code || '').includes('permission-denied')) throw joinError;
         }
@@ -1099,6 +1122,9 @@ export async function initSyncEngine(tripId) {
         window.suggestionSyncService = null;
         window.expensePayerAliases = {};
         const code = String(error?.code || '');
+        if (code.includes('permission-denied')) {
+            markRoomRevoked(tripId, activeLedgerToken);
+        }
         publishLedgerAccess('', false, code.includes('permission-denied') ? 'revoked' : 'offline');
         if (code.includes('auth/operation-not-allowed')) {
             setSyncUi('error', '共有機能を利用できません', '管理者へ連絡してください。端末内では引き続き記録できます。');

@@ -10,7 +10,7 @@
     let enhancementRunId = 0;
     let remoteExpensesBound = false;
     let ledgerRevoked = false;
-    let ledgerRevokedTripId = '';
+    let ledgerRevokedScope = '';
 
     function safeLoad(key, fallback) {
         try {
@@ -109,11 +109,12 @@
             return false;
         }
         const unlocked = expenseIsUnlocked();
+        const scopeKey = `${tripId}:${String(window.currentTripLedgerToken || '')}`;
         const persistedRevoked = typeof window.shioriIsRoomRevoked === 'function'
             && window.shioriIsRoomRevoked(tripId, window.currentTripLedgerToken);
-        if (tripId !== ledgerRevokedTripId) {
+        if (scopeKey !== ledgerRevokedScope) {
             ledgerRevoked = persistedRevoked;
-            ledgerRevokedTripId = tripId;
+            ledgerRevokedScope = scopeKey;
         }
         if (reason === 'revoked' || persistedRevoked) {
             ledgerRevoked = true;
@@ -443,12 +444,13 @@
     function expenseMemberName(id, members = expenseMembers()) {
         const rawId = String(id || '').trim();
         const aliasedId = String(window.expensePayerAliases?.[rawId] || rawId).trim();
+        const uid = aliasedId || rawId;
         return members.find(member => member.id === aliasedId || member.id === rawId)?.name
             || window.memberNames?.[aliasedId]
             || window.memberNames?.[rawId]
             || (rawId === 'local'
                 ? String(localStorage.getItem('user_nickname') || '\u3053\u306e\u7aef\u672b').slice(0, 40)
-                : `参加者 (${(aliasedId || rawId).slice(0, 4)})`);
+                : (uid.length > 8 ? `参加者 (${uid.slice(0, 4)}…${uid.slice(-4)})` : `参加者 (${uid})`));
     }
 
     function buildExpenseSettlements(members, paidBy, total) {
@@ -480,8 +482,7 @@
         return transfers;
     }
 
-    function expenseLabel(expense) {
-        const members = expenseMembers();
+    function expenseLabel(expense, members = expenseMembers()) {
         const payerId = resolveExpensePayerId(expense.payer, members);
         const selectedNames = Array.isArray(expense.participantIds) && expense.participantIds.length
             ? expense.participantIds.map(id => expenseMemberName(id, members)).join('・')
@@ -510,17 +511,22 @@
             const resolvedId = resolveExpensePayerId(rawId, members);
             if (paidBy.has(resolvedId)) return resolvedId;
             const memberName = expenseMemberName(resolvedId, members);
-            const normName = normalizeMemberKey(memberName);
-            const existing = members.find(m => normalizeMemberKey(m.name) === normName);
-            if (existing) {
-                if (existing.id === 'local' && resolvedId !== 'local') {
-                    const prevPaid = paidBy.get('local') || 0;
-                    paidBy.delete('local');
-                    existing.id = resolvedId;
-                    paidBy.set(resolvedId, prevPaid);
-                    return resolvedId;
+            const hasKnownName = rawId === 'local'
+                || resolvedId === 'local'
+                || Boolean(window.memberNames?.[rawId] || window.memberNames?.[resolvedId]);
+            if (hasKnownName) {
+                const normName = normalizeMemberKey(memberName);
+                const existing = members.find(m => normalizeMemberKey(m.name) === normName);
+                if (existing) {
+                    if (existing.id === 'local' && resolvedId !== 'local') {
+                        const prevPaid = paidBy.get('local') || 0;
+                        paidBy.delete('local');
+                        existing.id = resolvedId;
+                        paidBy.set(resolvedId, prevPaid);
+                        return resolvedId;
+                    }
+                    return existing.id;
                 }
-                return existing.id;
             }
             const unknownMember = { id: resolvedId, name: memberName };
             members.push(unknownMember);
@@ -557,7 +563,7 @@
             const isPending = expense.syncStatus === 'pending' ||
                 expense.pendingSync === true ||
                 (typeof window.shioriIsExpensePendingSync === 'function' &&
-                 window.shioriIsExpensePendingSync(expense.id, window.currentTripId));
+                 window.shioriIsExpensePendingSync(expense.id, window.currentTripId, window.currentTripLedgerToken));
             if (isPending) {
                 const badge = document.createElement('span');
                 badge.className = 'expense-offline-badge';
@@ -566,7 +572,7 @@
                 badge.textContent = '📴 オフライン（端末に保存中）';
                 title.appendChild(badge);
             }
-            detail.textContent = expenseLabel(normalizedExp);
+            detail.textContent = expenseLabel(normalizedExp, members);
             amount.textContent = formatYen(expense.amount);
             remove.type = 'button';
             remove.textContent = '×';
@@ -831,7 +837,7 @@
                 if (!expenseIsUnlocked()) return;
                 const incoming = Array.isArray(event.detail) ? event.detail : [];
                 const merged = typeof window.shioriMergeWithOfflineQueue === 'function'
-                    ? window.shioriMergeWithOfflineQueue(incoming, window.currentTripId)
+                    ? window.shioriMergeWithOfflineQueue(incoming, window.currentTripId, window.currentTripLedgerToken)
                     : incoming;
                 safeSave(EXPENSE_KEY, merged);
                 renderExpenses();
