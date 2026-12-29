@@ -205,6 +205,24 @@ JR東海 のぞみ15号
       departureTime: '10:00',
       arrivalTime: '11:35',
     });
+    expect(parseTransitPasteText('ANA53\n出発: 羽田空港 2026/12/19 10:00\n到着: 新千歳空港 2026/12/19 11:35')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+      departureTime: '10:00',
+      arrivalTime: '11:35',
+    });
+    expect(parseTransitPasteText('ANA53\n出発: 羽田空港 12/19(土)10:00\n到着: 新千歳空港 12/19(土)11:35')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+    });
+    expect(parseTransitPasteText('SQ12 羽田空港 → シンガポール').departure).toBe('羽田空港');
+    expect(parseTransitPasteText('UA837 成田空港 → サンフランシスコ').departure).toBe('成田空港');
+    expect(parseTransitPasteText('ANA53\n10:00頃 → 11:35頃\n羽田空港 → 新千歳空港')).toMatchObject({
+      departure: '羽田空港',
+      arrival: '新千歳空港',
+      departureTime: '10:00',
+      arrivalTime: '11:35',
+    });
 
     const weekdayDate = parseTransitPasteText('ANA53\n羽田空港 → 新千歳空港\n出発: 2026/12/19(土) 10:00\n到着: 2026/12/19(土) 11:35');
     expect(weekdayDate.departure).toBe('羽田空港');

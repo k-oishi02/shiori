@@ -358,7 +358,7 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     if (!/[\p{L}\p{N}]/u.test(trimmed)) return true;
     const bare = trimmed
       .replace(/[（(]\s*(?:発|着)\s*[）)]/g, '')
-      .replace(/[（(]?\s*(?:予定|JST|確定|仮)\s*[）)]?/gi, '')
+      .replace(/[（(]?\s*(?:予定|JST|確定|仮|頃)\s*[）)]?/gi, '')
       .replace(/^[〜~\-–—→➔:：\s]+|[〜~\-–—→➔:：\s]+$/g, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -373,6 +373,7 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
       .replace(new RegExp(`\\s+${datePrefixSrc}\\s*$`, 'i'), '')
       .replace(new RegExp(`\\s+(?:発|着)?\\s*${clockSrc}.*$`, 'i'), '')
       .replace(new RegExp(`\\s*(?:発|着)?\\s*${clockSrc}(?:\\s*(?:JST|発|着|予定|頃|[（(](?:予定|発|着|確定|JST)[）)]))*\\s*$`, 'i'), '')
+      .replace(new RegExp(`\\s+${datePrefixSrc}\\s*$`, 'i'), '')
       .replace(/[（(]\s*$/, '')
       .replace(/^\s*[）)]/, '')
       .trim();
@@ -382,7 +383,7 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     const cleaned = stripEdgeClock(bounded);
     return cleaned && !isTimeOrDateOnly(cleaned) ? cleaned : '';
   };
-  const servicePrefixRe = new RegExp(`^(?:(?:${airlineCodeSrc})\\s*\\d{1,4}|(?:${trainNameSrc})\\s*\\d{1,3}\\s*号)\\s+`, 'i');
+  const servicePrefixRe = new RegExp(`^(?:(?:${airlineCodeSrc}|[A-Z]{2,3})\\s*\\d{1,4}|(?:${trainNameSrc})\\s*\\d{1,3}\\s*号)\\s+`, 'i');
   const cleanArrowSide = (raw: string, isDeparture: boolean) => {
     let s = raw.replace(isDeparture ? /^(?:出発地?|発|区間)[：:\s]+/ : /^(?:到着地?|着)[：:\s]+/, '').trim();
     if (isDeparture) {
