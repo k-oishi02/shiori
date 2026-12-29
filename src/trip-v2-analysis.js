@@ -62,8 +62,8 @@ export function analyzeTrip(raw) {
       const range = parseTimeRange(card.time);
       if (!range) issues.push(issue('error', 'time', `${label}: 時刻は「09:00 - 10:00」形式で入力してください。`, `${path}.time`));
       if (!card.title) issues.push(issue('error', 'card-title', `${label}: タイトルがありません。`, `${path}.title`));
-      if (!card.badge) issues.push(issue('error', 'badge', `${label}: バッジがありません。`, `${path}.badge`));
-      if (!card.desc) issues.push(issue('error', 'description', `${label}: 説明がありません。`, `${path}.desc`));
+      if (!card.badge) issues.push(issue('warning', 'badge', `${label}: バッジがありません。`, `${path}.badge`));
+      if (!card.desc) issues.push(issue('warning', 'description', `${label}: 説明がありません。`, `${path}.desc`));
       if (range && previousEnd != null) {
         const gap = range.start - previousEnd;
         if (gap < 0) issues.push(issue('error', 'overlap', `${label}: 前の予定と${Math.abs(gap)}分重複しています。`, path));
@@ -95,7 +95,7 @@ export function analyzeTrip(raw) {
       if (/タクシー|TAXI/i.test(`${card.title} ${card.desc}`)) issues.push(issue('error', 'taxi', `${label}: タクシー利用が残っています。`, path));
       if (/へ移動$|移動のみ/.test(card.title)) issues.push(issue('warning', 'move-card', `${label}: 移動専用カードは目的地カードへ統合してください。`, path));
       if (/レンタカー/.test(`${card.title} ${card.desc}`) && /フェリー.*(載|乗せ)|車両航送/.test(card.desc)) issues.push(issue('error', 'car-ferry', `${label}: レンタカーをフェリーへ載せる記述があります。`, path));
-      if (card.image && !IMAGE_PATTERN.test(card.image)) issues.push(issue('error', 'image', `${label}: 画像ファイル名が不正です。`, `${path}.image`));
+      if (card.image && !IMAGE_PATTERN.test(card.image) && !validHttpsUrl(card.image)) issues.push(issue('error', 'image', `${label}: 画像ファイル名またはHTTPS URLが不正です。`, `${path}.image`));
       ['official', 'tabelog', 'jalan', 'asoview'].forEach(key => {
         if (!validHttpsUrl(card[key])) issues.push(issue('error', 'url', `${label}: ${key}はHTTPS URLにしてください。`, `${path}.${key}`));
       });
@@ -226,8 +226,20 @@ export function settlementTransfers(members, expenses) {
     selected.forEach(id => balance.set(id, balance.get(id) - share));
   });
 
-  const creditors = [...balance].filter(([, value]) => value > 0.5).map(([id, value]) => ({ id, value }));
-  const debtors = [...balance].filter(([, value]) => value < -0.5).map(([id, value]) => ({ id, value: -value }));
+  // Largest-remainder rounding on net balances guarantees exact zero-sum integer yen (< 1 yen drift per person).
+  const floored = [...balance].map(([id, val]) => {
+    const intVal = Math.floor(val);
+    return { id, intVal, frac: val - intVal };
+  });
+  const totalFloor = floored.reduce((sum, item) => sum + item.intVal, 0);
+  const remaindersToAdd = Math.max(0, Math.min(floored.length, -totalFloor));
+  if (remaindersToAdd > 0) {
+    const byFrac = [...floored].sort((a, b) => b.frac - a.frac || a.id.localeCompare(b.id));
+    for (let i = 0; i < remaindersToAdd; i += 1) byFrac[i].intVal += 1;
+  }
+
+  const creditors = floored.filter(item => item.intVal > 0).map(item => ({ id: item.id, value: item.intVal }));
+  const debtors = floored.filter(item => item.intVal < 0).map(item => ({ id: item.id, value: -item.intVal }));
   const transfers = [];
   let debtorIndex = 0;
   let creditorIndex = 0;
@@ -240,19 +252,19 @@ export function settlementTransfers(members, expenses) {
     const fromName = names.get(debtor.id) || debtor.id;
     const toName = names.get(creditor.id) || creditor.id;
 
-    if (amount >= 0.5 && debtor.id !== creditor.id && fromName !== toName) {
+    if (amount > 0 && debtor.id !== creditor.id && fromName !== toName) {
       transfers.push({
         from: debtor.id,
         fromName,
         to: creditor.id,
         toName,
-        amount: Math.round(amount)
+        amount
       });
     }
     debtor.value -= amount;
     creditor.value -= amount;
-    if (debtor.value < 0.5) debtorIndex += 1;
-    if (creditor.value < 0.5) creditorIndex += 1;
+    if (debtor.value === 0) debtorIndex += 1;
+    if (creditor.value === 0) creditorIndex += 1;
   }
   return transfers;
 }

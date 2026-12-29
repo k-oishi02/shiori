@@ -145,16 +145,16 @@ export function cleanTransit(value) {
 }
 
 const CARRIER_APP_RULES = Object.freeze([
-  Object.freeze({ id: 'ana', re: /全日空|\bANA\b|\bNH\d+/i, label: 'ANAアプリ', webUrl: 'https://www.ana.co.jp/', androidIntent: 'intent://#Intent;scheme=https;package=jp.co.ana.android.travel;S.browser_fallback_url=https%3A%2F%2Fwww.ana.co.jp%2F;end', iosUrl: 'anaapp://' }),
-  Object.freeze({ id: 'jal', re: /日本航空|\bJAL\b|\bJL\d+/i, label: 'JALを開く', webUrl: 'https://www.jal.co.jp/jp/ja/' }),
-  Object.freeze({ id: 'jetstar', re: /ジェットスター|jetstar|\bGK\d+/i, label: 'Jetstar 予約管理', webUrl: 'https://www.jetstar.com/jp/ja/manage-bookings' }),
-  Object.freeze({ id: 'peach', re: /ピーチ|peach|\bMM\d+/i, label: 'Peach 予約確認', webUrl: 'https://www.flypeach.com/um/trips' }),
-  Object.freeze({ id: 'airdo', re: /エアドゥ|エア・ドゥ|air\s*do|\bHD\d+/i, label: 'AIRDO', webUrl: 'https://www.airdo.jp/' }),
-  Object.freeze({ id: 'skymark', re: /スカイマーク|skymark|\bBC\d+/i, label: 'スカイマーク', webUrl: 'https://www.skymark.co.jp/ja/' }),
-  Object.freeze({ id: 'starflyer', re: /スターフライヤー|star\s*flyer|\b7G\d+/i, label: 'スターフライヤー', webUrl: 'https://www.starflyer.jp/' }),
-  Object.freeze({ id: 'solaseed', re: /ソラシド|solaseed|\b6J\d+/i, label: 'ソラシドエア', webUrl: 'https://www.solaseedair.jp/' }),
-  Object.freeze({ id: 'spring', re: /春秋|spring|\bIJ\d+/i, label: 'Spring Japan', webUrl: 'https://jp.ch.com/' }),
-  Object.freeze({ id: 'zipair', re: /zipair|ジップエア|\bZG\d+/i, label: 'ZIPAIR', webUrl: 'https://www.zipair.net/ja' }),
+  Object.freeze({ id: 'ana', re: /全日空|\bANA(?:\b|\s*\d+)|\bNH\s*\d+/i, label: 'ANAアプリ', webUrl: 'https://www.ana.co.jp/', androidIntent: 'intent://#Intent;scheme=https;package=jp.co.ana.android.travel;S.browser_fallback_url=https%3A%2F%2Fwww.ana.co.jp%2F;end', iosUrl: 'anaapp://' }),
+  Object.freeze({ id: 'jal', re: /日本航空|\bJAL(?:\b|\s*\d+)|\bJL\s*\d+/i, label: 'JALを開く', webUrl: 'https://www.jal.co.jp/jp/ja/' }),
+  Object.freeze({ id: 'jetstar', re: /ジェットスター|jetstar|\bGK\s*\d+/i, label: 'Jetstar 予約管理', webUrl: 'https://www.jetstar.com/jp/ja/manage-bookings' }),
+  Object.freeze({ id: 'peach', re: /ピーチ|peach|\bMM\s*\d+/i, label: 'Peach 予約確認', webUrl: 'https://www.flypeach.com/um/trips' }),
+  Object.freeze({ id: 'airdo', re: /エアドゥ|エア・ドゥ|air\s*do|\bHD\s*\d+/i, label: 'AIRDO', webUrl: 'https://www.airdo.jp/' }),
+  Object.freeze({ id: 'skymark', re: /スカイマーク|skymark|\bBC\s*\d+/i, label: 'スカイマーク', webUrl: 'https://www.skymark.co.jp/ja/' }),
+  Object.freeze({ id: 'starflyer', re: /スターフライヤー|star\s*flyer|\b7G\s*\d+/i, label: 'スターフライヤー', webUrl: 'https://www.starflyer.jp/' }),
+  Object.freeze({ id: 'solaseed', re: /ソラシド|solaseed|\b6J\s*\d+/i, label: 'ソラシドエア', webUrl: 'https://www.solaseedair.jp/' }),
+  Object.freeze({ id: 'spring', re: /春秋|spring|\bIJ\s*\d+/i, label: 'Spring Japan', webUrl: 'https://jp.ch.com/' }),
+  Object.freeze({ id: 'zipair', re: /zipair|ジップエア|\bZG\s*\d+/i, label: 'ZIPAIR', webUrl: 'https://www.zipair.net/ja' }),
   Object.freeze({ id: 'smartex', re: /スマートEX|JR東海|のぞみ|ひかり|こだま/i, label: 'スマートEX', webUrl: 'https://smart-ex.jp/' }),
   Object.freeze({ id: 'ekinet', re: /えきねっと|JR東日本|JR北海道|はやぶさ|こまち|北斗/i, label: 'えきねっと', webUrl: 'https://www.eki-net.com/' }),
   Object.freeze({ id: 'tokaikisen', re: /東海汽船|さるびあ丸/i, label: '東海汽船', webUrl: 'https://www.tokaikisen.co.jp/' })

@@ -417,6 +417,7 @@
   .card-dialog, .v2-dialog { background: var(--sh-surface); border: 1px solid var(--sh-line); border-radius: var(--sh-radius-lg); color: var(--sh-ink); box-shadow: 0 28px 90px rgba(28,41,38,.22); }
   .card-dialog::backdrop, .v2-dialog::backdrop { background: rgba(21,31,29,.48); backdrop-filter: blur(4px); }
   .toast { background: #20312f; color: white; border-radius: var(--sh-radius-sm); }
+  .toast.error { background: #b91c1c; border: 1px solid #f87171; color: #ffffff; }
 
   @media (min-width: 1080px) {
     .editor-grid { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 20px; }

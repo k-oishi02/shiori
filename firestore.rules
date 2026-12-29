@@ -34,7 +34,7 @@ rules_version = '2';
 //   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
 //   - updatedBy: string (optional, 1..128 chars)
 //
-// Collection: publishedTrips/{tripId} (admin-only)
+// Collection: publishedTrips/{tripId} (admin-only read/create/update; delete owner-only)
 //   - tripId: string (required, matches doc ID, 1..80 chars, immutable)
 //   - title: string (required, 1..120 chars)
 //   - published: bool (required)
@@ -108,12 +108,18 @@ rules_version = '2';
 //   - status: string 'active' | 'revoked' | 'deleting' (required)
 //   - capacity: int (required, 1..50)
 //   - members: map (required, size <= 50, values bool)
+//   - revokedMembers: map (optional, size <= 200, uid -> bool; true blocks self-rejoin)
 //   - accessIdHash: string (required, 1..128 chars, immutable)
+//   - joinSecretHash: string (optional, 1..128 chars, immutable once set; SHA-256 hex of separate v2 join secret)
 //   - joined: bool (optional; set to true by src/firebase-sync.js on self-join)
-//   - joinProof: string (optional; SHA-256 of accessId, verified == accessIdHash on self-join)
+//   - joinProof: string (optional; legacy rooms only: SHA-256 of accessId, verified == accessIdHash on self-join)
 //   - createdAt: timestamp | ISO 8601 string (optional, <= 40 chars, immutable)
 //   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
 //   - createdBy: string (optional, 1..128 chars, immutable)
+//
+// Subcollection: rooms/{roomId}/joinProofs/{uid}
+//   - proof: string (required, 1..128 chars; SHA-256 verified against room joinSecretHash on hardened v2 self-join)
+//   - updatedAt: timestamp | ISO 8601 string (optional, <= 40 chars)
 //
 // Subcollection: rooms/{roomId}/participants/{uid}
 //   - nickname: string (required, 1..40 chars)
@@ -570,8 +576,8 @@ service cloud.firestore {
     function isValidRoom(data) {
       return hasRequiredFields(['tripId', 'status', 'capacity', 'members', 'accessIdHash']) &&
         hasOnlyAllowedFields([
-          'schemaVersion', 'tripId', 'label', 'status', 'capacity', 'members',
-          'accessIdHash', 'joined', 'joinProof', 'createdAt', 'updatedAt', 'createdBy'
+          'schemaVersion', 'tripId', 'label', 'status', 'capacity', 'members', 'revokedMembers',
+          'accessIdHash', 'joinSecretHash', 'joined', 'joinProof', 'createdAt', 'updatedAt', 'createdBy'
         ]) &&
         (!('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion == 2)) &&
         validStringLength(data, 'tripId', 1, 80) &&
@@ -582,7 +588,9 @@ service cloud.firestore {
         data.capacity <= 50 &&
         data.members is map &&
         data.members.size() <= 50 &&
+        (!('revokedMembers' in data) || (data.revokedMembers is map && data.revokedMembers.size() <= 200)) &&
         validStringLength(data, 'accessIdHash', 1, 128) &&
+        isOptionalString(data, 'joinSecretHash', 1, 128) &&
         (!('joined' in data) || data.joined is bool) &&
         isOptionalString(data, 'joinProof', 1, 128) &&
         isValidOptionalTimestampOrIso(data, 'createdAt') &&
@@ -590,7 +598,23 @@ service cloud.firestore {
         isOptionalString(data, 'createdBy', 1, 128);
     }
 
-    function isValidRoomSelfJoin() {
+    function isValidJoinProof(data) {
+      return data.keys().hasAll(['proof']) &&
+        data.keys().hasOnly(['proof', 'updatedAt']) &&
+        data.proof is string &&
+        data.proof.size() >= 1 &&
+        data.proof.size() <= 128 &&
+        isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function hasValidV2JoinProof(roomId) {
+      return existsAfter(/databases/$(database)/documents/rooms/$(roomId)/joinProofs/$(request.auth.uid)) &&
+        'proof' in getAfter(/databases/$(database)/documents/rooms/$(roomId)/joinProofs/$(request.auth.uid)).data &&
+        getAfter(/databases/$(database)/documents/rooms/$(roomId)/joinProofs/$(request.auth.uid)).data.proof is string &&
+        hashing.sha256(getAfter(/databases/$(database)/documents/rooms/$(roomId)/joinProofs/$(request.auth.uid)).data.proof).toHexString().lower() == resource.data.joinSecretHash.lower();
+    }
+
+    function isValidRoomSelfJoin(roomId) {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       return isSignedIn() &&
         resource.data.status == 'active' &&
@@ -598,8 +622,10 @@ service cloud.firestore {
         resource.data.capacity is int &&
         resource.data.capacity >= 1 &&
         resource.data.capacity <= 50 &&
-        // src/firebase-sync.js sends { members.<uid>: true, joined: true, joinProof: sha256(accessId), updatedAt }.
-        affected.hasOnly(['members', 'joined', 'joinProof', 'updatedAt']) &&
+        (!('revokedMembers' in resource.data) ||
+          (resource.data.revokedMembers is map &&
+            (!(request.auth.uid in resource.data.revokedMembers) ||
+              resource.data.revokedMembers[request.auth.uid] != true))) &&
         !(request.auth.uid in resource.data.members) &&
         'members' in request.resource.data &&
         request.resource.data.members is map &&
@@ -611,9 +637,24 @@ service cloud.firestore {
         request.resource.data.members.size() <= resource.data.capacity &&
         'joined' in request.resource.data &&
         request.resource.data.joined == true &&
-        'joinProof' in request.resource.data &&
-        request.resource.data.joinProof is string &&
-        request.resource.data.joinProof == resource.data.accessIdHash &&
+        (
+          (
+            // Hardened v2 room: proof lives in private joinProofs/{uid} and is verified via sha256 against joinSecretHash.
+            'joinSecretHash' in resource.data &&
+            resource.data.joinSecretHash is string &&
+            resource.data.joinSecretHash.size() > 0 &&
+            affected.hasOnly(['members', 'joined', 'updatedAt']) &&
+            hasValidV2JoinProof(roomId)
+          ) ||
+          (
+            // Legacy live room compatibility (no joinSecretHash): src/firebase-sync.js sends joinProof == accessIdHash.
+            !('joinSecretHash' in resource.data) &&
+            affected.hasOnly(['members', 'joined', 'joinProof', 'updatedAt']) &&
+            'joinProof' in request.resource.data &&
+            request.resource.data.joinProof is string &&
+            request.resource.data.joinProof == resource.data.accessIdHash
+          )
+        ) &&
         isValidRoom(request.resource.data);
     }
 
@@ -746,14 +787,14 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
 
-    // Published trips snapshot (admin-only; participants read via secret-hashed accessGrants)
+    // Published trips snapshot (admin-only; delete owner-only; participants read via secret-hashed accessGrants)
     match /publishedTrips/{tripId} {
       allow read: if isActiveAdmin();
       allow create: if isActiveAdmin() && isValidPublishedTrip(request.resource.data, tripId);
       allow update: if isActiveAdmin() &&
         isValidPublishedTrip(request.resource.data, tripId) &&
         isImmutableIfPresent('tripId');
-      allow delete: if isActiveAdmin();
+      allow delete: if isOwner();
     }
 
     // Immutable publication history (editors may append; only owners may modify/delete)
@@ -847,9 +888,20 @@ service cloud.firestore {
       allow update: if (
         isActiveAdmin() &&
         isValidRoom(request.resource.data) &&
-        areImmutableFieldsUnchanged(['tripId', 'accessIdHash', 'createdAt', 'createdBy'])
-      ) || isValidRoomSelfJoin();
+        areImmutableFieldsUnchanged(['tripId', 'accessIdHash', 'createdAt', 'createdBy']) &&
+        isImmutableIfPresent('joinSecretHash')
+      ) || isValidRoomSelfJoin(roomId);
       allow delete: if isActiveAdmin();
+
+      // Per-user ephemeral join proof for hardened v2 room self-join (verified via hashing.sha256)
+      match /joinProofs/{uid} {
+        allow get: if isActiveAdmin() || (isSignedIn() && request.auth.uid == uid);
+        allow list: if isActiveAdmin();
+        allow create, update: if isSignedIn() &&
+          request.auth.uid == uid &&
+          isValidJoinProof(request.resource.data);
+        allow delete: if isActiveAdmin();
+      }
 
       // Participant presence records
       match /participants/{uid} {

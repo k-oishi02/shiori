@@ -47,8 +47,8 @@ function detectAirline(carrier?: string, serviceName?: string): AirlineCode | nu
   if (/ソラシド|solaseed|\b6J\s*\d+/i.test(text) || /^6J$/i.test((carrier || '').trim())) return 'SOLASEED';
   if (/春秋|spring|\bIJ\s*\d+/i.test(text) || /^IJ$/i.test((carrier || '').trim())) return 'SPRING';
   if (/zipair|ジップエア|\bZG\s*\d+/i.test(text) || /^ZG$/i.test((carrier || '').trim())) return 'ZIPAIR';
-  if (/日本航空|\bJAL\b|\bJL\s*\d+/i.test(text) || /^JL\d+/i.test((serviceName || '').trim())) return 'JAL';
-  if (/全日空|\bANA\b|\bNH\s*\d+/i.test(text) || /^NH\d+/i.test((serviceName || '').trim())) return 'ANA';
+  if (/日本航空|\bJAL(?:\b|\s*\d+)|\bJL\s*\d+/i.test(text) || /^JL\d+/i.test((serviceName || '').trim())) return 'JAL';
+  if (/全日空|\bANA(?:\b|\s*\d+)|\bNH\s*\d+/i.test(text) || /^NH\d+/i.test((serviceName || '').trim())) return 'ANA';
   return null;
 }
 
@@ -206,7 +206,7 @@ export interface CarrierAppLink {
 
 const CARRIER_APP_RULES: Array<{ re: RegExp; link: CarrierAppLink }> = [
   {
-    re: /全日空|\bANA\b|\bNH\s*\d+/i,
+    re: /全日空|\bANA(?:\b|\s*\d+)|\bNH\s*\d+/i,
     link: {
       id: 'ana',
       label: 'ANAアプリ',
@@ -217,7 +217,7 @@ const CARRIER_APP_RULES: Array<{ re: RegExp; link: CarrierAppLink }> = [
     },
   },
   {
-    re: /日本航空|\bJAL\b|\bJL\s*\d+/i,
+    re: /日本航空|\bJAL(?:\b|\s*\d+)|\bJL\s*\d+/i,
     link: { id: 'jal', label: 'JALを開く', webUrl: 'https://www.jal.co.jp/jp/ja/' },
   },
   {

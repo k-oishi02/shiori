@@ -329,7 +329,6 @@ export function confirmAdoptCandidate(store, event, callbacks = {}) {
   const result = updateAdoptPreview(store);
   if (result.errors.length) return showToast(result.errors[0], true);
   const desc = $('adopt-card-desc').value.trim();
-  if (!desc) return showToast('参加者向けの説明文を入力してください。', true);
   if (result.warnings.length && !window.confirm(`${result.warnings.join('\n')}\n内容を確認して追加しますか？`)) return;
   const dayKey = $('adopt-day-select').value;
   const newCard = cleanCard({

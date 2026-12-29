@@ -94,6 +94,7 @@ interface ItinerarySheetProps {
   onUndo: () => void;
   onRedo: () => void;
   onExportJson: () => void;
+  mobileView?: 'list' | 'map';
 }
 
 type SheetTab = 'timeline' | 'candidates' | 'checklist';
@@ -177,7 +178,7 @@ function SortableSpotCard({
         tabIndex={0}
         onClick={onSelect}
         onKeyDown={(e) => {
-          if (e.target !== e.currentTarget) return;
+          if (e.target !== e.currentTarget || e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onSelect();
@@ -286,6 +287,7 @@ export function ItinerarySheet({
   onUndo,
   onRedo,
   onExportJson,
+  mobileView = 'list',
 }: ItinerarySheetProps) {
   const [tab, setTab] = useState<SheetTab>('timeline');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -329,7 +331,11 @@ export function ItinerarySheet({
   };
 
   return (
-    <aside className="glass-panel fixed top-[72px] bottom-4 left-4 z-20 flex w-[calc(100vw-2rem)] max-w-[372px] flex-col overflow-hidden rounded-[24px] sm:top-4">
+    <aside
+      className={`glass-panel fixed top-[72px] bottom-4 left-4 z-20 w-[calc(100vw-2rem)] max-w-[372px] flex-col overflow-hidden rounded-[24px] md:top-4 md:w-[340px] lg:w-[372px] ${
+        mobileView === 'map' ? 'hidden md:flex' : 'flex'
+      }`}
+    >
       {/* Soft Pastel Cover Header */}
       <div
         className="relative shrink-0 p-4 border-b"
@@ -731,6 +737,7 @@ export function ItinerarySheet({
                 >
                   <button
                     type="button"
+                    aria-label={`${checked ? '未完了に戻す' : '完了にする'}: ${label}`}
                     onClick={() => onToggleChecklist(idx)}
                     className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
                       checked

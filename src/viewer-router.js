@@ -77,10 +77,10 @@ export function forgetTripAccess(tripId) {
   delete access[tripId];
   safeCacheSet(TRIP_ACCESS_KEY, JSON.stringify(access));
   if (typeof window !== 'undefined' && typeof window.shioriReadRawOfflineQueue === 'function') window.shioriWriteRawOfflineQueue?.(window.shioriReadRawOfflineQueue().filter(i => i?.tripId !== tripId));
-  const prefixes = [`${MANAGED_TRIP_CACHE_PREFIX}${tripId}:`, `shiori-journey-v4:${tripId}`, `shiori-live-itinerary-v1:${tripId}`, `shiori-recap-v4:${tripId}`, `expenses-${tripId}-`, `checklist-${tripId}-`, `shiori-device-owner-v2-${tripId}-`];
+  const esc = String(tripId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), matchKey = new RegExp(`^(?:${MANAGED_TRIP_CACHE_PREFIX}${esc}:|(?:shiori-journey-v4|shiori-live-itinerary-v1|shiori-recap-v4):${esc}$|expenses-${esc}-(?:[A-Za-z0-9_-]{43}|local)-v2$|checklist-${esc}-v1$|shiori-device-owner-v2-${esc}-(?:[A-Za-z0-9_-]{43}|local)$)`);
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const k = localStorage.key(i) || '';
-    if (prefixes.some(p => k === p || k.startsWith(p))) localStorage.removeItem(k);
+    if (matchKey.test(k)) localStorage.removeItem(k);
   }
 }
 

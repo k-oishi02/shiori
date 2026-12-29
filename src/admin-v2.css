@@ -782,9 +782,8 @@
   }
 
   /* Buttons & Keyboard Hint */
-  html:has(#admin-app) .button,
-  html:has(#admin-app) button,
-  html:has(#admin-auth) .button {
+  :where(html:has(#admin-app)) :where(.button, button),
+  :where(html:has(#admin-auth)) :where(.button) {
     border-radius: .55rem;
     border: 1px solid var(--sh-line);
     background: rgba(255, 255, 255, 0.04);
@@ -792,22 +791,31 @@
     font-weight: 600;
     transition: background .15s ease, border-color .15s ease, transform .1s ease;
   }
-  html:has(#admin-app) .button:hover,
-  html:has(#admin-app) button:hover {
+  :where(html:has(#admin-app)) :where(.button, button):hover {
     background: rgba(255, 255, 255, 0.08);
     border-color: rgba(255, 255, 255, 0.16);
+  }
+  html:has(#admin-app) .button.danger {
+    background: rgba(248, 113, 113, 0.14);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fca5a5;
+  }
+  html:has(#admin-app) .button.danger:hover {
+    background: rgba(248, 113, 113, 0.24);
+    border-color: rgba(248, 113, 113, 0.65);
+    color: #fee2e2;
   }
   html:has(#admin-app) .button.primary,
   html:has(#admin-app) .primary,
   html:has(#admin-auth) .button.primary {
     border-color: rgba(165, 180, 252, 0.35);
-    background: linear-gradient(180deg, #7c8cff 0%, #5b6cf6 100%);
+    background: linear-gradient(180deg, #4f5ee6 0%, #3b49d4 100%);
     color: #ffffff;
-    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 6px 16px rgba(91, 108, 246, 0.28);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 6px 16px rgba(59, 73, 212, 0.32);
   }
   html:has(#admin-app) .button.primary:hover,
   html:has(#admin-app) .primary:hover {
-    background: linear-gradient(180deg, #8b99ff 0%, #6576fa 100%);
+    background: linear-gradient(180deg, #5a68ef 0%, #4453dd 100%);
     border-color: rgba(199, 210, 254, 0.55);
   }
   html:has(#admin-app) .button.ghost {

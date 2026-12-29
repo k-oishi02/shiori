@@ -95,7 +95,8 @@ export function activeItem(timeline, dateKey, nowTimestamp = new Date()) {
   if (arrived) return arrived;
 
   const nowDate = nowTimestamp instanceof Date ? nowTimestamp : (nowTimestamp != null ? new Date(nowTimestamp) : new Date());
-  const minute = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const jstParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(nowDate).map(p => [p.type, p.value]));
+  const minute = (Number(jstParts.hour) % 24) * 60 + Number(jstParts.minute);
   const todayKey = localDateKey(nowDate);
 
   if (dateKey === todayKey) {
@@ -122,7 +123,7 @@ export function parseCardLinks(value) {
   return toText(value).split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
     const [label = '', url = '', androidUrl = '', iosUrl = '', icon = ''] = line.split('|').map(part => part.trim());
     const link = { label, url };
-    if (label === 'ルート') link.kind = 'route';
+    if (label === 'ルート' || /\/maps\/dir\//i.test(url)) link.kind = 'route';
     if (androidUrl) link.androidUrl = androidUrl;
     if (iosUrl) link.iosUrl = iosUrl;
     if (icon) link.icon = icon;

@@ -274,34 +274,32 @@ describe('Adversarial Stress & White-Box Hardening Suite (M5 Phase 2)', () => {
       assert.deepEqual(settlementTransfers(members, [{ amount: '0', payer: 'u1' }]), []);
     });
 
-    it('handles 1-yen fractional distribution across 3+ participants (sub-yen rounding behavior)', () => {
+    it('handles 1-yen fractional distribution across 3+ participants (largest-remainder zero-sum)', () => {
       const members = [
         { id: 'u1', name: 'Alice' },
         { id: 'u2', name: 'Bob' },
         { id: 'u3', name: 'Charlie' }
       ];
+      const assertZeroSumBounded = (amount, transfers) => {
+        const net = new Map(members.map(m => [m.id, 0]));
+        net.set('u1', amount);
+        transfers.forEach(t => {
+          assert.ok(Number.isInteger(t.amount) && t.amount > 0);
+          net.set(t.from, net.get(t.from) + t.amount);
+          net.set(t.to, net.get(t.to) - t.amount);
+        });
+        const exactShare = amount / members.length;
+        let sum = 0;
+        members.forEach(m => {
+          sum += net.get(m.id);
+          assert.ok(Math.abs(net.get(m.id) - exactShare) < 1, `${m.id} drift >= 1 yen for amount=${amount}`);
+        });
+        assert.equal(sum, amount, 'total paid across all members must strictly equal expense amount');
+      };
 
-      // 1 yen across 3 people: share = 0.333 yen.
-      // u1 balance = +0.667, u2 balance = -0.333, u3 balance = -0.333.
-      // Under Japanese Yen cash rules, sub-0.5 yen debits are not collected (-0.333 > -0.5),
-      // so debtors list is empty and 0 transfers are produced.
-      const transfer1 = settlementTransfers(members, [{ amount: 1, payer: 'u1' }]);
-      assert.deepEqual(transfer1, []);
-
-      // 2 yen across 3 people: share = 0.667 yen.
-      // u1 balance = +1.333, u2 = -0.667, u3 = -0.667. Both < -0.5!
-      // u2 -> u1: 1 yen, u3 -> u1: 1 yen. Total transferred = 2 yen!
-      const transfer2 = settlementTransfers(members, [{ amount: 2, payer: 'u1' }]);
-      assert.equal(transfer2.length, 2);
-      const total2 = transfer2.reduce((sum, t) => sum + t.amount, 0);
-      assert.equal(total2, 2, '2-yen expense across 3 members produces exactly 2 yen in transfers');
-
-      // 10 yen across 3 people: share = 3.333 yen.
-      // u2 -> u1: 3 yen, u3 -> u1: 3 yen. Total transferred = 6 yen (payer absorbed 4 yen).
-      const transfer10 = settlementTransfers(members, [{ amount: 10, payer: 'u1' }]);
-      assert.equal(transfer10.length, 2);
-      const total10 = transfer10.reduce((sum, t) => sum + t.amount, 0);
-      assert.equal(total10, 6);
+      assertZeroSumBounded(1, settlementTransfers(members, [{ amount: 1, payer: 'u1' }]));
+      assertZeroSumBounded(2, settlementTransfers(members, [{ amount: 2, payer: 'u1' }]));
+      assertZeroSumBounded(10, settlementTransfers(members, [{ amount: 10, payer: 'u1' }]));
     });
 
     it('strictly ignores negative amounts, -Infinity, NaN, and corrupt types', () => {

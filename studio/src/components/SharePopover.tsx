@@ -139,6 +139,8 @@ export function SharePopover({
   const [history, setHistory] = useState<PublishHistoryEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const fetchSeqRef = useRef(0);
+  const ensureRoomPromiseRef = useRef<Promise<DistributionRecord> | null>(null);
   const distributionsRef = useRef(distributions);
   distributionsRef.current = distributions;
 
@@ -211,13 +213,14 @@ export function SharePopover({
       }
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
         setOpen(false);
       }
     };
-    let cancelled = false;
+    const seq = ++fetchSeqRef.current;
     if (open) {
       document.addEventListener('mousedown', onOutside);
       document.addEventListener('keydown', onKey);
@@ -227,7 +230,7 @@ export function SharePopover({
             loadMemberGroups(),
             loadGoogleContacts(),
           ]);
-          if (cancelled) return;
+          if (fetchSeqRef.current !== seq) return;
           setGroups(loadedGroups);
           setContacts(loadedContacts);
           const discovered = await loadDiscoveredGoogleContacts(
@@ -235,27 +238,35 @@ export function SharePopover({
             loadedGroups,
             session.email
           );
-          if (cancelled) return;
+          if (fetchSeqRef.current !== seq) return;
           setDiscoveredContacts(discovered);
         })();
       }
     }
     return () => {
-      cancelled = true;
+      fetchSeqRef.current += 1;
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onKey);
     };
   }, [open, session.mode, session.email]);
 
   const ensureActiveRoom = async (): Promise<DistributionRecord> => {
-    if (tripDists.length > 0) return tripDists[0];
-    return createDistributionRoom({
+    const existing = distributionsRef.current.find(
+      (d) => d.tripId === trip.tripId && d.status === 'active'
+    );
+    if (existing) return existing;
+    if (ensureRoomPromiseRef.current) return ensureRoomPromiseRef.current;
+    const promise = createDistributionRoom({
       trip,
       label: 'メンバー共有',
       capacity: 15,
       adminUid: session.uid,
       passcode: generateRandomPasscode(4),
+    }).finally(() => {
+      ensureRoomPromiseRef.current = null;
     });
+    ensureRoomPromiseRef.current = promise;
+    return promise;
   };
 
   const handleLoadHistory = async () => {
@@ -284,7 +295,10 @@ export function SharePopover({
     }
   };
 
-  const handleSendEmails = async (emails: Array<{ email: string; nickname?: string }>) => {
+  const handleSendEmails = async (
+    emails: Array<{ email: string; nickname?: string }>,
+    clearSelection = true
+  ) => {
     if (emailSending || session.mode !== 'cloud' || !published) return;
     if (validationErrors.length > 0) {
       onNotify('公開前の検証エラーを解消してから共有してください。', 'error');
@@ -305,7 +319,7 @@ export function SharePopover({
         tripTitle: trip.title,
       });
       setEmailInput('');
-      setSelectedEmails(new Set());
+      if (clearSelection) setSelectedEmails(new Set());
       onNotify(
         dist.passcode
           ? `${count}名へ共有しました（🔒 相手の初回閲覧時にパスコード「${dist.passcode}」が必要です）。`
@@ -828,7 +842,7 @@ export function SharePopover({
                       onSubmit={(e) => {
                         e.preventDefault();
                         const emails = parseEmailList(emailInput).map((email) => ({ email }));
-                        void handleSendEmails(emails);
+                        void handleSendEmails(emails, false);
                       }}
                       className="flex gap-1.5"
                     >

@@ -22,6 +22,8 @@ import type { SearchPinItem } from './GoogleMapCanvas';
 
 interface MapSearchBarProps {
   rightOffset?: boolean;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
   googleReady?: boolean;
   viewport?: MapViewport;
   searchPins: SearchPinItem[];
@@ -42,6 +44,8 @@ interface MapSearchBarProps {
 
 export function MapSearchBar({
   rightOffset = false,
+  mobileOpen = false,
+  onCloseMobile,
   googleReady = false,
   viewport,
   searchPins,
@@ -84,10 +88,12 @@ export function MapSearchBar({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && open) {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape' && (open || mobileOpen)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         setOpen(false);
+        onCloseMobile?.();
       }
     };
     document.addEventListener('mousedown', onOutside);
@@ -96,7 +102,7 @@ export function MapSearchBar({
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open]);
+  }, [open, mobileOpen, onCloseMobile]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -220,9 +226,15 @@ export function MapSearchBar({
   return (
     <div
       ref={wrapperRef}
-      className={`pointer-events-auto fixed top-4 z-30 hidden transition-all duration-200 ${
-        rightOffset ? 'xl:block left-[404px] right-[420px]' : 'lg:block left-[404px] right-[280px]'
-      } mx-auto max-w-[500px]`}
+      className={`pointer-events-auto fixed z-50 mx-auto max-w-[500px] transition-all duration-200 ${
+        mobileOpen
+          ? `block top-[68px] left-4 right-4 ${
+              rightOffset ? 'xl:top-4 xl:left-[404px] xl:right-[420px]' : 'lg:top-4 lg:left-[404px] lg:right-[364px]'
+            }`
+          : rightOffset
+            ? 'hidden xl:block top-4 left-[404px] right-[420px] z-30'
+            : 'hidden lg:block top-4 left-[404px] right-[364px] z-30'
+      }`}
     >
       <form
         onSubmit={(e) => {
@@ -258,6 +270,8 @@ export function MapSearchBar({
           <button
             type="button"
             onClick={() => {
+              areaReqIdRef.current += 1;
+              setAreaLoading(false);
               setQuery('');
               setResults([]);
               setOpen(false);
@@ -322,6 +336,8 @@ export function MapSearchBar({
             <button
               type="button"
               onClick={() => {
+                areaReqIdRef.current += 1;
+                setAreaLoading(false);
                 onClearSearchPins();
                 setOpen(false);
               }}

@@ -23,6 +23,7 @@ import {
     serverTimestamp,
     setDoc,
     updateDoc,
+    writeBatch,
     runTransaction,
     query,
     orderBy,
@@ -48,6 +49,7 @@ import {
 } from './trip-store.js';
 import {
     enqueueOfflineExpense,
+    getOfflineExpensesQueue,
     getPendingExpenses,
     isExpensePendingSync,
     getPendingQueueCount,
@@ -89,7 +91,67 @@ let syncRunId = 0;
 const PARTICIPANT_ACTIVE_MS = 5 * 60 * 1000;
 const TRIP_ACCESS_KEY = 'participant-trip-access-v1';
 const PENDING_LOCKED_INVITES_KEY = 'participant-pending-locked-invites-v1';
+const REVOKED_ROOMS_KEY = 'shiori-revoked-rooms-v1';
 const ACCESS_ID_PATTERN = /^[A-Z2-9]{12}$/;
+
+function roomScopeKey(tripId, ledgerToken) {
+    return `${String(tripId || '')}:${String(ledgerToken || '')}`;
+}
+
+function readRevokedRooms() {
+    try {
+        if (typeof localStorage === 'undefined') return {};
+        const parsed = JSON.parse(localStorage.getItem(REVOKED_ROOMS_KEY) || '{}');
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch { return {}; }
+}
+
+function markRoomRevoked(tripId, ledgerToken) {
+    const key = roomScopeKey(tripId, ledgerToken);
+    if (!tripId || !ledgerToken) return;
+    const map = readRevokedRooms();
+    map[key] = true;
+    try { localStorage.setItem(REVOKED_ROOMS_KEY, JSON.stringify(map)); } catch {}
+    try {
+        const expKey = `expenses-${tripId}-${ledgerToken}-v2`;
+        localStorage.removeItem(expKey);
+    } catch {}
+}
+
+function clearRoomRevoked(tripId, ledgerToken) {
+    const key = roomScopeKey(tripId, ledgerToken);
+    const map = readRevokedRooms();
+    if (map[key]) {
+        delete map[key];
+        try { localStorage.setItem(REVOKED_ROOMS_KEY, JSON.stringify(map)); } catch {}
+    }
+}
+
+function isRoomRevoked(tripId, ledgerToken) {
+    if (!tripId || !ledgerToken) return false;
+    return readRevokedRooms()[roomScopeKey(tripId, ledgerToken)] === true;
+}
+
+if (typeof window !== 'undefined') {
+    window.shioriIsRoomRevoked = isRoomRevoked;
+}
+
+function teardownRoomListeners(ctx = null) {
+    if (ctx && syncContext && syncContext !== ctx) return;
+    syncContext = null;
+    if (unsubscribeRoom) { unsubscribeRoom(); unsubscribeRoom = null; }
+    if (unsubscribeExpenses) { unsubscribeExpenses(); unsubscribeExpenses = null; }
+    if (unsubscribeParticipants) { unsubscribeParticipants(); unsubscribeParticipants = null; }
+    if (participantHeartbeat) { window.clearInterval(participantHeartbeat); participantHeartbeat = null; }
+    if (suggestionSyncService) {
+        suggestionSyncService.destroy();
+        suggestionSyncService = null;
+    }
+    window.suggestionSyncService = null;
+    window.expensePayerAliases = {};
+    window.liveTripMembers = null;
+    window.refreshLiveParticipants = null;
+}
 
 function publishLedgerAccess(uid = '', live = false, reason = '') {
     const access = { uid: String(uid || ''), isAdmin: false, live: live === true, reason: String(reason || '') };
@@ -285,6 +347,7 @@ function renderLiveSyncState() {
     if (!syncContext?.roomReady || !syncContext?.participantsReady
         || !syncContext.roomVerified || !syncContext.participantsVerified
         || !Array.isArray(syncContext.verifiedExpenses) || !navigator.onLine) return;
+    clearRoomRevoked(syncContext.tripId, syncContext.ledgerToken);
     publishLedgerAccess(syncContext.uid, true);
     if (Array.isArray(syncContext.verifiedExpenses)) emitRemoteExpenses(syncContext.verifiedExpenses);
     flushOfflineExpensesQueue().catch(() => {});
@@ -348,7 +411,10 @@ function expenseForCurrentRoom(expense) {
             || '';
     }
     cleaned.participantIds = cleaned.participantIds
-        .map(id => window.expensePayerAliases?.[id] || id)
+        .map(id => {
+            if (id === 'local') return window.expensePayerAliases?.[syncContext?.uid] || syncContext?.uid || id;
+            return window.expensePayerAliases?.[id] || id;
+        })
         .filter((id, index, values) => memberIds.includes(id) && values.indexOf(id) === index);
     if (cleaned.splitMode !== 'equal' && !cleaned.participantIds.length) cleaned.splitMode = 'equal';
     const { pendingSync, ...payload } = cleaned;
@@ -498,16 +564,51 @@ window.addEventListener('shiori-expense-action', event => {
         tripId,
         ledgerToken
     };
-    persistAction(action).catch(() => {
-        window.expensePayerAliases = {};
-        publishLedgerAccess();
-        setSyncUi('error', '同期に失敗しました', '通信状態を確認してください。入力内容はこの端末に残っています。');
+    persistAction(action).catch(err => {
+        const code = String(err?.code || '');
+        const isRevoked = /permission-denied|unauthenticated/.test(code);
+        if (action.type === 'upsert' && action.expense) {
+            enqueueOfflineExpense({
+                ...action.expense,
+                tripId,
+                ledgerToken
+            });
+            try {
+                const items = readCachedExpenses();
+                const idx = items.findIndex(item => item?.id === action.expense.id);
+                if (idx >= 0) {
+                    items[idx] = { ...items[idx], pendingSync: true, syncStatus: 'pending' };
+                } else {
+                    items.unshift({ ...action.expense, pendingSync: true, syncStatus: 'pending' });
+                }
+                localStorage.setItem(EXPENSE_KEY, JSON.stringify(items));
+            } catch {}
+            window.recalculateExpenses?.();
+        } else if (action.type === 'remove' && action.id) {
+            if (typeof window.alert === 'function') {
+                window.alert('削除を同期できませんでした。通信状態を確認してください。共有台帳の内容を復元します。');
+            }
+            if (syncContext && Array.isArray(syncContext.verifiedExpenses)) {
+                emitRemoteExpenses(syncContext.verifiedExpenses);
+            } else {
+                window.recalculateExpenses?.();
+            }
+        }
+        if (isRevoked) {
+            markRoomRevoked(tripId, ledgerToken);
+            teardownRoomListeners();
+            publishLedgerAccess('', false, 'revoked');
+            setIdentityControlLocked(false);
+            setSyncUi('error', '配布ルームが停止されました', '管理者から新しい登録リンクを受け取ってください。');
+        } else {
+            setSyncUi('local', '端末に保存しました', '通信状態を確認してください。入力内容はこの端末に残り、復帰後に自動共有されます。');
+        }
     });
 });
 
 async function createOrJoinRoom(db, uid, roomId, accessId) {
     const roomRef = doc(db, "rooms", roomId);
-    const accessIdHash = await sha256(accessId);
+    const proofHash = await sha256(accessId);
     try {
         const currentRoom = await getDoc(roomRef);
         if (currentRoom.exists()) {
@@ -519,10 +620,32 @@ async function createOrJoinRoom(db, uid, roomId, accessId) {
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return { roomRef };
     try {
+        const batch = writeBatch(db);
+        batch.set(doc(roomRef, 'joinProofs', uid), {
+            proof: proofHash,
+            updatedAt: serverTimestamp()
+        });
+        batch.update(roomRef, {
+            [`members.${uid}`]: true,
+            joined: true,
+            updatedAt: serverTimestamp()
+        });
+        await withTimeout(batch.commit(), 5000, 'access/timeout');
+        return { roomRef };
+    } catch (v2Err) {
+        if (!String(v2Err?.code || '').includes('permission-denied')) throw v2Err;
+        try {
+            const checkSnap = await getDoc(roomRef);
+            if (checkSnap.exists() && checkSnap.data()?.status === 'active' && checkSnap.data()?.members?.[uid] === true) {
+                return { roomRef };
+            }
+        } catch {}
+    }
+    try {
         await withTimeout(updateDoc(roomRef, {
             [`members.${uid}`]: true,
             joined: true,
-            joinProof: accessIdHash,
+            joinProof: proofHash,
             updatedAt: serverTimestamp()
         }), 5000, 'access/timeout');
     } catch (joinErr) {
@@ -579,6 +702,7 @@ export async function redeemAccessId(value, passcodeInput = '') {
         if (String(error?.code || '').includes('permission-denied')) throw accessError('access/full', 'Room is full or inactive');
         throw error;
     }
+    clearRoomRevoked(grant.tripId, grant.ledgerToken);
     clearPendingLockedInvite(grant.tripId);
     renderLockedInvites();
     await withTimeout(registerParticipantPresence(db, grant.roomId, uid), 5000, 'access/timeout').catch(() => {});
@@ -832,15 +956,25 @@ export async function initSyncEngine(tripId) {
         }, error => {
             if (currentRunId !== syncRunId || !syncContext) return;
             console.error('Participant sync failed', error);
-            window.expensePayerAliases = {};
-            publishLedgerAccess('', false, /permission-denied|unauthenticated/.test(String(error?.code)) ? 'revoked' : 'offline');
-            setIdentityControlLocked(false);
-            setSyncUi('error', '参加者情報を同期できません', '管理者へ連絡し、Firestoreルールと登録リンクを確認してください。');
+            const isRevoked = /permission-denied|unauthenticated/.test(String(error?.code));
+            if (isRevoked) {
+                const ctx = syncContext;
+                markRoomRevoked(ctx.tripId, ctx.ledgerToken);
+                teardownRoomListeners(ctx);
+                window.dispatchEvent(new CustomEvent('shiori-suggestions-state', { detail: { state: 'revoked' } }));
+                publishLedgerAccess('', false, 'revoked');
+                setIdentityControlLocked(false);
+                setSyncUi('error', '参加者情報を同期できません', '管理者へ連絡し、Firestoreルールと登録リンクを確認してください。');
+            } else {
+                publishLedgerAccess('', false, 'offline');
+                setSyncUi('local', 'オフラインで動作中', '通信復帰後に参加者情報を再同期します。立替入力はこの端末に保存できます。');
+            }
         });
 
+        const existingQueueIds = new Set(getOfflineExpensesQueue(tripId).map(item => item.id));
         const cached = readCachedExpenses()
             .map(cleanExpense)
-            .filter(expense => expense.pendingSync === true)
+            .filter(expense => expense.pendingSync === true && !existingQueueIds.has(expense.id))
             .filter(validExpenseForSync);
         await Promise.all(cached.map(expense => persistAction({
             type: 'upsert',
@@ -854,17 +988,10 @@ export async function initSyncEngine(tripId) {
             if (currentRunId !== syncRunId || !syncContext) return;
             const roomData = snapshot.data() || {};
             if (snapshot.exists() && roomData.status && roomData.status !== 'active') {
-                syncContext = null;
-                if (unsubscribeExpenses) { unsubscribeExpenses(); unsubscribeExpenses = null; }
-                if (unsubscribeParticipants) { unsubscribeParticipants(); unsubscribeParticipants = null; }
-                if (participantHeartbeat) { window.clearInterval(participantHeartbeat); participantHeartbeat = null; }
-                if (suggestionSyncService) {
-                    suggestionSyncService.destroy();
-                    suggestionSyncService = null;
-                }
-                window.suggestionSyncService = null;
+                const ctx = syncContext;
+                markRoomRevoked(ctx.tripId, ctx.ledgerToken);
+                teardownRoomListeners(ctx);
                 window.dispatchEvent(new CustomEvent('shiori-suggestions-state', { detail: { state: 'revoked' } }));
-                window.expensePayerAliases = {};
                 publishLedgerAccess('', false, 'revoked');
                 setIdentityControlLocked(false);
                 setSyncUi('error', '配布ルームが停止されました', '管理者から新しい登録リンクを受け取ってください。');
@@ -881,27 +1008,28 @@ export async function initSyncEngine(tripId) {
             renderLiveSyncState();
             if (!roomWasReady && syncContext.participantsReady) {
                 flushPendingActions(syncContext.tripId, syncContext.ledgerToken).catch(() => {
-                    setSyncUi('error', '台帳の送信に失敗しました', '通信状態を確認してください。入力内容はこの端末に残っています。');
+                    setSyncUi('local', '台帳の送信に失敗しました', '通信状態を確認してください。入力内容はこの端末に残っています。');
                 });
             }
         }, error => {
             if (currentRunId !== syncRunId) return;
-            if (suggestionSyncService) {
-                suggestionSyncService.destroy();
-                suggestionSyncService = null;
+            const isRevoked = /permission-denied|unauthenticated/.test(String(error?.code));
+            if (isRevoked) {
+                const ctx = syncContext;
+                markRoomRevoked(tripId, ledgerToken);
+                teardownRoomListeners(ctx);
+                window.dispatchEvent(new CustomEvent('shiori-suggestions-state', { detail: { state: 'revoked' } }));
+                publishLedgerAccess('', false, 'revoked');
+                setIdentityControlLocked(false);
+                setSyncUi('error', '配布ルームが停止されました', '管理者から新しい登録リンクを受け取ってください。');
+            } else {
+                publishLedgerAccess('', false, 'offline');
+                setSyncUi('local', 'オフラインで動作中', '通信復帰後に自動で再同期します。立替入力はこの端末に保存できます。');
             }
-            window.suggestionSyncService = null;
-            window.dispatchEvent(new CustomEvent('shiori-suggestions-state', { detail: {
-                state: /permission-denied|unauthenticated/.test(String(error?.code)) ? 'revoked' : 'offline'
-            } }));
-            window.expensePayerAliases = {};
-            publishLedgerAccess('', false, /permission-denied|unauthenticated/.test(String(error?.code)) ? 'revoked' : 'offline');
-            setIdentityControlLocked(false);
-            setSyncUi('error', '配布ルームが停止されました', '管理者から新しい登録リンクを受け取ってください。');
         });
 
         unsubscribeExpenses = onSnapshot(expensesCollection, { includeMetadataChanges: true }, snapshot => {
-            if (currentRunId !== syncRunId) return;
+            if (currentRunId !== syncRunId || !syncContext) return;
             if (snapshot.metadata?.fromCache === true || !navigator.onLine) return;
             const expenses = snapshot.docs
                 .map(item => cleanExpense({ id: item.id, ...item.data() }))
@@ -913,10 +1041,19 @@ export async function initSyncEngine(tripId) {
             renderLiveSyncState();
         }, error => {
             if (currentRunId !== syncRunId) return;
-            window.expensePayerAliases = {};
-            publishLedgerAccess('', false, /permission-denied|unauthenticated/.test(String(error?.code)) ? 'revoked' : 'offline');
-            setIdentityControlLocked(false);
-            setSyncUi('error', '台帳を同期できません', '通信状態、または登録リンクの有効期限を確認してください。端末内の入力は残っています。');
+            const isRevoked = /permission-denied|unauthenticated/.test(String(error?.code));
+            if (isRevoked) {
+                const ctx = syncContext;
+                markRoomRevoked(tripId, ledgerToken);
+                teardownRoomListeners(ctx);
+                window.dispatchEvent(new CustomEvent('shiori-suggestions-state', { detail: { state: 'revoked' } }));
+                publishLedgerAccess('', false, 'revoked');
+                setIdentityControlLocked(false);
+                setSyncUi('error', '台帳を同期できません', '登録リンクの有効期限または共有状態を確認してください。');
+            } else {
+                publishLedgerAccess('', false, 'offline');
+                setSyncUi('local', 'オフラインで動作中', '通信復帰後に台帳を再同期します。端末内の入力は残っています。');
+            }
         });
 
         if (!suggestionSyncService) {
@@ -977,20 +1114,8 @@ export async function initSyncEngine(tripId) {
 
 export function stopSyncEngine() {
     syncRunId++;
-    syncContext = null;
     pendingActions.splice(0, pendingActions.length);
-    if (unsubscribeRoom) { unsubscribeRoom(); unsubscribeRoom = null; }
-    if (unsubscribeExpenses) { unsubscribeExpenses(); unsubscribeExpenses = null; }
-    if (unsubscribeParticipants) { unsubscribeParticipants(); unsubscribeParticipants = null; }
-    if (participantHeartbeat) { window.clearInterval(participantHeartbeat); participantHeartbeat = null; }
-    if (suggestionSyncService) {
-        suggestionSyncService.destroy();
-        suggestionSyncService = null;
-    }
-    window.suggestionSyncService = null;
-    window.expensePayerAliases = {};
-    window.liveTripMembers = null;
-    window.refreshLiveParticipants = null;
+    teardownRoomListeners();
     publishLedgerAccess();
     setIdentityControlLocked(false);
 }
@@ -1337,14 +1462,21 @@ export async function syncAccountShelfFromCloud(force = false) {
         const addedSet = new Set();
         let lockedCount = 0;
 
-        // Tier 1 & Tier 1.5: Parallel inbox checks (member UID + strict verified email + legacy hashed email)
+        // Tier 1 & Tier 1.5: Parallel inbox checks (member UID + strict verified email + admin-only legacy hashed email)
         const isGoogleUser = Boolean(user && !user.isAnonymous);
+        let isAdmin = false;
+        if (isGoogleUser) {
+            isAdmin = await checkIsAdminUser(db, uid);
+            publishAccountState(user, isAdmin);
+        }
         const inboxTasks = [redeemInboxDoc(db, inboxId, addedSet)];
         if (isGoogleUser && user.email) {
             const cleanEmail = String(user.email).trim().toLowerCase();
             inboxTasks.push(redeemInboxDoc(db, cleanEmail, addedSet, 'userEmailInboxes'));
-            const emailInboxId = await inboxGrantIdForEmail(cleanEmail);
-            inboxTasks.push(redeemInboxDoc(db, emailInboxId, addedSet, 'accessGrants'));
+            if (isAdmin) {
+                const emailInboxId = await inboxGrantIdForEmail(cleanEmail);
+                inboxTasks.push(redeemInboxDoc(db, emailInboxId, addedSet, 'accessGrants'));
+            }
         }
         const inboxResults = await Promise.allSettled(inboxTasks);
         inboxResults.forEach(res => {
@@ -1354,10 +1486,7 @@ export async function syncAccountShelfFromCloud(force = false) {
         });
 
         // Tier 2: Google-authenticated admins automatically pull all active published trips
-        let isAdmin = false;
         if (isGoogleUser) {
-            isAdmin = await checkIsAdminUser(db, uid);
-            publishAccountState(user, isAdmin);
             if (isAdmin) {
                 try {
                     const distSnap = await withTimeout(getDocs(collection(db, 'adminDistributions')), 7000);

@@ -83,6 +83,7 @@ interface GoogleMapCanvasProps {
   onUpdateStudioPrefs?: (patch: Partial<AdminStudioPrefs>) => void;
   focusTrigger: number;
   dirty?: boolean;
+  mobileView?: 'list' | 'map';
 }
 
 type MapStyleMode = 'pale' | 'roadmap' | 'hybrid';
@@ -188,6 +189,7 @@ export function GoogleMapCanvas({
   onUpdateStudioPrefs,
   focusTrigger,
   dirty = false,
+  mobileView = 'list',
 }: GoogleMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
@@ -306,6 +308,10 @@ export function GoogleMapCanvas({
     if (points.length === 1) {
       map.panTo({ lat: points[0].lat, lng: points[0].lng });
       map.setZoom(14);
+      const padLeft = window.innerWidth >= 1024 ? 404 : window.innerWidth >= 768 ? 364 : 0;
+      const padRight = rightDrawerOpen && window.innerWidth >= 768 ? (window.innerWidth >= 1024 ? 416 : 364) : 0;
+      const offsetX = Math.round((padRight - padLeft) / 2);
+      if (offsetX !== 0) map.panBy(offsetX, 0);
       return;
     }
     const bounds = new sdk.maps.LatLngBounds();
@@ -925,6 +931,7 @@ export function GoogleMapCanvas({
       const el = document.createElement('div');
       el.className = `shiori-pin${isActive ? ' shiori-pin--active' : ''}`;
       el.setAttribute('role', 'button');
+      el.tabIndex = 0;
       el.setAttribute('aria-label', `${index + 1}. ${card.title || 'スポット'}`);
 
       if (isActive) {
@@ -953,6 +960,14 @@ export function GoogleMapCanvas({
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
         onSelectCardRef.current(card.cardId);
+      });
+      el.addEventListener('keydown', (ev) => {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onSelectCardRef.current(card.cardId);
+        }
       });
 
       const overlay = createNumberedPinOverlay(sdk, { lat: pt.lat, lng: pt.lng }, el, isActive ? 50 : 10 + index);
@@ -997,6 +1012,7 @@ export function GoogleMapCanvas({
       const el = document.createElement('div');
       el.className = 'shiori-suggestion-pin';
       el.setAttribute('role', 'button');
+      el.tabIndex = 0;
       el.setAttribute('aria-label', `提案: ${suggestion.title}`);
 
       const bubble = document.createElement('div');
@@ -1013,6 +1029,15 @@ export function GoogleMapCanvas({
         ev.stopPropagation();
         setPoiDetail(null);
         setSelectedSuggestion(suggestion);
+      });
+      el.addEventListener('keydown', (ev) => {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          setPoiDetail(null);
+          setSelectedSuggestion(suggestion);
+        }
       });
 
       const overlay = createNumberedPinOverlay(
@@ -1044,6 +1069,7 @@ export function GoogleMapCanvas({
       const el = document.createElement('div');
       el.className = 'shiori-search-pin';
       el.setAttribute('role', 'button');
+      el.tabIndex = 0;
       el.setAttribute('aria-label', `${pin.letter}. ${pin.name}`);
 
       const bubble = document.createElement('div');
@@ -1062,6 +1088,15 @@ export function GoogleMapCanvas({
         ev.stopPropagation();
         setSelectedSuggestion(null);
         setPoiDetail(pin);
+      });
+      el.addEventListener('keydown', (ev) => {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          setSelectedSuggestion(null);
+          setPoiDetail(pin);
+        }
       });
 
       const overlay = createNumberedPinOverlay(
@@ -1105,7 +1140,28 @@ export function GoogleMapCanvas({
     if (!pt || !map) return;
     map.panTo({ lat: pt.lat, lng: pt.lng });
     if ((map.getZoom() || 0) < 14) map.setZoom(14);
+    const padLeft = window.innerWidth >= 1024 ? 404 : window.innerWidth >= 768 ? 364 : 0;
+    const padRight = rightDrawerOpen && window.innerWidth >= 768 ? (window.innerWidth >= 1024 ? 416 : 364) : 0;
+    const offsetX = Math.round((padRight - padLeft) / 2);
+    if (offsetX !== 0) map.panBy(offsetX, 0);
   }, [selectedCardId, ready]);
+
+  // Escape dismissal for local modals & popovers
+  useEffect(() => {
+    if (!keyModalOpen && !poiDetail && !selectedSuggestion) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (keyModalOpen) setKeyModalOpen(false);
+        else if (poiDetail) setPoiDetail(null);
+        else if (selectedSuggestion) setSelectedSuggestion(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keyModalOpen, poiDetail, selectedSuggestion]);
 
   const handleSaveKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1175,9 +1231,9 @@ export function GoogleMapCanvas({
       {/* API Key Setup Overlay when no key or auth failure */}
       {(!apiKey || errorText) && !promptDismissed && (
         <div
-          className={`fixed inset-0 z-30 flex items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[2px] lg:pointer-events-none lg:z-10 lg:bg-transparent lg:p-6 lg:pl-[404px] lg:backdrop-blur-none ${
-            rightDrawerOpen ? 'lg:hidden xl:flex xl:pr-[424px]' : ''
-          }`}
+          className={`fixed inset-0 z-30 items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[2px] md:pointer-events-none md:z-10 md:flex md:bg-transparent md:p-6 md:pl-[372px] md:backdrop-blur-none lg:pl-[404px] ${
+            mobileView === 'map' ? 'flex' : 'hidden md:flex'
+          } ${rightDrawerOpen ? 'md:hidden xl:flex xl:pr-[424px]' : ''}`}
         >
           <form
             onSubmit={handleSaveKey}
@@ -1395,7 +1451,11 @@ export function GoogleMapCanvas({
 
       {/* Routes API error banner */}
       {routeError && travelMode !== 'STRAIGHT' && (
-        <div className="pointer-events-auto fixed bottom-20 left-1/2 z-20 w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 animate-popover-in">
+        <div
+          className={`pointer-events-auto fixed bottom-20 left-4 right-4 z-30 mx-auto max-w-[560px] animate-popover-in md:left-[372px] lg:left-[404px] ${
+            rightDrawerOpen ? 'md:right-[364px] lg:right-[420px]' : 'md:right-4'
+          }`}
+        >
           <div className="glass-panel-strong flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/95 px-4 py-2.5 text-[11px] leading-relaxed font-medium text-amber-950 shadow-lg">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
             <span className="flex-1 break-words">{routeError}</span>
@@ -1441,9 +1501,9 @@ export function GoogleMapCanvas({
 
       {/* Floating Bottom-Right Controls */}
       <div
-        className={`fixed bottom-7 z-20 flex flex-col items-end gap-2 transition-all duration-200 ${
-          rightDrawerOpen ? 'right-5 lg:right-[416px]' : 'right-5'
-        }`}
+        className={`fixed bottom-7 z-20 flex-col items-end gap-2 transition-all duration-200 ${
+          mobileView === 'map' ? 'flex' : 'hidden md:flex'
+        } ${rightDrawerOpen ? 'md:hidden lg:flex lg:right-[416px] right-5' : 'right-5'}`}
       >
         {ready && (
           <>
@@ -1559,6 +1619,7 @@ export function GoogleMapCanvas({
 
         {keyModalOpen && (
           <form
+            data-studio-modal=""
             onSubmit={handleSaveKey}
             className="glass-panel-strong mt-1 w-72 rounded-2xl p-4 space-y-2.5 animate-popover-in"
           >

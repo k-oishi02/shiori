@@ -36,7 +36,12 @@ function readJson(key, fallback) {
 }
 
 function writeJson(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch (error) { /* Optional device state. */ }
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    return false;
+  }
 }
 
 function localDateKey(date = new Date()) {
@@ -168,6 +173,7 @@ export function createLiveItineraryController() {
   let dialog = null;
   let listBindings = null;
   let activationGen = 0;
+  let importSeq = 0;
   let timelineWorker = null;
 
   function renderNetworkState() {
@@ -182,7 +188,7 @@ export function createLiveItineraryController() {
 
   function persist() {
     state.updatedAt = new Date().toISOString();
-    writeJson(stateKey(trip.tripId), state);
+    return writeJson(stateKey(trip.tripId), state);
   }
 
   function remember(label, extra = {}) {
@@ -191,10 +197,17 @@ export function createLiveItineraryController() {
   }
 
   function mutate(label, callback, extra = {}) {
+    const prevState = safeCopy(state);
     remember(label, extra);
     callback();
-    persist();
+    if (!persist()) {
+      state = prevState;
+      render();
+      window.alert('端末の保存容量が不足しているため変更を保存できませんでした。写真や不要なデータを整理してから再度お試しください。');
+      return false;
+    }
     render();
+    return true;
   }
 
   function defaultDayKey() {
@@ -352,17 +365,19 @@ export function createLiveItineraryController() {
 
   async function importTimeline(file, output) {
     if (!file || !output || !trip) return;
+    if (timelineWorker) { timelineWorker.terminate(); timelineWorker = null; }
     const gen = activationGen;
+    const seq = ++importSeq;
     if (file.size > MAX_TIMELINE_FILE_BYTES) {
       output.textContent = '150MB以下のTimeline JSONを選択してください。';
       return;
     }
     const addVisits = visits => {
-      if (gen !== activationGen || !trip || !state) return;
+      if (gen !== activationGen || seq !== importSeq || !trip || !state) return;
       if (!visits.length) { output.textContent = '旅行期間内の訪問候補を見つけられませんでした。'; return; }
       if (!window.confirm(`${visits.length}件の訪問候補を端末内の実績へ追加します。よろしいですか？`)) { output.textContent = '取り込みをキャンセルしました。'; return; }
       let addedCount = 0;
-      mutate('Google Timelineを取り込み', () => {
+      const saved = mutate('Google Timelineを取り込み', () => {
         visits.forEach((visit, index) => {
           const dayKey = Object.keys(trip.days || {}).find(key => journeyDateForDay(trip.startDate, key) === visit.date);
           if (!dayKey) return;
@@ -374,18 +389,18 @@ export function createLiveItineraryController() {
           state.records = applyJourneyStatus(state.records, added.cardId, 'done', added.addedAt); addedCount += 1;
         });
       });
-      output.textContent = `${addedCount}件を追加しました。名称やメモは「メモ」ボタンから整えられます。`;
+      if (saved) output.textContent = `${addedCount}件を追加しました。名称やメモは「メモ」ボタンから整えられます。`;
     };
     output.textContent = 'Timelineを読み込み中…';
     try {
       const text = await file.text();
-      if (gen !== activationGen || !trip || !state) return;
+      if (gen !== activationGen || seq !== importSeq || !trip || !state) return;
       if (typeof Worker === 'function') {
         await new Promise((resolve, reject) => {
           const worker = new Worker('./src/timeline-worker.js', { type: 'module' });
           timelineWorker = worker;
           worker.onmessage = event => {
-            if (gen !== activationGen) { worker.terminate(); if (timelineWorker === worker) timelineWorker = null; resolve(); return; }
+            if (gen !== activationGen || seq !== importSeq) { worker.terminate(); if (timelineWorker === worker) timelineWorker = null; resolve(); return; }
             if (event.data?.type === 'progress') output.textContent = event.data.message;
             if (event.data?.type === 'result') { addVisits(event.data.visits || []); worker.terminate(); if (timelineWorker === worker) timelineWorker = null; resolve(); }
             if (event.data?.type === 'error') { worker.terminate(); if (timelineWorker === worker) timelineWorker = null; reject(new Error(event.data.message)); }
@@ -397,8 +412,8 @@ export function createLiveItineraryController() {
         addVisits(extractGoogleTimelineVisits(JSON.parse(text), { startDate: trip.startDate, endDate: trip.endDate }));
       }
     } catch (error) {
-      if (timelineWorker) { timelineWorker.terminate(); timelineWorker = null; }
-      if (gen === activationGen && output) {
+      if (seq === importSeq && timelineWorker) { timelineWorker.terminate(); timelineWorker = null; }
+      if (gen === activationGen && seq === importSeq && output) {
         output.textContent = 'JSONを読み込めませんでした。Google Maps Timelineの書き出しファイルを確認してください。';
       }
     }
@@ -417,7 +432,17 @@ export function createLiveItineraryController() {
       return;
     }
     const recap = buildJourneyRecap(trip, state);
-    writeJson(journeyRecapStorageKey(trip.tripId), recap);
+    const recapKey = journeyRecapStorageKey(trip.tripId);
+    if (!writeJson(recapKey, recap)) {
+      const stripPhotos = v => Array.isArray(v)
+        ? v.map(stripPhotos)
+        : (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'photo').map(([k, val]) => [k, stripPhotos(val)])) : v);
+      if (!writeJson(recapKey, stripPhotos(recap))) {
+        window.alert('端末の保存容量が不足しているため、旅の記録を保存できませんでした。');
+        return;
+      }
+      window.alert('保存容量の都合により、写真を除いて旅の記録を作成しました。');
+    }
     location.href = `./recap.html?local=${encodeURIComponent(trip.tripId)}`;
   }
 

@@ -3440,8 +3440,8 @@
   html[data-shiori-atmosphere="autumn"] {
     --sh-bg: #f6eee3;
     --sh-on-accent: #ffffff;
-    --sh-accent: #c44f24;
-    --sh-accent-strong: #9e3913;
+    --sh-accent: #a63c17;
+    --sh-accent-strong: #872e10;
     --sh-accent-soft: #fbeae2;
     --sh-primary-container: #fae4d7;
     --sh-on-primary-container: #7a2b0e;
@@ -3455,7 +3455,7 @@
     --sh-surface-soft: #f8eee4;
     --sh-line: #ebdacf;
     --sh-ink: #2b221d;
-    --sh-muted: #78685f;
+    --sh-muted: #5c4d44;
     --sh-tertiary-container: #fcecdb;
     --sh-on-tertiary-container: #7a3a0e;
   }
@@ -3471,8 +3471,8 @@
   html[data-shiori-atmosphere="ocean"] {
     --sh-bg: #e8f3fa;
     --sh-on-accent: #ffffff;
-    --sh-accent: #1976d2;
-    --sh-accent-strong: #0f5699;
+    --sh-accent: #0f5da8;
+    --sh-accent-strong: #0b4680;
     --sh-accent-soft: #e3f2fd;
     --sh-primary-container: #d9ecfc;
     --sh-on-primary-container: #0b4175;
@@ -3486,7 +3486,7 @@
     --sh-surface-soft: #eaf3f8;
     --sh-line: #cde1ec;
     --sh-ink: #192733;
-    --sh-muted: #5e7382;
+    --sh-muted: #455966;
     --sh-tertiary-container: #ddf2f8;
     --sh-on-tertiary-container: #0c566a;
   }
@@ -3502,8 +3502,8 @@
   html[data-shiori-atmosphere="islands"] {
     --sh-bg: #ebf4f1;
     --sh-on-accent: #ffffff;
-    --sh-accent: #2e7d6b;
-    --sh-accent-strong: #1e5a4d;
+    --sh-accent: #1f6455;
+    --sh-accent-strong: #154a3e;
     --sh-accent-soft: #e4f4f0;
     --sh-primary-container: #d8f0e9;
     --sh-on-primary-container: #11473b;
@@ -3517,7 +3517,7 @@
     --sh-surface-soft: #ebf5f1;
     --sh-line: #cfe3db;
     --sh-ink: #1c2e28;
-    --sh-muted: #5f756d;
+    --sh-muted: #475c55;
     --sh-tertiary-container: #f7eed7;
     --sh-on-tertiary-container: #635019;
   }
@@ -3664,6 +3664,48 @@
   html[data-trip-theme="dark"] .v2-transit-ticket[data-transit-mode="FERRY"] { --transit-accent: #67e8f9; --transit-tint: #0a2d36; }
   html[data-trip-theme="dark"] .v2-transit-ticket[data-transit-mode="DRIVE"] { --transit-accent: #a5b4fc; --transit-tint: #1d1f42; }
   html[data-trip-theme="dark"] .v2-transit-ticket[data-transit-mode="WALK"] { --transit-accent: #cbd5e1; --transit-tint: #1f2733; }
+  html[data-trip-theme="dark"] .v2-booking-pill.is-required { background: rgba(245, 158, 11, 0.22); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
+  html[data-trip-theme="dark"] .v2-booking-pill.is-booked { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.45); }
+
+  @media (prefers-color-scheme: dark) {
+    html:not([data-trip-theme])[data-shiori-atmosphere] body { color: #f1f5f9; background-attachment: fixed; }
+    html:not([data-trip-theme])[data-shiori-atmosphere] {
+      --sh-bg: #14181c;
+      --sh-surface: #1e242b;
+      --sh-surface-glass: rgba(30, 36, 43, 0.88);
+      --sh-surface-glass-strong: rgba(30, 36, 43, 0.94);
+      --sh-surface-glass-soft: rgba(30, 36, 43, 0.78);
+      --sh-surface-glass-subtle: rgba(30, 36, 43, 0.65);
+      --sh-input-bg: #252c35;
+      --sh-border-glass: rgba(255, 255, 255, 0.14);
+      --sh-surface-soft: #252c35;
+      --sh-line: rgba(255, 255, 255, 0.12);
+      --sh-ink: #f1f5f9;
+      --sh-text: #f1f5f9;
+      --sh-muted: #94a3b8;
+      --sh-on-accent: #0f172a;
+      --sh-tertiary-container: #3d2e1b;
+      --sh-on-tertiary-container: #fde68a;
+    }
+    html:not([data-trip-theme])[data-shiori-atmosphere="autumn"] body { background: radial-gradient(circle at 12% 10%, rgba(234, 138, 99, 0.14) 0%, transparent 45%), linear-gradient(180deg, #1b1614 0%, #161312 100%); }
+    html:not([data-trip-theme])[data-shiori-atmosphere="autumn"] { --sh-accent: #f2a27c; --sh-accent-strong: #e07d54; --sh-accent-soft: rgba(242, 162, 124, 0.18); --sh-primary-container: rgba(242, 162, 124, 0.2); --sh-on-primary-container: #ffd8c4; }
+    html:not([data-trip-theme])[data-shiori-atmosphere="ocean"] body { background: radial-gradient(circle at 12% 10%, rgba(96, 165, 250, 0.14) 0%, transparent 45%), linear-gradient(180deg, #121820 0%, #0f141b 100%); }
+    html:not([data-trip-theme])[data-shiori-atmosphere="ocean"] { --sh-accent: #7cc4fa; --sh-accent-strong: #53a8ec; --sh-accent-soft: rgba(124, 196, 250, 0.18); --sh-primary-container: rgba(124, 196, 250, 0.2); --sh-on-primary-container: #d8eeff; }
+    html:not([data-trip-theme])[data-shiori-atmosphere="islands"] body { background: radial-gradient(circle at 12% 10%, rgba(74, 222, 128, 0.1) 0%, transparent 45%), linear-gradient(180deg, #121b19 0%, #0f1614 100%); }
+    html:not([data-trip-theme])[data-shiori-atmosphere="islands"] { --sh-accent: #6ee7b7; --sh-accent-strong: #34d399; --sh-accent-soft: rgba(110, 231, 183, 0.16); --sh-primary-container: rgba(110, 231, 183, 0.18); --sh-on-primary-container: #d1fae5; }
+    html:not([data-trip-theme])[data-shiori-atmosphere="night"] body { background: radial-gradient(circle at 18% 10%, rgba(167, 139, 250, 0.15) 0%, transparent 45%), linear-gradient(180deg, #141524 0%, #10111c 100%); }
+    html:not([data-trip-theme])[data-shiori-atmosphere="night"] { --sh-accent: #a5b4fc; --sh-accent-strong: #818cf8; --sh-accent-soft: rgba(165, 180, 252, 0.18); --sh-primary-container: rgba(165, 180, 252, 0.2); --sh-on-primary-container: #e0e7ff; }
+    html:not([data-trip-theme])[data-shiori-atmosphere="classic"] body { background: radial-gradient(circle at 82% 10%, rgba(94, 179, 172, 0.12) 0%, transparent 45%), linear-gradient(180deg, #141817 0%, #111514 100%); }
+    html:not([data-trip-theme])[data-shiori-atmosphere="classic"] { --sh-accent: #81d4cd; --sh-accent-strong: #53b8b0; --sh-accent-soft: rgba(129, 212, 205, 0.16); --sh-primary-container: rgba(129, 212, 205, 0.18); --sh-on-primary-container: #ccf2ee; }
+    html:not([data-trip-theme]) .v2-transit-ticket[data-transit-mode="AIRPLANE"] { --transit-accent: #7dd3fc; --transit-tint: #0c2c40; }
+    html:not([data-trip-theme]) .v2-transit-ticket[data-transit-mode="TRAIN"] { --transit-accent: #6ee7b7; --transit-tint: #0b2d23; }
+    html:not([data-trip-theme]) .v2-transit-ticket[data-transit-mode="BUS"] { --transit-accent: #fcd34d; --transit-tint: #332508; }
+    html:not([data-trip-theme]) .v2-transit-ticket[data-transit-mode="FERRY"] { --transit-accent: #67e8f9; --transit-tint: #0a2d36; }
+    html:not([data-trip-theme]) .v2-transit-ticket[data-transit-mode="DRIVE"] { --transit-accent: #a5b4fc; --transit-tint: #1d1f42; }
+    html:not([data-trip-theme]) .v2-transit-ticket[data-transit-mode="WALK"] { --transit-accent: #cbd5e1; --transit-tint: #1f2733; }
+    html:not([data-trip-theme]) .v2-booking-pill.is-required { background: rgba(245, 158, 11, 0.22); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
+    html:not([data-trip-theme]) .v2-booking-pill.is-booked { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.45); }
+  }
 }
 
 @layer utilities {

@@ -4,7 +4,7 @@
  */
 
 export const OFFLINE_QUEUE_KEY = 'shiori_offline_expenses_queue_v1';
-let memoryQueue = null;
+let memoryQueue = null, fallbackQueue = null, useMemoryFallback = false;
 
 function getStorage() {
   if (typeof localStorage !== 'undefined') return localStorage;
@@ -22,13 +22,11 @@ export function readRawQueue() {
     const parsed = raw ? JSON.parse(raw) : [];
     if (Array.isArray(parsed)) storageItems = parsed.filter(item => item && typeof item === 'object');
   } catch { storageItems = []; }
-  if (memoryQueue) {
-    try {
-      const rawMem = memoryQueue.get(OFFLINE_QUEUE_KEY);
-      const parsedMem = rawMem ? JSON.parse(rawMem) : [];
-      if (Array.isArray(parsedMem)) memItems = parsedMem.filter(item => item && typeof item === 'object');
-    } catch { memItems = []; }
-  }
+  if (!useMemoryFallback || !fallbackQueue) return storageItems;
+  try {
+    const parsedMem = JSON.parse(fallbackQueue);
+    if (Array.isArray(parsedMem)) memItems = parsedMem.filter(item => item && typeof item === 'object');
+  } catch { memItems = []; }
   if (!memItems.length) return storageItems;
   if (!storageItems.length) return memItems;
   const map = new Map();
@@ -40,17 +38,16 @@ export function readRawQueue() {
 export function writeRawQueue(queue) {
   const safe = Array.isArray(queue) ? queue.filter(item => item && typeof item === 'object') : [];
   const serialized = JSON.stringify(safe);
-  if (!memoryQueue) memoryQueue = new Map();
-  memoryQueue.set(OFFLINE_QUEUE_KEY, serialized);
   try {
     getStorage().setItem(OFFLINE_QUEUE_KEY, serialized);
-  } catch { /* Quota exceeded: data retained in memoryQueue */ }
+    useMemoryFallback = false; fallbackQueue = null;
+  } catch { useMemoryFallback = true; fallbackQueue = serialized; }
   return true;
 }
 
 export function getOfflineExpensesQueue(tripId) {
   const all = readRawQueue();
-  return tripId ? all.filter(item => !item.tripId || item.tripId === tripId) : all;
+  return tripId ? all.filter(item => item.tripId === tripId) : all;
 }
 
 export function getPendingExpenses(tripId) {
@@ -110,7 +107,8 @@ export function updateQueuedExpenseStatus(idOrQueueId, status, meta = {}) {
 
   target.syncStatus = status;
   if (status === 'synced') { target.synced = true; target.syncedAt = meta.syncedAt || new Date().toISOString(); }
-  if (meta.error) { target.lastError = String(meta.error); target.retryCount = (target.retryCount || 0) + 1; }
+  if (meta.error) target.lastError = String(meta.error);
+  if (status === 'failed') target.retryCount = (target.retryCount || 0) + 1;
   writeRawQueue(queue);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('shiori-offline-queue-changed', {
@@ -163,7 +161,7 @@ export async function drainOfflineExpenseQueue({ tripId, syncHandler, onProgress
   let syncedCount = 0, failedCount = 0;
 
   try {
-    const pending = getPendingExpenses(tripId);
+    const pending = getPendingExpenses(tripId).filter(item => (Number(item.retryCount) || 0) < 3);
     const total = pending.length;
     if (total === 0) return { total: 0, syncedCount: 0, failedCount: 0 };
 

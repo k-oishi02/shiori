@@ -128,11 +128,18 @@ export async function createDistribution(db, store) {
     }
     if (!accessId) throw new Error('共有IDを生成できませんでした。もう一度お試しください。');
     const distDoc = { roomId, tripId, label, ledgerToken, accessId, grantId, status: 'active', capacity, createdAt: serverTimestamp(), createdBy: state.currentUser.uid };
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'rooms', roomId), { schemaVersion: 2, tripId, label, status: 'active', capacity, members: {}, accessIdHash: grantId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: state.currentUser.uid });
-    batch.set(doc(db, 'adminDistributions', roomId), distDoc);
-    batch.set(doc(db, 'accessGrants', grantId), { tripId, roomId, ledgerToken, status: 'active', title: trip.title, payloadJson: JSON.stringify(trip), createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: state.currentUser.uid });
-    await batch.commit();
+    const joinSecretHash = await sha256(grantId);
+    const makeBatch = (hardened) => {
+      const b = writeBatch(db);
+      b.set(doc(db, 'rooms', roomId), { schemaVersion: 2, tripId, label, status: 'active', capacity, members: {}, accessIdHash: hardened ? joinSecretHash : grantId, ...(hardened ? { joinSecretHash } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: state.currentUser.uid });
+      b.set(doc(db, 'adminDistributions', roomId), distDoc);
+      b.set(doc(db, 'accessGrants', grantId), { tripId, roomId, ledgerToken, status: 'active', title: trip.title, payloadJson: JSON.stringify(trip), createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: state.currentUser.uid });
+      return b.commit();
+    };
+    try { await makeBatch(true); } catch (err) {
+      if (!String(err?.code || '').includes('permission-denied')) throw err;
+      await makeBatch(false);
+    }
     if (selectedMembers.length) {
       await pushDistributionToMembers({ db, doc, runTransaction, serverTimestamp, sha256Fn: sha256, distribution: { id: roomId, ...distDoc }, membersToShare: selectedMembers, adminUid: state.currentUser?.uid || 'admin' });
       state.createShareUids?.clear();
@@ -209,14 +216,14 @@ export async function deleteDistribution(db, store, distribution, button) {
       if (lRoom.exists()) tr.update(roomRef, { status: 'deleting', updatedAt: serverTimestamp() });
     });
     await cleanupRoomSuggestionsAndComments({ db, roomId, getDocs, collection, deleteDoc, writeBatch, query, limit });
-    const [delParts, delExp] = await Promise.all([getDocs(collection(roomRef, 'participants')), getDocs(collection(roomRef, 'expenses'))]);
+    const [delParts, delExp, delProofs] = await Promise.all([getDocs(collection(roomRef, 'participants')), getDocs(collection(roomRef, 'expenses')), getDocs(collection(roomRef, 'joinProofs')).catch(() => ({ docs: [] }))]);
     const cleanupUids = [...delParts.docs.map(d => d.id), ...(distribution.roomMembers || []), ...Object.keys(initData.sharedMembers || {})];
     await revokeMemberInboxEntries({ db, doc, getDoc, setDoc, serverTimestamp, sha256Fn: sha256, uids: cleanupUids, roomId });
     for (const email of Object.keys(initData.sharedEmails || {}).map(e => String(e || '').trim().toLowerCase()).filter(Boolean)) {
       try { await updateDoc(doc(db, 'userEmailInboxes', email), { [`items.${roomId}`]: deleteField(), updatedAt: serverTimestamp() }); } catch {}
       try { await updateDoc(doc(db, 'accessGrants', await sha256(`shiori-email-inbox-v1:${email}`)), { [`items.${roomId}`]: deleteField(), updatedAt: serverTimestamp() }); } catch {}
     }
-    await deleteDocumentsInChunks(db, [...delParts.docs, ...delExp.docs]);
+    await deleteDocumentsInChunks(db, [...delParts.docs, ...delExp.docs, ...delProofs.docs]);
     const latestData = (await getDoc(initialRef)).data() || initData;
     const finalBatch = writeBatch(db); finalBatch.delete(roomRef); finalBatch.delete(initialRef);
     const grantId = latestData.grantId || distribution.grantId; if (grantId) finalBatch.delete(doc(db, 'accessGrants', grantId));
@@ -267,16 +274,18 @@ export async function removeParticipantDevice(db, distribution, uid, button) {
     if (!window.confirm(`「${targetName || '名称未設定の端末'}」（…${uid.slice(-6)}）の共有を解除しますか？${replacement ? '\n同じ表示名の端末へ支払者・登録者を移行します。' : ''}`)) return;
     setBusy(button, true, '解除中…');
     if (replacement) await migrateParticipantExpenseReferences(db, expensesRef, uid, replacement.uid);
-    await runTransaction(db, async tr => {
+    const runRemoveTx = async (withRevoked) => runTransaction(db, async tr => {
       const [snap, dSnap] = await Promise.all([tr.get(roomRef), tr.get(distRef)]);
       if (!snap.exists()) throw new Error('共有ルームが見つかりません。');
-      const members = { ...(snap.data()?.members || {}) };
-      if (Object.prototype.hasOwnProperty.call(members, uid)) { delete members[uid]; tr.update(roomRef, { members, updatedAt: serverTimestamp() }); }
-      if (dSnap.exists() && dSnap.data()?.sharedMembers?.[uid]) {
-        const sharedMembers = { ...(dSnap.data()?.sharedMembers || {}) };
-        delete sharedMembers[uid]; tr.update(distRef, { sharedMembers, updatedAt: serverTimestamp() });
+      const members = { ...(snap.data()?.members || {}) }, revokedMembers = { ...(snap.data()?.revokedMembers || {}), [uid]: true };
+      if (Object.prototype.hasOwnProperty.call(members, uid) || withRevoked) {
+        delete members[uid];
+        tr.update(roomRef, { members, ...(withRevoked ? { revokedMembers } : {}), updatedAt: serverTimestamp() });
       }
+      if (dSnap.exists() && dSnap.data()?.sharedMembers?.[uid]) { const sm = { ...(dSnap.data()?.sharedMembers || {}) }; delete sm[uid]; tr.update(distRef, { sharedMembers: sm, updatedAt: serverTimestamp() }); }
     });
+    try { await runRemoveTx(true); } catch (e) { if (!String(e?.code || '').includes('permission-denied')) throw e; await runRemoveTx(false); }
+    try { await deleteDoc(doc(roomRef, 'joinProofs', uid)); } catch {}
     await revokeMemberInboxEntries({ db, doc, getDoc, setDoc, serverTimestamp, sha256Fn: sha256, uids: [uid], roomId });
     if ((await migrateParticipantExpenseReferences(db, expensesRef, uid, replacement?.uid || '')) && !replacement) throw new Error('解除中にこの端末の支出が追加されました。再試行してください。');
     if (partSnap.exists()) { const finalBatch = writeBatch(db); finalBatch.delete(participantRef); await finalBatch.commit(); }

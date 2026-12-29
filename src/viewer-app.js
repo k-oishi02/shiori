@@ -82,7 +82,7 @@ export function handlePauseTrip() {
     window.nowModeInterval = null;
   }
   resetWeather();
-  if (typeof document !== 'undefined') delete document.documentElement.dataset.shioriAtmosphere;
+  if (typeof document !== 'undefined') { delete document.documentElement.dataset.shioriAtmosphere; document.getElementById('device-owner')?.replaceChildren(); document.getElementById('expense-payer')?.replaceChildren(); }
   tripStore.setState({ activeTrip: null, currentAccess: null });
 }
 

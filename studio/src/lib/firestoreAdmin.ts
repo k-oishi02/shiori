@@ -57,6 +57,9 @@ function formatVersionToken(data: Record<string, unknown> | null): string {
   if (ts && typeof ts.seconds === 'number') {
     return `${ts.seconds}.${ts.nanoseconds || 0}`;
   }
+  if (typeof data.updatedAt === 'string' && data.updatedAt.trim()) {
+    return data.updatedAt.trim();
+  }
   return '';
 }
 
@@ -410,6 +413,7 @@ export async function saveOrPublishTrip(params: {
   adminUid: string;
   adminEmail?: string;
   adminName?: string;
+  allowCreateOverwrite?: boolean;
 }): Promise<{ version: string; trip: Trip; planning: Planning; autoSyncedCreator?: boolean }> {
   const { publish, adminUid, adminEmail, adminName, alreadyPublished, expectedVersion } = params;
   const rawErrors = validateTripDraft(params.trip, params.planning);
@@ -468,9 +472,12 @@ export async function saveOrPublishTrip(params: {
   const draftRef = doc(db, 'adminTrips', tripId);
   await runTransaction(db, async (tx) => {
     const latest = await tx.get(draftRef);
-    if (latest.exists() && expectedVersion) {
+    if (latest.exists()) {
       const actualVersion = formatVersionToken(latest.data() as Record<string, unknown>);
-      if (actualVersion && actualVersion !== expectedVersion) {
+      if (!expectedVersion && !params.allowCreateOverwrite) {
+        throw new Error('同じ旅行IDのしおりがすでにクラウドに存在します。一覧を再読み込みするか、別のIDを使用してください。');
+      }
+      if (expectedVersion && actualVersion && actualVersion !== expectedVersion) {
         throw new Error('別のタブまたは管理者が先に更新しました。再読み込みしてから保存してください。');
       }
     }
@@ -528,11 +535,12 @@ export async function saveOrPublishTrip(params: {
   });
 
   // Option 1: Auto-sync newly published trip to the creator's own Google account shelf
+  // (Never mutate passcode-protected guest-only rooms or bump their capacity.)
   let autoSyncedCreator = false;
   if (publish) {
     try {
-      let targetDist = activeDists[0];
-      if (!targetDist) {
+      let targetDist = activeDists.find((d) => !d.passcode);
+      if (!targetDist && activeDists.length === 0) {
         targetDist = await createDistributionRoom({
           trip: cleanTrip,
           label: 'メンバー共有',
@@ -541,31 +549,33 @@ export async function saveOrPublishTrip(params: {
           passcode: generateRandomPasscode(4),
         });
       }
-      if (VALID_MEMBER_UID.test(adminUid)) {
-        await pushDistributionToMembers({
-          distribution: targetDist,
-          members: [
-            {
-              uid: adminUid,
-              nickname: adminName || '管理者',
-              lastTripId: tripId,
-              lastLabel: targetDist.label,
-              lastActiveMs: Date.now(),
-            },
-          ],
-          adminUid,
-        });
+      if (targetDist) {
+        if (VALID_MEMBER_UID.test(adminUid)) {
+          await pushDistributionToMembers({
+            distribution: targetDist,
+            members: [
+              {
+                uid: adminUid,
+                nickname: adminName || '管理者',
+                lastTripId: tripId,
+                lastLabel: targetDist.label,
+                lastActiveMs: Date.now(),
+              },
+            ],
+            adminUid,
+          });
+        }
+        if (adminEmail && isValidEmail(adminEmail)) {
+          await pushDistributionToEmails({
+            distribution: targetDist,
+            recipients: [{ email: adminEmail, nickname: adminName || adminEmail.split('@')[0] }],
+            adminUid,
+            includePasscode: true,
+            tripTitle: cleanTrip.title,
+          });
+        }
+        autoSyncedCreator = true;
       }
-      if (adminEmail && isValidEmail(adminEmail)) {
-        await pushDistributionToEmails({
-          distribution: targetDist,
-          recipients: [{ email: adminEmail, nickname: adminName || adminEmail.split('@')[0] }],
-          adminUid,
-          includePasscode: true,
-          tripTitle: cleanTrip.title,
-        });
-      }
-      autoSyncedCreator = true;
     } catch {
       // Best-effort creator auto-sync; publication already succeeded
     }
@@ -613,43 +623,57 @@ export async function createDistributionRoom(params: {
   }
   if (!accessId) throw new Error('共有アクセスIDの生成に失敗しました。');
 
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'rooms', roomId), {
-    schemaVersion: 2,
-    tripId: cleanTrip.tripId,
-    label,
-    status: 'active',
-    capacity,
-    members: {},
-    accessIdHash: grantId,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    createdBy: adminUid,
-  });
-  batch.set(doc(db, 'adminDistributions', roomId), {
-    roomId,
-    tripId: cleanTrip.tripId,
-    label,
-    ledgerToken,
-    accessId: accessSecret,
-    grantId,
-    status: 'active',
-    capacity,
-    createdAt: serverTimestamp(),
-    createdBy: adminUid,
-  });
-  batch.set(doc(db, 'accessGrants', grantId), {
-    tripId: cleanTrip.tripId,
-    roomId,
-    ledgerToken,
-    status: 'active',
-    title,
-    payloadJson,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    createdBy: adminUid,
-  });
-  await batch.commit();
+  const joinSecretHash = await sha256Hex(grantId);
+  const buildRoomBatch = (hardened: boolean) => {
+    const b = writeBatch(db);
+    b.set(doc(db, 'rooms', roomId), {
+      schemaVersion: 2,
+      tripId: cleanTrip.tripId,
+      label,
+      status: 'active',
+      capacity,
+      members: {},
+      accessIdHash: hardened ? joinSecretHash : grantId,
+      ...(hardened ? { joinSecretHash } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      createdBy: adminUid,
+    });
+    b.set(doc(db, 'adminDistributions', roomId), {
+      roomId,
+      tripId: cleanTrip.tripId,
+      label,
+      ledgerToken,
+      accessId: accessSecret,
+      grantId,
+      status: 'active',
+      capacity,
+      createdAt: serverTimestamp(),
+      createdBy: adminUid,
+    });
+    b.set(doc(db, 'accessGrants', grantId), {
+      tripId: cleanTrip.tripId,
+      roomId,
+      ledgerToken,
+      status: 'active',
+      title,
+      payloadJson,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      createdBy: adminUid,
+    });
+    return b;
+  };
+  try {
+    await buildRoomBatch(true).commit();
+  } catch (err) {
+    // Fallback for pre-hardening firestore.rules deployments
+    if (String((err as { code?: string })?.code || '').includes('permission-denied')) {
+      await buildRoomBatch(false).commit();
+    } else {
+      throw err;
+    }
+  }
 
   const dist: DistributionRecord = {
     id: roomId,
@@ -718,19 +742,35 @@ export async function pushDistributionToMembers(params: {
 
     const roomMembers = { ...(roomData.members || {}) } as Record<string, boolean>;
     const sharedMembers = { ...(distData.sharedMembers || {}) } as Record<string, { nickname: string; sharedAt: string }>;
+    const revokedMembers =
+      roomData.revokedMembers && typeof roomData.revokedMembers === 'object'
+        ? { ...(roomData.revokedMembers as Record<string, boolean>) }
+        : null;
     targets.forEach((t) => {
       roomMembers[t.uid] = true;
       sharedMembers[t.uid] = { nickname: t.nickname, sharedAt: nowIso };
+      if (revokedMembers) delete revokedMembers[t.uid];
     });
 
     const totalDevices = Object.keys(roomMembers).length;
-    const nextCap = Math.min(50, Math.max(Number(roomData.capacity || 2), totalDevices));
-    tx.update(roomRef, { members: roomMembers, capacity: nextCap, updatedAt: serverTimestamp() });
+    if (totalDevices > 50) {
+      throw new Error('1つの共有ルームに登録できる端末上限（50台）を超えています。');
+    }
+    const nextCap = Math.max(Number(roomData.capacity || 2), totalDevices);
+    tx.update(roomRef, {
+      members: roomMembers,
+      capacity: nextCap,
+      ...(revokedMembers ? { revokedMembers } : {}),
+      updatedAt: serverTimestamp(),
+    });
     tx.update(distRef, { sharedMembers, capacity: nextCap, updatedAt: serverTimestamp() });
 
     targets.forEach((t, idx) => {
       const prev = inboxSnaps[idx].exists() ? (inboxSnaps[idx].data() || {}) : {};
       const prevItems = (prev.items && typeof prev.items === 'object' ? prev.items : {}) as Record<string, unknown>;
+      if (!(distribution.roomId in prevItems) && Object.keys(prevItems).length >= 200) {
+        throw new Error(`「${t.nickname}」の受信箱が上限（200件）に達しています。`);
+      }
       tx.set(inboxRefs[idx], {
         kind: 'participantInbox',
         targetUid: t.uid,
@@ -782,100 +822,52 @@ export async function pushDistributionToEmails(params: {
 
   const nowIso = new Date().toISOString();
   const distRef = doc(db, 'adminDistributions', distribution.id);
-  const distSnapPre = await getDoc(distRef);
-  if (!distSnapPre.exists()) throw new Error('共有ルームが見つかりません。');
-  const preData = distSnapPre.data() || {};
-  if (preData.status !== 'active') throw new Error('有効な共有ルームのみ配信できます。');
-  const projectedSharedEmails = new Set([
-    ...Object.keys((preData.sharedEmails && typeof preData.sharedEmails === 'object' ? preData.sharedEmails : {})),
-    ...targets.map((t) => t.email),
-  ]);
-  if (projectedSharedEmails.size > 100) {
-    throw new Error('この共有ルームのメール共有上限（100件）を超えています。');
-  }
+  const inboxRefs = targets.map((t) => doc(db, 'accessGrants', t.inboxId));
+  const strictRefs = targets.map((t) => doc(db, 'userEmailInboxes', t.email));
 
-  const tripIdPre = String(preData.tripId || distribution.tripId);
-  const ledgerTokenPre = String(preData.ledgerToken || distribution.ledgerToken);
-  const rawAccessPre = String(preData.accessId || buildAccessSecret(distribution.accessId, distribution.passcode));
-  const { accessId: bareAccessIdPre, passcode: passcodePre } = splitAccessSecret(rawAccessPre);
-  const requiresPasscodePre = Boolean(passcodePre) && !includePasscode;
-  const inboxAccessIdPre = requiresPasscodePre ? bareAccessIdPre : buildAccessSecret(bareAccessIdPre, passcodePre);
-  const grantIdPre = requiresPasscodePre ? '' : String(preData.grantId || distribution.grantId);
-  const labelPre = String(preData.label || distribution.label || '').slice(0, 40);
-  const itemTitlePre = String(tripTitle || '').trim().slice(0, 120);
-
-  const mirrorPayload: Record<string, unknown> = {
-    tripId: tripIdPre,
-    roomId: distribution.roomId,
-    ledgerToken: ledgerTokenPre,
-    accessId: inboxAccessIdPre,
-    grantId: grantIdPre,
-    label: labelPre,
-    sharedAt: nowIso,
-    ...(itemTitlePre ? { title: itemTitlePre } : {}),
-    ...(requiresPasscodePre ? { requiresPasscode: true } : {}),
-  };
-
-  // 1. Deliver to strict verified-email collection `userEmailInboxes/{email}` FIRST
-  // so `sharedEmails` only marks recipients whose inbox write actually succeeded.
-  const succeededTargets: typeof targets = [];
-  const failedDeliveries: string[] = [];
-  for (const t of targets) {
-    try {
-      const strictRef = doc(db, 'userEmailInboxes', t.email);
-      const strictSnap = await getDoc(strictRef);
-      const prevItems = (strictSnap.exists() && strictSnap.data()?.items && typeof strictSnap.data()?.items === 'object'
-        ? strictSnap.data()?.items
-        : {}) as Record<string, unknown>;
-      await setDoc(
-        strictRef,
-        {
-          kind: 'verifiedEmailInbox',
-          email: t.email,
-          status: 'active',
-          items: {
-            ...prevItems,
-            [distribution.roomId]: mirrorPayload,
-          },
-          updatedAt: serverTimestamp(),
-          updatedBy: adminUid,
-        },
-        { merge: true }
-      );
-      succeededTargets.push(t);
-    } catch {
-      failedDeliveries.push(t.email);
-    }
-  }
-
-  if (succeededTargets.length === 0) {
-    throw new Error(
-      `受信箱への配信に失敗しました (${failedDeliveries.length}/${targets.length}件: ${failedDeliveries.slice(0, 3).join(', ')})`
-    );
-  }
-
-  // 2. Commit `sharedEmails` and legacy `accessGrants/{emailHash}` only for succeeded targets
-  const inboxRefs = succeededTargets.map((t) => doc(db, 'accessGrants', t.inboxId));
   await runTransaction(db, async (tx) => {
-    const [distSnap, ...inboxSnaps] = await Promise.all([
+    const [distSnap, ...allSnaps] = await Promise.all([
       tx.get(distRef),
       ...inboxRefs.map((r) => tx.get(r)),
+      ...strictRefs.map((r) => tx.get(r)),
     ]);
     if (!distSnap.exists()) throw new Error('共有ルームが見つかりません。');
     const distData = distSnap.data() || {};
     if (distData.status !== 'active') throw new Error('有効な共有ルームのみ配信できます。');
 
+    const existingSharedEmails =
+      distData.sharedEmails && typeof distData.sharedEmails === 'object'
+        ? (distData.sharedEmails as Record<string, { nickname: string; sharedAt: string }>)
+        : {};
+    const projectedSharedEmails = new Set([
+      ...Object.keys(existingSharedEmails),
+      ...targets.map((t) => t.email),
+    ]);
+    if (projectedSharedEmails.size > 100) {
+      throw new Error('この共有ルームのメール共有上限（100件）を超えています。');
+    }
+
     const tripId = String(distData.tripId || distribution.tripId);
     const ledgerToken = String(distData.ledgerToken || distribution.ledgerToken);
     const rawAccess = String(distData.accessId || buildAccessSecret(distribution.accessId, distribution.passcode));
     const { accessId: bareAccessId, passcode } = splitAccessSecret(rawAccess);
+    const requiresPasscode = Boolean(passcode) && !includePasscode;
+    const inboxAccessId = requiresPasscode ? bareAccessId : buildAccessSecret(bareAccessId, passcode);
+    const grantId = requiresPasscode ? '' : String(distData.grantId || distribution.grantId);
     const label = String(distData.label || distribution.label || '').slice(0, 40);
     const itemTitle = String(tripTitle || '').trim().slice(0, 120);
 
-    const sharedEmails = {
-      ...(distData.sharedEmails || {}),
-    } as Record<string, { nickname: string; sharedAt: string }>;
-
+    const mirrorPayload: Record<string, unknown> = {
+      tripId,
+      roomId: distribution.roomId,
+      ledgerToken,
+      accessId: inboxAccessId,
+      grantId,
+      label,
+      sharedAt: nowIso,
+      ...(itemTitle ? { title: itemTitle } : {}),
+      ...(requiresPasscode ? { requiresPasscode: true } : {}),
+    };
     // Never write plaintext passcodes or grantId into enumerable legacy accessGrants/{emailHash}.
     const legacyPayload: Record<string, unknown> = {
       tripId,
@@ -889,17 +881,46 @@ export async function pushDistributionToEmails(params: {
       ...(passcode ? { requiresPasscode: true } : {}),
     };
 
-    succeededTargets.forEach((t, idx) => {
+    const sharedEmails = { ...existingSharedEmails };
+    const inboxSnaps = allSnaps.slice(0, targets.length);
+    const strictSnaps = allSnaps.slice(targets.length);
+
+    targets.forEach((t, idx) => {
+      const prevLegacy = inboxSnaps[idx].exists() ? (inboxSnaps[idx].data() || {}) : {};
+      const prevLegacyItems = (prevLegacy.items && typeof prevLegacy.items === 'object'
+        ? prevLegacy.items
+        : {}) as Record<string, unknown>;
+      if (!(distribution.roomId in prevLegacyItems) && Object.keys(prevLegacyItems).length >= 200) {
+        throw new Error(`${t.email} の受信箱が上限（200件）に達しています。`);
+      }
+
+      const prevStrict = strictSnaps[idx].exists() ? (strictSnaps[idx].data() || {}) : {};
+      const prevStrictItems = (prevStrict.items && typeof prevStrict.items === 'object'
+        ? prevStrict.items
+        : {}) as Record<string, unknown>;
+      if (!(distribution.roomId in prevStrictItems) && Object.keys(prevStrictItems).length >= 200) {
+        throw new Error(`${t.email} の受信箱が上限（200件）に達しています。`);
+      }
+
       sharedEmails[t.email] = { nickname: t.nickname, sharedAt: nowIso };
-      const prev = inboxSnaps[idx].exists() ? (inboxSnaps[idx].data() || {}) : {};
-      const prevItems = (prev.items && typeof prev.items === 'object' ? prev.items : {}) as Record<string, unknown>;
       tx.set(inboxRefs[idx], {
         kind: 'emailInbox',
         targetEmailHash: t.inboxId,
         status: 'active',
         items: {
-          ...prevItems,
+          ...prevLegacyItems,
           [distribution.roomId]: legacyPayload,
+        },
+        updatedAt: serverTimestamp(),
+        updatedBy: adminUid,
+      });
+      tx.set(strictRefs[idx], {
+        kind: 'verifiedEmailInbox',
+        email: t.email,
+        status: 'active',
+        items: {
+          ...prevStrictItems,
+          [distribution.roomId]: mirrorPayload,
         },
         updatedAt: serverTimestamp(),
         updatedBy: adminUid,
@@ -909,13 +930,7 @@ export async function pushDistributionToEmails(params: {
     tx.update(distRef, { sharedEmails, updatedAt: serverTimestamp() });
   });
 
-  if (failedDeliveries.length > 0) {
-    throw new Error(
-      `一部の受信箱への配信に失敗しました (${failedDeliveries.length}/${targets.length}件: ${failedDeliveries.slice(0, 3).join(', ')})`
-    );
-  }
-
-  return succeededTargets.length;
+  return targets.length;
 }
 
 // Reusable member groups & Google Contacts stored in accessGrants/admin_member_groups_v1
@@ -945,6 +960,10 @@ export async function saveMemberGroups(groups: MemberGroup[], adminUid: string):
       ? (snap.data()?.groups as MemberGroup[])
       : [];
     const contactsEntry = existing.find((g) => g && g.id === CONTACTS_GROUP_ID);
+    const maxUserGroups = contactsEntry ? 99 : 100;
+    if (filtered.length > maxUserGroups) {
+      throw new Error(`メンバーグループは最大${maxUserGroups}件まで保存できます。`);
+    }
     tx.set(ref, {
       kind: 'memberGroupsDirectory',
       status: 'directory',
@@ -1252,41 +1271,44 @@ export async function inviteAdminByEmail(params: {
   const name = (params.name.trim() || email.split('@')[0]).slice(0, 80);
   const nowIso = new Date().toISOString();
 
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'accessGrants', emailHash), {
-    kind: 'adminInvite',
-    emailHash,
-    email,
-    name,
-    role: params.role,
-    status: 'pending',
-    invitedBy: params.invitedBy,
-    invitedAt: nowIso,
-    updatedAt: serverTimestamp(),
-  });
-
+  const inviteRef = doc(db, 'accessGrants', emailHash);
   const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
-  const listSnap = await getDoc(listRef);
-  const prevItems = (listSnap.exists() && listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
-    ? listSnap.data()?.items
-    : {}) as Record<string, unknown>;
-  batch.set(listRef, {
-    kind: 'pendingAdminInvitesDirectory',
-    status: 'directory',
-    items: {
-      ...prevItems,
-      [emailHash]: {
-        email,
-        name,
-        role: params.role,
-        status: 'pending',
-        invitedBy: params.invitedBy,
-        invitedAt: nowIso,
+  await runTransaction(db, async (tx) => {
+    const listSnap = await tx.get(listRef);
+    const prevItems = (listSnap.exists() && listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
+      ? { ...(listSnap.data()?.items as Record<string, unknown>) }
+      : {}) as Record<string, unknown>;
+    if (!(emailHash in prevItems) && Object.keys(prevItems).length >= 200) {
+      throw new Error('保留中の管理者招待が上限（200件）に達しています。不要な招待を取り消してください。');
+    }
+    tx.set(inviteRef, {
+      kind: 'adminInvite',
+      emailHash,
+      email,
+      name,
+      role: params.role,
+      status: 'pending',
+      invitedBy: params.invitedBy,
+      invitedAt: nowIso,
+      updatedAt: serverTimestamp(),
+    });
+    tx.set(listRef, {
+      kind: 'pendingAdminInvitesDirectory',
+      status: 'directory',
+      items: {
+        ...prevItems,
+        [emailHash]: {
+          email,
+          name,
+          role: params.role,
+          status: 'pending',
+          invitedBy: params.invitedBy,
+          invitedAt: nowIso,
+        },
       },
-    },
-    updatedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   });
-  await batch.commit();
 
   return {
     emailHash,
@@ -1302,27 +1324,24 @@ export async function inviteAdminByEmail(params: {
 export async function revokeAdminInvite(emailHash: string): Promise<void> {
   const inviteRef = doc(db, 'accessGrants', emailHash);
   const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
-  const [inviteSnap, listSnap] = await Promise.all([getDoc(inviteRef), getDoc(listRef)]);
-  const batch = writeBatch(db);
-  let hasWrite = false;
-  if (inviteSnap.exists()) {
-    batch.set(inviteRef, { status: 'revoked', updatedAt: serverTimestamp() }, { merge: true });
-    hasWrite = true;
-  }
-  if (listSnap.exists()) {
-    const prevItems = (listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
-      ? { ...(listSnap.data()?.items as Record<string, unknown>) }
-      : {}) as Record<string, unknown>;
-    delete prevItems[emailHash];
-    batch.set(listRef, {
-      kind: 'pendingAdminInvitesDirectory',
-      status: 'directory',
-      items: prevItems,
-      updatedAt: serverTimestamp(),
-    });
-    hasWrite = true;
-  }
-  if (hasWrite) await batch.commit();
+  await runTransaction(db, async (tx) => {
+    const [inviteSnap, listSnap] = await Promise.all([tx.get(inviteRef), tx.get(listRef)]);
+    if (inviteSnap.exists()) {
+      tx.set(inviteRef, { status: 'revoked', updatedAt: serverTimestamp() }, { merge: true });
+    }
+    if (listSnap.exists()) {
+      const prevItems = (listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
+        ? { ...(listSnap.data()?.items as Record<string, unknown>) }
+        : {}) as Record<string, unknown>;
+      delete prevItems[emailHash];
+      tx.set(listRef, {
+        kind: 'pendingAdminInvitesDirectory',
+        status: 'directory',
+        items: prevItems,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
 }
 
 export async function markAdminInviteAccepted(email: string): Promise<void> {
@@ -1332,22 +1351,21 @@ export async function markAdminInviteAccepted(email: string): Promise<void> {
     const emailHash = await computeAdminInviteDocId(clean);
     const inviteRef = doc(db, 'accessGrants', emailHash);
     const listRef = doc(db, 'accessGrants', PENDING_INVITES_DOC_ID);
-    const [inviteSnap, listSnap] = await Promise.all([getDoc(inviteRef), getDoc(listRef)]);
-    const prevItems = (listSnap.exists() && listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
-      ? { ...listSnap.data()?.items }
-      : {}) as Record<string, Record<string, unknown>>;
-    const batch = writeBatch(db);
-    let hasWrite = false;
-    if (inviteSnap.exists()) {
-      batch.set(inviteRef, { status: 'accepted', updatedAt: serverTimestamp() }, { merge: true });
-      hasWrite = true;
-    }
-    if (prevItems[emailHash]) {
-      prevItems[emailHash] = { ...prevItems[emailHash], status: 'accepted' };
-      batch.set(listRef, { items: prevItems, updatedAt: serverTimestamp() }, { merge: true });
-      hasWrite = true;
-    }
-    if (hasWrite) await batch.commit();
+    await runTransaction(db, async (tx) => {
+      const [inviteSnap, listSnap] = await Promise.all([tx.get(inviteRef), tx.get(listRef)]);
+      if (inviteSnap.exists() && inviteSnap.data()?.status === 'pending') {
+        tx.set(inviteRef, { status: 'accepted', updatedAt: serverTimestamp() }, { merge: true });
+      }
+      if (listSnap.exists()) {
+        const prevItems = (listSnap.data()?.items && typeof listSnap.data()?.items === 'object'
+          ? { ...(listSnap.data()?.items as Record<string, Record<string, unknown>>) }
+          : {}) as Record<string, Record<string, unknown>>;
+        if (prevItems[emailHash] && prevItems[emailHash].status === 'pending') {
+          prevItems[emailHash] = { ...prevItems[emailHash], status: 'accepted' };
+          tx.set(listRef, { items: prevItems, updatedAt: serverTimestamp() }, { merge: true });
+        }
+      }
+    });
   } catch {
     // Best-effort invite state cleanup
   }
@@ -1484,11 +1502,17 @@ export async function updateSuggestionStatus(
   suggestionId: string,
   status: 'open' | 'adopted' | 'declined'
 ): Promise<void> {
-  await setDoc(
-    doc(db, 'rooms', roomId, 'suggestions', suggestionId),
-    { status, updatedAt: new Date().toISOString() },
-    { merge: true }
-  );
+  const ref = doc(db, 'rooms', roomId, 'suggestions', suggestionId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) {
+      throw new Error('提案が見つかりません。すでに削除された可能性があります。');
+    }
+    if (snap.data()?.status === 'withdrawn') {
+      throw new Error('この提案は参加者により取り下げられました。');
+    }
+    tx.set(ref, { status, updatedAt: new Date().toISOString() }, { merge: true });
+  });
 }
 
 // Local / Offline mode storage

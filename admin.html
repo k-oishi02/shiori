@@ -227,6 +227,7 @@
                                 <div class="span-2 atmosphere-picker-wrap">
                                     <span class="atmosphere-picker-label">しおりの雰囲気テーマ（5種類・リアルタイム反映）</span>
                                     <select id="trip-theme-atmosphere" hidden aria-label="しおりの雰囲気テーマ">
+                                        <option value="">自動判定</option>
                                         <option value="classic">Classic</option>
                                         <option value="ocean">Ocean</option>
                                         <option value="autumn">Autumn</option>
@@ -406,8 +407,8 @@
                 <label>滞在時間（分）<input id="adopt-duration-minutes" type="number" min="1" max="1440" value="60" required></label>
                 <label class="span-2">終了時刻（自動計算）<input id="adopt-end-time" type="time" readonly></label>
                 <label class="span-2">
-                    <span class="label-with-counter"><span>しおりに載せるひとこと説明（必須）</span><small data-adopt-desc-count>0 / 240文字</small></span>
-                    <textarea id="adopt-card-desc" rows="3" maxlength="240" required placeholder="参加者のしおりに表示する説明文（240文字以内）"></textarea>
+                    <span class="label-with-counter"><span>しおりに載せるひとこと説明（任意）</span><small data-adopt-desc-count>0 / 240文字</small></span>
+                    <textarea id="adopt-card-desc" rows="3" maxlength="240" placeholder="参加者のしおりに表示する説明文（240文字以内）"></textarea>
                 </label>
             </div>
             <div id="adopt-preview" class="adopt-preview-box" role="status" aria-live="polite"></div>
@@ -455,8 +456,8 @@
                     </div>
                     <label class="span-2">スポット・予定のタイトル（必須）<input id="card-title" maxlength="120" required placeholder="例: 長瀞ラインくだり"></label>
                     <label class="span-2">
-                        <span class="label-with-counter"><span>ひとこと説明（必須・240文字以内）</span><small data-desc-count>0 / 240文字</small></span>
-                        <textarea id="card-desc" rows="2" maxlength="240" required placeholder="見どころやメモを簡潔に入力（最大240文字）"></textarea>
+                        <span class="label-with-counter"><span>ひとこと説明（任意・240文字以内）</span><small data-desc-count>0 / 240文字</small></span>
+                        <textarea id="card-desc" rows="2" maxlength="240" placeholder="見どころやメモを簡潔に入力（最大240文字）"></textarea>
                     </label>
                     <label class="span-2">場所名・住所（Googleマップ検索用）<input id="card-map-query" maxlength="300" placeholder="例: 長瀞ラインくだり 本部 / 空欄ならMAPボタン非表示"></label>
                     <div class="v2-checks span-2 card-core-checks">
@@ -476,7 +477,7 @@
                         <label>食べログURL<input id="card-tabelog" type="url" maxlength="2000" placeholder="https://tabelog.com/..."></label>
                         <label>じゃらんURL<input id="card-jalan" type="url" maxlength="2000" placeholder="https://www.jalan.net/..."></label>
                         <label>アソビューURL<input id="card-asoview" type="url" maxlength="2000" placeholder="https://www.asoview.com/..."></label>
-                        <label>画像ファイル名（images/内）<input id="card-image" maxlength="100" placeholder="example.png"></label>
+                        <label>画像ファイル名・HTTPS URL<input id="card-image" maxlength="2000" placeholder="example.png または https://..."></label>
                         <div class="preset-buttons-group span-2">
                             <span class="muted small">アプリ起動・経路ボタンをワンクリック追加:</span>
                             <div class="preset-chips">
@@ -508,6 +509,7 @@
                 <details class="dialog-section" data-card-section="reservation">
                     <summary>🎫 予約控え（予約番号・電話・キャンセル期限・メモ）</summary>
                     <div class="form-grid dialog-section-body">
+                        <label>予約状況<select id="card-reservation-status"><option value="">自動判定</option><option value="none">予約不要</option><option value="required">要予約</option><option value="booked">予約済</option></select></label>
                         <label>予約番号<input id="card-reservation-number" maxlength="120"></label>
                         <label>予約名義<input id="card-reservation-name" maxlength="120"></label>
                         <label>電話番号<input id="card-reservation-phone" maxlength="40"></label>

@@ -74,17 +74,17 @@ function runSubVerification(scriptName, stepNumber, stepDescription) {
 // ---------------------------------------------------------------------------
 // Step 1: Run verify-m2.mjs checks
 // ---------------------------------------------------------------------------
-runSubVerification('verify-m2.mjs', 1, 'VERIFY MILESTONE 2 (Admin Modules & Architecture)');
+const step1Pass = runSubVerification('verify-m2.mjs', 1, 'VERIFY MILESTONE 2 (Admin Modules & Architecture)');
 
 // ---------------------------------------------------------------------------
 // Step 2: Run verify-m3.mjs checks
 // ---------------------------------------------------------------------------
-runSubVerification('verify-m3.mjs', 2, 'VERIFY MILESTONE 3 (Viewer Modules & Architecture)');
+const step2Pass = runSubVerification('verify-m3.mjs', 2, 'VERIFY MILESTONE 3 (Viewer Modules & Architecture)');
 
 // ---------------------------------------------------------------------------
 // Step 3: Run verify-m4.mjs checks
 // ---------------------------------------------------------------------------
-runSubVerification('verify-m4.mjs', 3, 'VERIFY MILESTONE 4 (Resilience, Error Boundary & Offline Shell)');
+const step3Pass = runSubVerification('verify-m4.mjs', 3, 'VERIFY MILESTONE 4 (Resilience, Error Boundary & Offline Shell)');
 
 // ---------------------------------------------------------------------------
 // Step 4: Verify Schema v2 integrity on 20261107.json and 20261031.json
@@ -378,9 +378,9 @@ if (step6Errors.length === 0) {
 console.log(`\n======================================================================`);
 console.log(`                   MASTER VERIFICATION SUMMARY                       `);
 console.log(`======================================================================`);
-console.log(`Step 1 (Milestone 2 Admin Architecture)   : ${fs.existsSync(path.resolve(projectRoot, 'verify-m2.mjs')) ? 'PASS' : 'FAIL'}`);
-console.log(`Step 2 (Milestone 3 Viewer Architecture)  : ${fs.existsSync(path.resolve(projectRoot, 'verify-m3.mjs')) ? 'PASS' : 'FAIL'}`);
-console.log(`Step 3 (Milestone 4 Resilience & Offline) : ${fs.existsSync(path.resolve(projectRoot, 'verify-m4.mjs')) ? 'PASS' : 'FAIL'}`);
+console.log(`Step 1 (Milestone 2 Admin Architecture)   : ${step1Pass ? 'PASS' : 'FAIL'}`);
+console.log(`Step 2 (Milestone 3 Viewer Architecture)  : ${step2Pass ? 'PASS' : 'FAIL'}`);
+console.log(`Step 3 (Milestone 4 Resilience & Offline) : ${step3Pass ? 'PASS' : 'FAIL'}`);
 console.log(`Step 4 (Schema v2 & Canonical Trip Data)  : ${step4Errors.length === 0 ? 'PASS' : 'FAIL'}`);
 console.log(`Step 5 (45-Module Acyclic Dep Graph)      : ${step5Errors.length === 0 ? 'PASS' : 'FAIL'}`);
 console.log(`Step 6 (Strict Module Line Count Limits)  : ${step6Errors.length === 0 ? 'PASS' : 'FAIL'}`);

@@ -257,10 +257,11 @@ export function App() {
   };
 
   const handleEnterLocalMode = async () => {
-    authSeqRef.current += 1;
+    const seq = ++authSeqRef.current;
     membersSeqRef.current += 1;
     setAuthLoading(true);
     const sampleMap = await loadBundledSampleTrips();
+    if (authSeqRef.current !== seq) return;
     setRecords(sampleMap);
     setPublishedIds(new Set());
     setDistributions([]);
@@ -368,26 +369,35 @@ export function App() {
   );
 
   const handleCreateTrip = async (rec: TripRecord) => {
+    const prevActive = activeTripIdRef.current;
     if (session?.mode === 'cloud') {
       const activeUid = session.uid;
       const saved = await persistCloudDraft(rec, '新規しおり');
       if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== activeUid) return;
       if (!saved) return;
-      setActiveTripId(saved.trip.tripId);
+      if (activeTripIdRef.current === prevActive) setActiveTripId(saved.trip.tripId);
       notify(`「${saved.trip.title}」を作成しました。`, 'success');
     } else {
       handleRecordUpdated(rec);
-      setActiveTripId(rec.trip.tripId);
+      if (activeTripIdRef.current === prevActive) setActiveTripId(rec.trip.tripId);
       notify(`「${rec.trip.title}」を作成しました。`, 'success');
     }
   };
 
   const handleImportJsonFile = async (file: File) => {
+    const sessionSnapshot = sessionRef.current;
+    const prevActive = activeTripIdRef.current;
     try {
       const text = await file.text();
+      if (
+        sessionRef.current?.mode !== sessionSnapshot?.mode ||
+        sessionRef.current?.uid !== sessionSnapshot?.uid
+      ) {
+        return;
+      }
       const parsed = parseTripImport(text);
       const existing = recordsRef.current.get(parsed.trip.tripId);
-      if (session?.mode === 'cloud' && existing) {
+      if (sessionSnapshot?.mode === 'cloud' && existing) {
         const ok = window.confirm(`同じID「${parsed.trip.tripId}」のしおりがすでに存在します。インポート内容で上書きしますか？`);
         if (!ok) return;
       }
@@ -399,21 +409,21 @@ export function App() {
           notes: '',
           lastSavedAt: new Date().toISOString(),
         },
-        version: session?.mode === 'cloud' ? (existing?.version || '') : '',
-        source: session?.mode || 'local',
+        version: sessionSnapshot?.mode === 'cloud' ? (existing?.version || '') : '',
+        source: sessionSnapshot?.mode || 'local',
         published: publishedIds.has(parsed.trip.tripId),
         updatedAt: new Date(),
       };
-      if (session?.mode === 'cloud') {
-        const activeUid = session.uid;
+      if (sessionSnapshot?.mode === 'cloud') {
+        const activeUid = sessionSnapshot.uid;
         const saved = await persistCloudDraft(rec, 'インポートしおり');
         if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== activeUid) return;
         if (!saved) return;
-        setActiveTripId(saved.trip.tripId);
+        if (activeTripIdRef.current === prevActive) setActiveTripId(saved.trip.tripId);
         notify(`「${saved.trip.title}」を読み込みました。`, 'success');
       } else {
         handleRecordUpdated(rec);
-        setActiveTripId(rec.trip.tripId);
+        if (activeTripIdRef.current === prevActive) setActiveTripId(rec.trip.tripId);
         notify(`「${rec.trip.title}」を読み込みました。`, 'success');
       }
     } catch (err) {
@@ -455,7 +465,7 @@ export function App() {
 
   const handleToggleArchive = (tripId: string) => {
     if (archivingIdsRef.current.has(tripId)) return;
-    const src = records.get(tripId);
+    const src = recordsRef.current.get(tripId);
     if (!src) return;
     const nextTrip = { ...src.trip, archived: !src.trip.archived };
     const nextRec: TripRecord = { ...src, trip: nextTrip };
@@ -467,7 +477,9 @@ export function App() {
         .then((saved) => {
           if (sessionRef.current?.mode !== 'cloud' || sessionRef.current.uid !== activeUid) return;
           if (!saved) {
-            handleRecordUpdated(src);
+            if (recordsRef.current.get(tripId)?.trip === nextTrip) {
+              handleRecordUpdated(src);
+            }
           } else {
             notify(nextTrip.archived ? 'アーカイブしました。' : 'アーカイブを解除しました。', 'info');
           }
@@ -525,7 +537,7 @@ export function App() {
 
       {/* Owner 1-click collaborator approval banner */}
       {session?.mode === 'cloud' && session.role === 'owner' && approvalRequest && (
-        <div className="fixed top-4 left-1/2 z-[90] -translate-x-1/2 animate-popover-in">
+        <div className="fixed top-4 left-1/2 z-[90] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 animate-popover-in">
           <div className="glass-panel-strong flex flex-wrap items-center gap-3 rounded-2xl border border-[#d6cffb] px-4 py-3 text-xs text-[#3f326b]">
             <UserCheck className="h-4 w-4 text-[#6e7be2]" />
             <span>

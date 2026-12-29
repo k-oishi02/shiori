@@ -38,7 +38,7 @@ export function renderAdminRoles(db, store) {
     row.append(makeElement('p', 'muted small', profile.uid));
 
     const actions = makeElement('div', 'trip-actions');
-    const edit = makeElement('button', 'compact ghost', '編集');
+    const edit = makeElement('button', 'button compact ghost', '編集');
     edit.type = 'button';
     edit.addEventListener('click', () => {
       $('role-uid').value = profile.uid;
@@ -49,7 +49,7 @@ export function renderAdminRoles(db, store) {
     actions.append(edit);
 
     if (profile.uid !== state.currentUser?.uid) {
-      const deactivate = makeElement('button', 'compact danger', profile.active === false ? '再開' : '停止');
+      const deactivate = makeElement('button', 'button compact danger', profile.active === false ? '再開' : '停止');
       deactivate.type = 'button';
       deactivate.addEventListener('click', () => toggleAdminProfile(db, store, profile));
       actions.append(deactivate);

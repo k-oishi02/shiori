@@ -359,9 +359,11 @@ export async function pushDistributionToMembers({
 
     const roomMembers = { ...(roomData.members || {}) };
     const sharedMembers = { ...(distData.sharedMembers || {}) };
+    const revokedMembers = (roomData.revokedMembers && typeof roomData.revokedMembers === 'object') ? { ...roomData.revokedMembers } : null;
     targets.forEach(t => {
       roomMembers[t.uid] = true;
       sharedMembers[t.uid] = { nickname: t.nickname, sharedAt: nowIso };
+      if (revokedMembers) delete revokedMembers[t.uid];
     });
 
     const totalDevices = Object.keys(roomMembers).length;
@@ -369,7 +371,7 @@ export async function pushDistributionToMembers({
     const currentCap = Number.isInteger(Number(roomData.capacity)) ? Number(roomData.capacity) : 2;
     const nextCapacity = Math.max(currentCap, totalDevices);
 
-    tx.update(roomRef, { members: roomMembers, capacity: nextCapacity, updatedAt: serverTimestamp() });
+    tx.update(roomRef, { members: roomMembers, capacity: nextCapacity, ...(revokedMembers ? { revokedMembers } : {}), updatedAt: serverTimestamp() });
     tx.update(distRef, { sharedMembers, capacity: nextCapacity, updatedAt: serverTimestamp() });
 
     targets.forEach((t, idx) => {

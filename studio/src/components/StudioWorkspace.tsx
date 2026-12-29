@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Map as MapIcon, List as ListIcon, Search as SearchIcon } from 'lucide-react';
 import {
   resolveAtmosphere,
   TRANSIT_MODE_META,
@@ -81,14 +82,11 @@ interface SnapshotState {
 function downloadJson(data: unknown, filename: string): void {
   const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
-  try {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function StudioWorkspace({
@@ -135,6 +133,8 @@ export function StudioWorkspace({
     }
   }, [activeDayKey, dayKeys, trip.days]);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [mobileView, setMobileView] = useState<'list' | 'map'>('list');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [addMode, setAddMode] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [googleReady, setGoogleReady] = useState(false);
@@ -160,6 +160,10 @@ export function StudioWorkspace({
   useEffect(() => {
     setPreviewRoute(null);
     setOpenRoutePickerCardId(null);
+    setRoutePath([]);
+    setRouteSegments([]);
+    setRouteLegsByToCardId({});
+    setRouteError(null);
   }, [activeDayKey]);
 
   // Participant suggestions state (synced from rooms/{roomId}/suggestions)
@@ -211,30 +215,38 @@ export function StudioWorkspace({
   const lastGeocodedSigRef = useRef<Record<string, { sig: string; googleReady: boolean }>>({});
   const fittedDaysRef = useRef<Set<string>>(new Set());
 
-  // Undo/Redo stacks (ref-based for pure updates with rapid-edit coalescing)
+  // Undo/Redo stacks (ref-based for pure updates with same-mutation-type coalescing)
   const undoStackRef = useRef<SnapshotState[]>([]);
   const redoStackRef = useRef<SnapshotState[]>([]);
   const lastUndoPushAtRef = useRef(0);
+  const lastUndoTagRef = useRef('');
+  const poiBusyRef = useRef(false);
   const localPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLocalRecordRef = useRef<TripRecord | null>(null);
   const [undoCount, setUndoCount] = useState(0);
   const [redoCount, setRedoCount] = useState(0);
 
-  const flushLocalPersist = useCallback(() => {
-    if (localPersistTimerRef.current) {
-      clearTimeout(localPersistTimerRef.current);
-      localPersistTimerRef.current = null;
-    }
-    if (pendingLocalRecordRef.current) {
-      const rec = pendingLocalRecordRef.current;
-      pendingLocalRecordRef.current = null;
-      onRecordUpdated(rec);
-    }
-  }, [onRecordUpdated]);
+  const flushLocalPersist = useCallback(
+    (clearDirty = true) => {
+      if (localPersistTimerRef.current) {
+        clearTimeout(localPersistTimerRef.current);
+        localPersistTimerRef.current = null;
+      }
+      if (pendingLocalRecordRef.current) {
+        const rec = pendingLocalRecordRef.current;
+        pendingLocalRecordRef.current = null;
+        onRecordUpdated(rec);
+        if (clearDirty && session.mode === 'local' && isMountedRef.current) {
+          setDirty(false);
+        }
+      }
+    },
+    [onRecordUpdated, session.mode]
+  );
 
   useEffect(() => {
     return () => {
-      flushLocalPersist();
+      flushLocalPersist(false);
     };
   }, [flushLocalPersist]);
 
@@ -244,15 +256,26 @@ export function StudioWorkspace({
   const selectedCard = selectedIndex >= 0 ? activeCards[selectedIndex] : null;
 
   const commitChange = useCallback(
-    (nextTrip: Trip, nextPlanning: Planning = planningRef.current, pushUndo = true) => {
+    (
+      nextTrip: Trip,
+      nextPlanning: Planning = planningRef.current,
+      pushUndo = true,
+      undoTag = ''
+    ) => {
       const prevTrip = tripRef.current;
       const prevPlanning = planningRef.current;
       if (pushUndo) {
         const now = Date.now();
-        if (undoStackRef.current.length === 0 || now - lastUndoPushAtRef.current > 600) {
+        const shouldCoalesce =
+          undoStackRef.current.length > 0 &&
+          undoTag !== '' &&
+          undoTag === lastUndoTagRef.current &&
+          now - lastUndoPushAtRef.current <= 600;
+        if (!shouldCoalesce) {
           undoStackRef.current = [...undoStackRef.current.slice(-29), { trip: prevTrip, planning: prevPlanning }];
         }
         lastUndoPushAtRef.current = now;
+        lastUndoTagRef.current = undoTag;
         redoStackRef.current = [];
         setUndoCount(undoStackRef.current.length);
         setRedoCount(0);
@@ -273,14 +296,20 @@ export function StudioWorkspace({
           updatedAt: new Date(),
         };
         if (localPersistTimerRef.current) clearTimeout(localPersistTimerRef.current);
-        localPersistTimerRef.current = setTimeout(flushLocalPersist, 300);
+        localPersistTimerRef.current = setTimeout(() => flushLocalPersist(true), 300);
       }
     },
     [session.mode, published, flushLocalPersist]
   );
 
   const patchCardById = useCallback(
-    (dayKey: string, cardId: string, updater: (latest: TripCard) => TripCard, pushUndo = true) => {
+    (
+      dayKey: string,
+      cardId: string,
+      updater: (latest: TripCard) => TripCard,
+      pushUndo = true,
+      undoTag = `card:${cardId}`
+    ) => {
       const latestTrip = tripRef.current;
       const dayCards = latestTrip.days[dayKey] || [];
       if (!dayCards.some((c) => c.cardId === cardId)) return;
@@ -293,20 +322,34 @@ export function StudioWorkspace({
           },
         },
         planningRef.current,
-        pushUndo
+        pushUndo,
+        undoTag
       );
     },
     [commitChange]
   );
 
-  // Auto-geocode cards on active day (debounced to avoid keystroke storms; upgrades offline seed pins once Google Maps loads)
+  // Auto-geocode cards on active day (debounced to avoid keystroke storms; clears pin when query+url removed)
   useEffect(() => {
     let cancelled = false;
     const timer = setTimeout(() => {
       const run = async () => {
         const updates: Record<string, GeoPoint> = {};
         for (const card of activeCards) {
+          const hasQueryOrUrl = Boolean(card.mapQuery?.trim() || card.mapUrl?.trim());
           const sig = `${card.mapQuery || ''}|${card.mapUrl || ''}`;
+          if (!hasQueryOrUrl) {
+            lastGeocodedSigRef.current[card.cardId] = { sig, googleReady };
+            if (geoByCardId[card.cardId]) {
+              setGeoByCardId((prevMap) => {
+                if (!(card.cardId in prevMap)) return prevMap;
+                const copy = { ...prevMap };
+                delete copy[card.cardId];
+                return copy;
+              });
+            }
+            continue;
+          }
           const existing = geoByCardId[card.cardId];
           const prev = lastGeocodedSigRef.current[card.cardId];
           const skip =
@@ -524,31 +567,40 @@ export function StudioWorkspace({
         'success'
       );
     } else {
-      const cand = cleanCandidate({
-        title: s.title,
-        category: 'sightseeing',
-        priority: 'high',
-        durationMinutes: 60,
-        status: 'draft',
-        mapQuery: s.mapQuery || s.title,
-        mapUrl,
-        notes: s.comment ? `${s.creatorName}さんの提案: ${s.comment}` : `${s.creatorName}さんの提案`,
-      });
-      if (cand) {
-        const nextPlanning = cleanPlanning({
-          ...planning,
-          candidates: [
-            ...planning.candidates,
-            { ...cand, sourceSuggestion: { roomId: s.roomId, suggestionId: s.id, adoptedAt: new Date().toISOString() } },
-          ],
-          lastSavedAt: new Date().toISOString(),
+      const alreadyAdopted = planningRef.current.candidates.some(
+        (c) => c.sourceSuggestion?.roomId === s.roomId && c.sourceSuggestion?.suggestionId === s.id
+      );
+      if (alreadyAdopted) {
+        onNotify(`提案「${s.title}」はすでに候補メモへ採用済みです。`, 'info');
+      } else {
+        const cand = cleanCandidate({
+          title: s.title,
+          category: 'sightseeing',
+          priority: 'high',
+          durationMinutes: 60,
+          status: 'draft',
+          mapQuery: s.mapQuery || s.title,
+          mapUrl,
+          notes: s.comment ? `${s.creatorName}さんの提案: ${s.comment}` : `${s.creatorName}さんの提案`,
         });
-        commitChange(trip, nextPlanning);
-        onNotify(`提案「${s.title}」を候補メモへ採用しました。`, 'success');
+        if (cand) {
+          const nextPlanning = cleanPlanning({
+            ...planningRef.current,
+            candidates: [
+              ...planningRef.current.candidates,
+              { ...cand, sourceSuggestion: { roomId: s.roomId, suggestionId: s.id, adoptedAt: new Date().toISOString() } },
+            ],
+            lastSavedAt: new Date().toISOString(),
+          });
+          commitChange(tripRef.current, nextPlanning);
+          onNotify(`提案「${s.title}」を候補メモへ採用しました。`, 'success');
+        }
       }
     }
     if (session.mode === 'cloud') {
-      void updateSuggestionStatus(s.roomId, s.id, 'adopted').catch(() => {});
+      void updateSuggestionStatus(s.roomId, s.id, 'adopted').catch((err) => {
+        onNotify(`提案ステータスの更新に失敗しました: ${(err as Error).message}`, 'error');
+      });
     }
   };
 
@@ -643,6 +695,7 @@ export function StudioWorkspace({
     }
     pendingLocalRecordRef.current = null;
     lastUndoPushAtRef.current = 0;
+    lastUndoTagRef.current = '';
     const last = undoStackRef.current[undoStackRef.current.length - 1];
     undoStackRef.current = undoStackRef.current.slice(0, -1);
     redoStackRef.current = [...redoStackRef.current, { trip: tripRef.current, planning: planningRef.current }];
@@ -653,7 +706,7 @@ export function StudioWorkspace({
     setPlanning(last.planning);
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
-    setDirty(true);
+    setDirty(session.mode !== 'local');
     if (session.mode === 'local') {
       onRecordUpdated({
         trip: last.trip,
@@ -674,6 +727,7 @@ export function StudioWorkspace({
     }
     pendingLocalRecordRef.current = null;
     lastUndoPushAtRef.current = 0;
+    lastUndoTagRef.current = '';
     const last = redoStackRef.current[redoStackRef.current.length - 1];
     redoStackRef.current = redoStackRef.current.slice(0, -1);
     undoStackRef.current = [...undoStackRef.current, { trip: tripRef.current, planning: planningRef.current }];
@@ -684,7 +738,7 @@ export function StudioWorkspace({
     setPlanning(last.planning);
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
-    setDirty(true);
+    setDirty(session.mode !== 'local');
     if (session.mode === 'local') {
       onRecordUpdated({
         trip: last.trip,
@@ -702,6 +756,7 @@ export function StudioWorkspace({
   saveRef.current = handleSave;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void saveRef.current(false);
@@ -710,23 +765,49 @@ export function StudioWorkspace({
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         e.preventDefault();
         handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.shiftKey) {
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        ((e.key.toLowerCase() === 'z' && e.shiftKey) || e.key.toLowerCase() === 'y')
+      ) {
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         e.preventDefault();
         handleRedo();
       } else if (e.key === 'Escape') {
-        if (e.defaultPrevented || document.querySelector('[data-transit-editor]')) return;
-        setSelectedCardId(null);
-        setAddMode(false);
-        setOpenRoutePickerCardId(null);
-        setPreviewRoute(null);
-        handleClearSearchPins();
+        if (
+          e.defaultPrevented ||
+          document.querySelector('[data-transit-editor]') ||
+          document.querySelector('[data-studio-modal]')
+        ) {
+          return;
+        }
+        if (mobileSearchOpen) {
+          setMobileSearchOpen(false);
+        } else if (openRoutePickerCardId || previewRoute) {
+          setOpenRoutePickerCardId(null);
+          setPreviewRoute(null);
+        } else if (searchPins.length > 0) {
+          handleClearSearchPins();
+        } else if (addMode) {
+          setAddMode(false);
+        } else if (selectedCardId) {
+          setSelectedCardId(null);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, handleClearSearchPins]);
+  }, [
+    handleUndo,
+    handleRedo,
+    handleClearSearchPins,
+    mobileSearchOpen,
+    openRoutePickerCardId,
+    previewRoute,
+    searchPins.length,
+    addMode,
+    selectedCardId,
+  ]);
 
   const updateActiveDayCards = (nextCards: TripCard[], pushUndo = true) => {
     commitChange(
@@ -870,7 +951,7 @@ export function StudioWorkspace({
         const canonicalUrl = buildCanonicalGoogleMapsUrl(pt.lat, pt.lng);
         lastGeocodedSigRef.current[card.cardId] = { sig: `${card.mapQuery || ''}|${canonicalUrl}`, googleReady: true };
         setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
-        patchCardById(targetDayKey, card.cardId, (latest) => ({ ...latest, mapUrl: canonicalUrl }), false);
+        patchCardById(targetDayKey, card.cardId, (latest) => ({ ...latest, mapUrl: canonicalUrl }), true, `regeo:${card.cardId}`);
         onNotify(`ピン位置を更新して固定しました (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`, 'success');
       } else {
         onNotify('位置を特定できませんでした。住所や施設名を入力してください。', 'info');
@@ -927,6 +1008,9 @@ export function StudioWorkspace({
       mapQuery: cand.mapQuery,
       mapUrl: cand.mapUrl,
       official: cand.official,
+      officialLabel: cand.officialLabel,
+      routeHint: cand.routeHint,
+      waypoints: cand.waypoints,
       tabelog: cand.tabelog,
       jalan: cand.jalan,
       asoview: cand.asoview,
@@ -981,25 +1065,37 @@ export function StudioWorkspace({
         onSelectCard={(id) => setSelectedCardId(id)}
         onMapClickAdd={(lat, lng) => void handleMapClickAdd(lat, lng)}
         onAddPoiSpot={(detail) => {
+          if (poiBusyRef.current) return;
+          poiBusyRef.current = true;
           setAddMode(false);
           void (async () => {
-            const enriched =
-              !detail.website && !detail.phone && detail.placeId
-                ? (await fetchGooglePlaceDetails(detail.placeId)) || detail
-                : detail;
-            if (!isMountedRef.current) return;
-            handleAddSpotFromPlace(enriched);
-            handleClearSearchPins();
+            try {
+              const enriched =
+                !detail.website && !detail.phone && detail.placeId
+                  ? (await fetchGooglePlaceDetails(detail.placeId)) || detail
+                  : detail;
+              if (!isMountedRef.current) return;
+              handleAddSpotFromPlace(enriched);
+              handleClearSearchPins();
+            } finally {
+              poiBusyRef.current = false;
+            }
           })();
         }}
         onAddPoiCandidate={(detail) => {
+          if (poiBusyRef.current) return;
+          poiBusyRef.current = true;
           void (async () => {
-            const enriched =
-              !detail.website && !detail.phone && detail.placeId
-                ? (await fetchGooglePlaceDetails(detail.placeId)) || detail
-                : detail;
-            if (!isMountedRef.current) return;
-            handleAddCandidateFromPlace(enriched);
+            try {
+              const enriched =
+                !detail.website && !detail.phone && detail.placeId
+                  ? (await fetchGooglePlaceDetails(detail.placeId)) || detail
+                  : detail;
+              if (!isMountedRef.current) return;
+              handleAddCandidateFromPlace(enriched);
+            } finally {
+              poiBusyRef.current = false;
+            }
           })();
         }}
         onGoogleReadyChange={setGoogleReady}
@@ -1007,7 +1103,31 @@ export function StudioWorkspace({
         onUpdateStudioPrefs={onUpdateStudioPrefs}
         focusTrigger={focusTrigger}
         dirty={dirty}
+        mobileView={mobileView}
       />
+
+      {/* Mobile Map/List Toggle & Compact Search Trigger */}
+      <div className="fixed top-4 left-4 z-40 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setMobileView((v) => (v === 'list' ? 'map' : 'list'))}
+          className="glass-pill inline-flex h-11 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold text-slate-700 transition hover:bg-white md:hidden"
+        >
+          {mobileView === 'list' ? <MapIcon className="h-4 w-4 text-[#6e7be2]" /> : <ListIcon className="h-4 w-4 text-[#6e7be2]" />}
+          <span>{mobileView === 'list' ? '地図を見る' : 'リストに戻る'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileSearchOpen((v) => !v)}
+          className={`glass-pill flex h-11 w-11 items-center justify-center rounded-full text-slate-700 transition hover:bg-white ${
+            selectedCard ? 'xl:hidden md:ml-[356px] lg:ml-[388px]' : 'lg:hidden md:ml-[356px]'
+          }`}
+          aria-label="スポット検索"
+          title="スポット検索"
+        >
+          <SearchIcon className="h-4 w-4 text-[#6e7be2]" />
+        </button>
+      </div>
 
       {/* Floating Left Frosted-Glass Magazine Sheet */}
       <ItinerarySheet
@@ -1164,11 +1284,14 @@ export function StudioWorkspace({
         onUndo={handleUndo}
         onRedo={handleRedo}
         onExportJson={handleExportParticipantJson}
+        mobileView={mobileView}
       />
 
       {/* Floating Top-Center Place Search */}
       <MapSearchBar
         rightOffset={Boolean(selectedCard)}
+        mobileOpen={mobileSearchOpen}
+        onCloseMobile={() => setMobileSearchOpen(false)}
         googleReady={googleReady}
         viewport={viewport}
         searchPins={searchPins}
@@ -1235,9 +1358,34 @@ export function StudioWorkspace({
             setSelectedCardId(copy.cardId);
           }}
           onDelete={() => {
-            updateActiveDayCards(activeCards.filter((c) => c.cardId !== selectedCard.cardId));
+            const deletedId = selectedCard.cardId;
+            const nextTrip = {
+              ...trip,
+              days: {
+                ...trip.days,
+                [activeDayKey]: activeCards.filter((c) => c.cardId !== deletedId),
+              },
+            };
+            const hadAssignedCand = planning.candidates.some((c) => c.assignedCardId === deletedId);
+            const nextPlanning = hadAssignedCand
+              ? cleanPlanning({
+                  ...planning,
+                  candidates: planning.candidates.map((c) =>
+                    c.assignedCardId === deletedId
+                      ? { ...c, status: 'draft' as const, assignedDay: undefined, assignedCardId: undefined }
+                      : c
+                  ),
+                  lastSavedAt: new Date().toISOString(),
+                })
+              : planning;
+            commitChange(nextTrip, nextPlanning);
             setSelectedCardId(null);
-            onNotify('スポットを削除しました。', 'info');
+            onNotify(
+              hadAssignedCand
+                ? 'スポットを削除し、元の候補を未配置へ戻しました。'
+                : 'スポットを削除しました。',
+              'info'
+            );
           }}
           onClose={() => setSelectedCardId(null)}
           onNotify={onNotify}

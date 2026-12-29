@@ -209,10 +209,16 @@ export function parseCoordsFromMapUrl(url) {
     const lon = Number(atMatch[2]);
     if (isValidLatLon(lat, lon)) return { lat, lon };
   }
-  const paramMatch = url.match(/[?&](?:q|ll)=(-?\d{1,2}(?:\.\d+)?)(?:%2C|,)(-?\d{1,3}(?:\.\d+)?)/i);
+  const paramMatch = url.match(/[?&](?:q|query|ll|center)=(-?\d{1,2}(?:\.\d+)?)(?:%2C|,)(-?\d{1,3}(?:\.\d+)?)/i);
   if (paramMatch) {
     const lat = Number(paramMatch[1]);
     const lon = Number(paramMatch[2]);
+    if (isValidLatLon(lat, lon)) return { lat, lon };
+  }
+  const dataMatch = url.match(/!3d(-?\d{1,2}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/);
+  if (dataMatch) {
+    const lat = Number(dataMatch[1]);
+    const lon = Number(dataMatch[2]);
     if (isValidLatLon(lat, lon)) return { lat, lon };
   }
   return null;

@@ -77,6 +77,19 @@ export function SpotDrawer({
       isMountedRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!editingTransit) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setEditingTransit(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingTransit]);
   const [geminiKey, setGeminiKey] = useState(() => {
     try {
       return localStorage.getItem(GEMINI_API_KEY_STORAGE) || '';
@@ -164,7 +177,7 @@ export function SpotDrawer({
   const descLen = (card.desc || '').length;
 
   return (
-    <aside className="glass-panel-strong fixed top-[74px] right-4 bottom-4 z-30 flex w-[calc(100vw-2rem)] max-w-[392px] flex-col overflow-hidden rounded-[24px] animate-drawer-in">
+    <aside className="glass-panel-strong fixed top-[74px] right-4 bottom-4 z-30 flex w-[calc(100vw-2rem)] md:max-w-[340px] lg:max-w-[392px] flex-col overflow-hidden rounded-[24px] animate-drawer-in">
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-slate-200/75 px-4 py-3">
         <div className="flex items-center gap-2">
@@ -328,6 +341,9 @@ export function SpotDrawer({
             placeholder="GoogleマップURL (https://...)"
             className="w-full rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
           />
+          {card.mapUrl && !isValidHttpsUrl(card.mapUrl) && (
+            <p className="text-[10px] font-semibold text-rose-600">https:// で始まる正しいURLを入力してください</p>
+          )}
           <input
             type="text"
             value={card.routeHint || ''}
@@ -349,24 +365,29 @@ export function SpotDrawer({
                 ['asoview', 'アソビュー URL'],
               ] as const
             ).map(([key, placeholder]) => (
-              <div key={key} className="flex items-center gap-1.5">
-                <input
-                  type="url"
-                  value={card[key] || ''}
-                  onChange={(e) => patch({ [key]: e.target.value })}
-                  placeholder={placeholder}
-                  className="min-w-0 flex-1 rounded-xl bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
-                />
-                {card[key] && isValidHttpsUrl(card[key] || '') && (
-                  <a
-                    href={card[key]}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200"
-                    title="開く"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
+              <div key={key} className="space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="url"
+                    value={card[key] || ''}
+                    onChange={(e) => patch({ [key]: e.target.value })}
+                    placeholder={placeholder}
+                    className="min-w-0 flex-1 rounded-xl bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200 focus:ring-2 focus:ring-[#6e7be2]/40 focus:outline-none"
+                  />
+                  {card[key] && isValidHttpsUrl(card[key] || '') && (
+                    <a
+                      href={card[key]}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      title="開く"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+                {card[key] && !isValidHttpsUrl(card[key] || '') && (
+                  <p className="text-[10px] font-semibold text-rose-600">https:// で始まる正しいURLを入力してください</p>
                 )}
               </div>
             ))}
@@ -410,28 +431,30 @@ export function SpotDrawer({
                   </button>
                 )}
                 {editingTransit && (
-                  <TransitEditorForm
-                    initialTransit={card.transit}
-                    hasExistingTravelMinutes={Boolean(card.travelMinutesFromPrevious)}
-                    previousCardTitle={previousCardTitle}
-                    currentCardTitle={card.title}
-                    onSave={(transit: CardTransit, syncedMinutes?: number, syncedArrivalTime?: string) => {
-                      const nextTime = syncedArrivalTime
-                        ? shiftTimeRangeToStart(card.time, syncedArrivalTime)
-                        : undefined;
-                      patch({
-                        transit,
-                        ...(syncedMinutes != null ? { travelMinutesFromPrevious: syncedMinutes } : {}),
-                        ...(nextTime ? { time: nextTime } : {}),
-                      });
-                      setEditingTransit(false);
-                    }}
-                    onCancel={() => setEditingTransit(false)}
-                    onDelete={() => {
-                      patch({ transit: undefined });
-                      setEditingTransit(false);
-                    }}
-                  />
+                  <div data-transit-editor="">
+                    <TransitEditorForm
+                      initialTransit={card.transit}
+                      hasExistingTravelMinutes={Boolean(card.travelMinutesFromPrevious)}
+                      previousCardTitle={previousCardTitle}
+                      currentCardTitle={card.title}
+                      onSave={(transit: CardTransit, syncedMinutes?: number, syncedArrivalTime?: string) => {
+                        const nextTime = syncedArrivalTime
+                          ? shiftTimeRangeToStart(card.time, syncedArrivalTime)
+                          : undefined;
+                        patch({
+                          transit,
+                          ...(syncedMinutes != null ? { travelMinutesFromPrevious: syncedMinutes } : {}),
+                          ...(nextTime ? { time: nextTime } : {}),
+                        });
+                        setEditingTransit(false);
+                      }}
+                      onCancel={() => setEditingTransit(false)}
+                      onDelete={() => {
+                        patch({ transit: undefined });
+                        setEditingTransit(false);
+                      }}
+                    />
+                  </div>
                 )}
               </div>
             )}
@@ -564,6 +587,9 @@ export function SpotDrawer({
                 placeholder="予約確認URL (https://...)"
                 className="w-full rounded-lg bg-white px-2.5 py-1.5 text-xs ring-1 ring-slate-200 focus:outline-none"
               />
+              {card.reservation?.url && !isValidHttpsUrl(card.reservation.url) && (
+                <p className="text-[10px] font-semibold text-rose-600">https:// で始まる正しいURLを入力してください</p>
+              )}
               <textarea
                 value={card.reservation?.note || ''}
                 onChange={(e) => patchReservation({ note: e.target.value })}

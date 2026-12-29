@@ -78,17 +78,7 @@
     }
 
     function updateExpensePrivacy(reason = '') {
-        const unlocked = expenseIsUnlocked();
         const tripId = String(window.currentTripId || '');
-        if (tripId !== ledgerRevokedTripId) {
-            ledgerRevoked = false;
-            ledgerRevokedTripId = tripId;
-        }
-        if (reason === 'revoked') {
-            ledgerRevoked = true;
-        } else if (unlocked) {
-            ledgerRevoked = false;
-        }
         const card = document.querySelector('.expense-card');
         const guard = document.getElementById('expense-privacy-guard');
         const setExpenseControlsDisabled = disabled => {
@@ -111,6 +101,25 @@
                 }
             });
         };
+        if (!tripId) {
+            card?.classList.add('expense-privacy-locked');
+            if (guard) guard.hidden = false;
+            setExpenseControlsDisabled(true);
+            clearExpenseDisplay();
+            return false;
+        }
+        const unlocked = expenseIsUnlocked();
+        const persistedRevoked = typeof window.shioriIsRoomRevoked === 'function'
+            && window.shioriIsRoomRevoked(tripId, window.currentTripLedgerToken);
+        if (tripId !== ledgerRevokedTripId) {
+            ledgerRevoked = persistedRevoked;
+            ledgerRevokedTripId = tripId;
+        }
+        if (reason === 'revoked' || persistedRevoked) {
+            ledgerRevoked = true;
+        } else if (unlocked) {
+            ledgerRevoked = false;
+        }
 
         if (ledgerRevoked) {
             card?.classList.add('expense-privacy-locked');
@@ -437,7 +446,9 @@
         return members.find(member => member.id === aliasedId || member.id === rawId)?.name
             || window.memberNames?.[aliasedId]
             || window.memberNames?.[rawId]
-            || (rawId === 'local' ? String(localStorage.getItem('user_nickname') || '\u3053\u306e\u7aef\u672b').slice(0, 40) : '参加者');
+            || (rawId === 'local'
+                ? String(localStorage.getItem('user_nickname') || '\u3053\u306e\u7aef\u672b').slice(0, 40)
+                : `参加者 (${(aliasedId || rawId).slice(0, 4)})`);
     }
 
     function buildExpenseSettlements(members, paidBy, total) {
@@ -517,17 +528,24 @@
             return resolvedId;
         };
 
+        // Pass 1: resolve all members & upgrade any 'local' placeholder before normalizing records
+        expenses.forEach(expense => {
+            ensureMember(expense.payer);
+            (Array.isArray(expense.participantIds) ? expense.participantIds : []).forEach(pid => ensureMember(pid));
+        });
+
         const normalizedExpenses = [];
         expenses.forEach(expense => {
             const payerId = ensureMember(expense.payer);
             const rawPartIds = Array.isArray(expense.participantIds) ? expense.participantIds : [];
             const resolvedPartIds = Array.from(new Set(rawPartIds.map(pid => ensureMember(pid)).filter(Boolean)));
-            paidBy.set(payerId, Number(paidBy.get(payerId) || 0) + Number(expense.amount || 0));
-            normalizedExpenses.push({
+            const normalizedExp = {
                 ...expense,
                 payer: payerId,
                 participantIds: expense.splitMode === 'selected' ? resolvedPartIds : []
-            });
+            };
+            paidBy.set(payerId, Number(paidBy.get(payerId) || 0) + Number(expense.amount || 0));
+            normalizedExpenses.push(normalizedExp);
 
             const row = document.createElement('li');
             const textBox = document.createElement('div');
@@ -548,7 +566,7 @@
                 badge.textContent = '📴 オフライン（端末に保存中）';
                 title.appendChild(badge);
             }
-            detail.textContent = expenseLabel(expense);
+            detail.textContent = expenseLabel(normalizedExp);
             amount.textContent = formatYen(expense.amount);
             remove.type = 'button';
             remove.textContent = '×';

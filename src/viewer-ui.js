@@ -200,8 +200,8 @@ export function buildShioriUI(data) {
   }
 
   const panelsContainer = document.getElementById('day-panels-container');
-  const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const now = new Date(), jp = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(now).map(p => [p.type, p.value]));
+  const nowMin = (Number(jp.hour) % 24) * 60 + Number(jp.minute), todayStr = `${jp.year}-${jp.month}-${jp.day}`;
   let panelsHtml = '';
   dayKeys.forEach((key, idx) => {
     const dayNum = idx + 1, label = data.dayLabels?.[key] || `${dayNum}日目`;
@@ -335,8 +335,8 @@ export function buildShioriUI(data) {
     const mId = String(m?.id || '');
     if (isValidDataKey(mId)) ownerOptions += `<option value="${escapeHtml(mId)}">${escapeHtml(String(m?.name || mId))}</option>`;
   });
-  if (deviceOwner && (ownerOptions || !deviceOwner.options?.length)) deviceOwner.innerHTML = ownerOptions;
-  if (expensePayer && (ownerOptions || !expensePayer.options?.length)) expensePayer.innerHTML = ownerOptions;
+  if (deviceOwner) deviceOwner.innerHTML = ownerOptions;
+  if (expensePayer) expensePayer.innerHTML = ownerOptions;
 }
 
 export function switchTab(panelId, btnEl) {

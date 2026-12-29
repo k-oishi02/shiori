@@ -280,7 +280,7 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
   if (!text) return {};
 
   let mode: TransitMode = 'TRAIN';
-  const flightCodeMatch = text.match(/\b(JL|NH|GK|MM|HD|BC|7G|6J|IJ|ZG)\s*(\d{1,4})\b/i);
+  const flightCodeMatch = text.match(/\b(JL|NH|GK|MM|HD|BC|7G|6J|IJ|ZG|JAL|ANA)\s*(\d{1,4})\b/i);
   const shinkansenMatch = text.match(/((?:のぞみ|ひかり|こだま|はやぶさ|こまち|かがやき|はくたか|あさま|とき|やまびこ|つばさ|なすの|さくら|みずほ|つばめ|かもめ|北斗|おおぞら|とかち|ライラック|カムイ|すずらん|あずさ|かいじ|成田エクスプレス|NEX|はるか|サンダーバード|しらさぎ|ソニック|にちりん|しなの|ひだ)\s*\d{1,3}\s*号)/);
   const hasStrongFlightKeyword = Boolean(
     flightCodeMatch || /フライト|便名|航空|搭乗|保安検査|ゲート/.test(text)
@@ -289,7 +289,8 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
   const hasFerryKeyword = /フェリー|客船|クルーズ|桟橋|乗船|出航|さるびあ丸|さんふらわあ/.test(text);
   const hasBusKeyword = /高速バス|路線バス|リムジンバス|シャトルバス|バスタ|バス停|のりば/.test(text);
 
-  if (hasStrongFlightKeyword && !hasBusKeyword && !hasFerryKeyword && !shinkansenMatch) mode = 'AIRPLANE';
+  if (flightCodeMatch) mode = 'AIRPLANE';
+  else if (hasStrongFlightKeyword && !shinkansenMatch && !/乗船|出航|さるびあ丸|さんふらわあ/.test(text)) mode = 'AIRPLANE';
   else if (hasFerryKeyword) mode = 'FERRY';
   else if (shinkansenMatch) mode = 'TRAIN';
   else if (hasBusKeyword) mode = 'BUS';
@@ -321,8 +322,8 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     [/ソラシド|Solaseed|\b6J\s*\d+/i, 'Solaseed Air'],
     [/春秋|Spring|\bIJ\s*\d+/i, 'Spring Japan'],
     [/ZIPAIR|\bZG\s*\d+/i, 'ZIPAIR'],
-    [/日本航空|\bJAL\b|\bJL\s*\d+/i, 'JAL'],
-    [/全日空|\bANA\b|\bNH\s*\d+/i, 'ANA'],
+    [/日本航空|\bJAL(?:\b|\s*\d+)|\bJL\s*\d+/i, 'JAL'],
+    [/全日空|\bANA(?:\b|\s*\d+)|\bNH\s*\d+/i, 'ANA'],
     [/JR北海道/, 'JR北海道'],
     [/JR東日本/, 'JR東日本'],
     [/JR東海/, 'JR東海'],
@@ -337,33 +338,49 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     }
   }
 
-  // Extract departure & arrival places (skip HH:MM -> HH:MM time-range lines)
+  // Extract departure & arrival places: prefer explicit labels before arrow/prose heuristics
   let departure = '';
   let arrival = '';
-  const nonTimeArrowLine = text
-    .split('\n')
-    .find((line) => {
-      if (/\b\d{1,2}:\d{2}\s*(?:発)?\s*(?:→|➔|⇒|-->|ー>|から)\s*\d{1,2}:\d{2}/.test(line)) return false;
-      return /([^\n→➔⇒>、,（(]{2,24})\s*(?:→|➔|⇒|-->|ー>|から)\s*([^\n→➔⇒>、,）)]{2,24})/.test(line);
-    });
-  const arrowPair = nonTimeArrowLine?.match(
-    /([^\n→➔⇒>、,（(]{2,24})\s*(?:→|➔|⇒|-->|ー>|から)\s*([^\n→➔⇒>、,）)]{2,24})/
-  );
-  if (arrowPair) {
-    departure = arrowPair[1].replace(/^(?:出発地?|発|区間)[：:\s]+/g, '').trim();
-    arrival = arrowPair[2]
-      .replace(/^(?:到着地?|着)[：:\s]+/g, '')
-      .replace(/\s*\d{1,2}:\d{2}.*$/, '')
-      .trim();
-  } else {
-    const depM =
-      text.match(/(?:^|\n)\s*(?:出発地?|出発空港|乗車駅|乗車地|発)[：:\s]+([^\n]{2,30})/) ||
-      text.match(/(?:出発地?|出発空港|乗車駅|乗車地)[：:\s]*([^\n]{2,30})/);
-    const arrM =
-      text.match(/(?:^|\n)\s*(?:到着地?|到着空港|降車駅|降車地|着)[：:\s]+([^\n]{2,30})/) ||
-      text.match(/(?:到着地?|到着空港|降車駅|降車地)[：:\s]*([^\n]{2,30})/);
-    if (depM) departure = depM[1].trim();
-    if (arrM) arrival = arrM[1].trim();
+  const depM =
+    text.match(/(?:^|\n)\s*(?:出発地?|出発空港|乗車駅|乗車地|発)[：:\s]+([^\n]{2,30})/) ||
+    text.match(/(?:出発地?|出発空港|乗車駅|乗車地)[：:\s]+([^\n]{2,30})/);
+  const arrM =
+    text.match(/(?:^|\n)\s*(?:到着地?|到着空港|降車駅|降車地|着)[：:\s]+([^\n]{2,30})/) ||
+    text.match(/(?:到着地?|到着空港|降車駅|降車地)[：:\s]+([^\n]{2,30})/);
+  if (depM) departure = depM[1].trim();
+  if (arrM) arrival = arrM[1].trim();
+
+  if (!departure || !arrival) {
+    const stripTimeRanges = (line: string) =>
+      line.replace(/(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)\s*(?:発)?\s*(?:→|➔|⇒|-->|ー>|〜|~|-|–|—|から)\s*(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/g, ' ');
+    const arrowRe = /([^\n→➔⇒>、,（(]{2,24})\s*(?:→|➔|⇒|-->|ー>)\s*([^\n→➔⇒>、,）)]{2,24})/;
+    const karaRe = /^([^※\n、,。]{2,20})\s*から\s*([^※\n、,。]{2,20})$/;
+    let matchedPair: RegExpMatchArray | null = null;
+    for (const rawLine of text.split('\n')) {
+      const cleanedLine = stripTimeRanges(rawLine).trim();
+      if (!cleanedLine) continue;
+      const m = cleanedLine.match(arrowRe);
+      if (m) {
+        matchedPair = m;
+        break;
+      }
+      if (!/^[※*・]|分前|時間前|まで|お進み/.test(cleanedLine)) {
+        const km = cleanedLine.match(karaRe);
+        if (km) {
+          matchedPair = km;
+          break;
+        }
+      }
+    }
+    if (matchedPair) {
+      if (!departure) departure = matchedPair[1].replace(/^(?:出発地?|発|区間)[：:\s]+/g, '').trim();
+      if (!arrival) {
+        arrival = matchedPair[2]
+          .replace(/^(?:到着地?|着)[：:\s]+/g, '')
+          .replace(/\s*\d{1,2}:\d{2}.*$/, '')
+          .trim();
+      }
+    }
   }
 
   // Extract departure & arrival times

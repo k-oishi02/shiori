@@ -73,8 +73,8 @@ export function cleanHttpsUrl(value: unknown, allowAppScheme = false): string {
   return '';
 }
 
-export function isValidHttpsUrl(value: string): boolean {
-  if (!value || value.length > 2000 || /[\x00-\x20\x7f\\]/.test(value)) return false;
+export function isValidHttpsUrl(value: string, maxLen = 2000): boolean {
+  if (!value || value.length > maxLen || /[\x00-\x20\x7f\\]/.test(value)) return false;
   try {
     const u = new URL(value);
     return u.protocol === 'https:' && !u.username && !u.password && (!u.port || u.port === '443');
@@ -367,7 +367,7 @@ export function shiftTimeRangeToStart(
 }
 
 export function isGoogleMapsUrl(value: string): boolean {
-  if (!isValidHttpsUrl(value)) return false;
+  if (!isValidHttpsUrl(value, 2048)) return false;
   try {
     const u = new URL(value);
     const host = u.hostname.toLowerCase();
@@ -399,14 +399,14 @@ function sanitizeMapQuery(value: unknown): string {
 }
 
 function resolveMapFields(source: Record<string, unknown>): { mapQuery?: string; mapUrl?: string } {
-  const rawQuery = str(source.mapQuery || source.mapLabel || '', 300);
-  const rawMapUrl = str(source.mapUrl || source.map || '', 2000);
+  const rawQueryFull = str(source.mapQuery || source.mapLabel || '', 2048);
+  const rawMapUrl = str(source.mapUrl || source.map || '', 2048);
   const mapUrl = isGoogleMapsUrl(rawMapUrl)
     ? rawMapUrl
-    : isGoogleMapsUrl(rawQuery)
-      ? rawQuery
+    : isGoogleMapsUrl(rawQueryFull)
+      ? rawQueryFull
       : '';
-  const mapQuery = sanitizeMapQuery(rawQuery);
+  const mapQuery = sanitizeMapQuery(rawQueryFull);
   return {
     ...(mapQuery ? { mapQuery } : {}),
     ...(mapUrl ? { mapUrl } : {}),
@@ -732,8 +732,20 @@ export function blankPlanning(): Planning {
 
 export function cleanPlanning(raw: unknown): Planning {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? (deepClone(raw) as Record<string, unknown>) : {};
+  const seenIds = new Set<string>();
   const candidates = Array.isArray(source.candidates)
-    ? source.candidates.map(cleanCandidate).filter((c): c is Candidate => c !== null)
+    ? source.candidates
+        .map(cleanCandidate)
+        .filter((c): c is Candidate => c !== null)
+        .map((c) => {
+          if (!seenIds.has(c.id)) {
+            seenIds.add(c.id);
+            return c;
+          }
+          const nextId = `cand-${crypto.randomUUID()}`;
+          seenIds.add(nextId);
+          return { ...c, id: nextId };
+        })
     : [];
   return {
     schemaVersion: PLANNING_SCHEMA_VERSION,
@@ -802,7 +814,14 @@ export function validateTripDraft(trip: Trip, planning: Planning): string[] {
       }
     });
   }
+  const seenCandidateIds = new Set<string>();
   (planning.candidates || []).forEach((cand, ci) => {
+    if (cand.id) {
+      if (seenCandidateIds.has(cand.id)) {
+        errors.push(`候補#${ci + 1}: 候補ID「${cand.id}」が重複しています。`);
+      }
+      seenCandidateIds.add(cand.id);
+    }
     for (const k of ['official', 'tabelog', 'jalan', 'asoview'] as const) {
       const val = cand[k];
       if (val && !isValidHttpsUrl(val)) {
@@ -824,6 +843,9 @@ export function validateTripDraft(trip: Trip, planning: Planning): string[] {
     }
     if (utf8Bytes(planningJson) > MAX_PLANNING_BYTES) {
       errors.push(`候補メモデータがサイズ上限（250KB）を超えています。`);
+    }
+    if (utf8Bytes(JSON.stringify({ payloadJson, planningJson })) > 900_000) {
+      errors.push('下書き全体のデータサイズが上限（900,000バイト）を超えています。');
     }
   } catch {
     errors.push('下書きデータをJSONへ変換できません。');

@@ -191,7 +191,7 @@ htmlIds.forEach(id => {
   // Check if ID appears in any module (as string literal, getElementById, querySelector, etc.)
   // We check for exact token / substring occurrences
   const escapedId = id.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-  const searchRegex = new RegExp(`['"\`#]${escapedId}['"\`]|\b${escapedId}\b`);
+  const searchRegex = new RegExp(`['"\`#]${escapedId}['"\`]|\\b${escapedId}\\b`);
   if (searchRegex.test(combinedModules)) {
     referencedIds.add(id);
   } else {
@@ -212,7 +212,7 @@ const origAdmin = execSync('git show HEAD:src/admin.js', { encoding: 'utf8', max
 const origReferencedIds = new Set();
 htmlIds.forEach(id => {
   const escapedId = id.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-  const searchRegex = new RegExp(`['"\`#]${escapedId}['"\`]|\b${escapedId}\b`);
+  const searchRegex = new RegExp(`['"\`#]${escapedId}['"\`]|\\b${escapedId}\\b`);
   if (searchRegex.test(origAdmin)) {
     origReferencedIds.add(id);
   }

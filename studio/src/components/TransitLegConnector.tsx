@@ -1018,6 +1018,7 @@ export function TransitLegConnector({
   useEffect(() => {
     if (!editing) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault();
         setEditing(false);
@@ -1101,6 +1102,7 @@ export function TransitLegConnector({
     aiSearchSeqRef.current += 1;
     setEditing(false);
     setAiSearching(false);
+    setCandidates([]);
     setAiCandidates([]);
     setAiError(null);
     setPreviewedCandId(null);

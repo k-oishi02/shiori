@@ -72,8 +72,9 @@ export function readTripBasics(store) {
   if (!trip) return;
   trip.tripId = $('trip-id').value.trim(); trip.title = $('trip-title').value.trim(); trip.subtitle = $('trip-subtitle').value.trim(); trip.catchphrase = $('trip-catchphrase').value.trim();
   trip.startDate = $('trip-start-date').value; trip.endDate = $('trip-end-date').value; trip.archived = $('trip-archived').checked;
-  const atm = $('trip-theme-atmosphere')?.value || trip.theme?.atmosphere || ''; trip.theme = { mode: $('trip-theme-mode').value, accent: $('trip-theme-accent').value, ...(atm ? { atmosphere: atm } : {}) };
-  trip.features = { nowMode: $('feature-now').checked, expenses: $('feature-expenses').checked, notifications: $('feature-notifications').checked };
+  const atmEl = $('trip-theme-atmosphere'); const atm = atmEl ? atmEl.value : (trip.theme?.atmosphere || '');
+  trip.theme = { ...(trip.theme || {}), mode: $('trip-theme-mode').value, accent: $('trip-theme-accent').value }; if (atm) trip.theme.atmosphere = atm; else delete trip.theme.atmosphere;
+  trip.features = { ...(trip.features || {}), nowMode: $('feature-now').checked, expenses: $('feature-expenses').checked, notifications: $('feature-notifications').checked };
   if (store.getState().activeDayKey) trip.dayLabels[store.getState().activeDayKey] = $('editor-day-label').value.trim();
 }
 
@@ -179,7 +180,7 @@ export function cardFieldMap() {
     ...(travelRaw === '' ? { travelMinutesFromPrevious: undefined } : { travelMinutesFromPrevious: Number(travelRaw) }),
     notifyBeforeMinutes: $('card-notify').value.split(',').filter(v => v.trim() !== '').map(v => Number(v.trim())),
     constraints: { opensAt: $('card-opens-at').value, closesAt: $('card-closes-at').value, reservationAt: $('card-reservation-at').value, lastEntryAt: $('card-last-entry-at').value, departureBy: $('card-departure-by').value, ...(bufferRaw === '' ? {} : { arrivalBufferMinutes: Number(bufferRaw) }) },
-    reservation: { number: $('card-reservation-number').value.trim(), name: $('card-reservation-name').value.trim(), phone: $('card-reservation-phone').value.trim(), deadline: $('card-reservation-deadline').value.trim(), url: $('card-reservation-url').value.trim(), note: $('card-reservation-note').value.trim() }
+    reservation: { ...($('card-reservation-status')?.value ? { status: $('card-reservation-status').value } : {}), number: $('card-reservation-number').value.trim(), name: $('card-reservation-name').value.trim(), phone: $('card-reservation-phone').value.trim(), deadline: $('card-reservation-deadline').value.trim(), url: $('card-reservation-url').value.trim(), note: $('card-reservation-note').value.trim() }
   };
 }
 
@@ -194,7 +195,7 @@ export function openCardDialog(store, index = -1) {
   if ($('card-smart-import')) $('card-smart-import').open = false;
   ['time', 'badge', 'title', 'desc', 'mapQuery', 'mapUrl', 'routeHint', 'waypoints', 'official', 'officialLabel', 'tabelog', 'jalan', 'asoview', 'image'].forEach(k => { const el = $(`card-${k.replace(/([A-Z])/g, '-$1').toLowerCase()}`); if (el) el.value = text(card[k]); });
   ['opensAt', 'closesAt', 'reservationAt', 'lastEntryAt', 'departureBy'].forEach(k => { $(`card-${k.replace(/([A-Z])/g, '-$1').toLowerCase()}`).value = card.constraints?.[k] || ''; });
-  ['number', 'name', 'phone', 'deadline', 'url', 'note'].forEach(k => { $(`card-reservation-${k}`).value = card.reservation?.[k] || ''; });
+  ['status', 'number', 'name', 'phone', 'deadline', 'url', 'note'].forEach(k => { if ($(`card-reservation-${k}`)) $(`card-reservation-${k}`).value = card.reservation?.[k] || ''; });
   $('card-links').value = formatCardLinks(card.links);
   $('card-time-locked').checked = card.timeLocked === true; $('card-expense').checked = card.expenseShortcut === true;
   $('card-travel-minutes').value = card.travelMinutesFromPrevious ?? ''; $('card-notify').value = (card.notifyBeforeMinutes || []).join(', ');
@@ -210,12 +211,12 @@ export function saveCard(store, event, callbacks = {}) {
   const index = Number($('card-index').value); const state = store.getState(); const dayKey = state.activeDayKey;
   const cards = state.activeTrip.days[dayKey] || []; const base = index >= 0 ? cards[index] : {};
   const mapped = cardFieldMap();
-  if (base.reservation?.status) mapped.reservation = { ...mapped.reservation, status: base.reservation.status };
+  if (!mapped.reservation.status && base.reservation?.status && !$('card-reservation-status')) mapped.reservation = { ...mapped.reservation, status: base.reservation.status };
   const raw = { ...base, ...mapped, cardId: base.cardId || `card-${crypto.randomUUID()}` };
   const mapErrors = [...validateTripInput({ tripId: state.activeTrip.tripId || 'draft-trip', title: state.activeTrip.title || '下書き', days: { [dayKey]: [raw] } }), ...validateMapFields(raw, { allowLegacy: false })];
   if (mapErrors.length) return showToast(mapErrors.join('\n'), true);
   const next = cleanCard(raw, dayKey, index >= 0 ? index : cards.length);
-  if (!next.title || !next.desc) return showToast('タイトルと説明を入力してください。', true);
+  if (!next.title) return showToast('タイトルを入力してください。', true);
   const beforeTime = base.time || ''; const afterTime = next.time || '';
   if (index >= 0 && base.timeLocked === true && beforeTime !== afterTime) {
     const msg = afterTime ? `「${base.title || 'この予定'}」は固定予定です。時刻を「${beforeTime || '未定'}」から「${afterTime}」へ変更しますか？` : `「${base.title || 'この予定'}」は固定予定です。設定時刻（${beforeTime}）を削除して未定にしますか？`;
@@ -324,7 +325,7 @@ export function showTripPreview(store) {
     phone.append(makeElement('div', 'v2-preview-day', trip.dayLabels[dayKey] || dayKey.toUpperCase()));
     cards.forEach(card => {
       const item = makeElement('article', 'v2-preview-card');
-      item.append(makeElement('time', '', card.time), makeElement('strong', '', `${card.badge} · ${card.title}`), makeElement('p', '', card.desc)); phone.append(item);
+      item.append(makeElement('time', '', card.time), makeElement('strong', '', card.badge ? `${card.badge} · ${card.title}` : card.title), makeElement('p', '', card.desc)); phone.append(item);
     });
   });
   $('preview-content').replaceChildren(phone);
