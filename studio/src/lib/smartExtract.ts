@@ -339,20 +339,49 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
   }
 
   // Extract departure & arrival places: prefer explicit non-time labels before arrow/prose heuristics
-  const isTimeOrDateOnly = (val: string) =>
-    /^(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*)?(?:[01]?\d|2[0-3])[:：時][0-5]\d(?:\s*分)?(?:\s*(?:発|着|出発|到着))?$/.test(val.trim());
+  const datePrefixSrc =
+    '(?:\\d{4}[/-]\\d{1,2}[/-]\\d{1,2}|\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{1,2}[/-]\\d{1,2}|\\d{1,2}月\\d{1,2}日)(?:\\s*[（(][日月火水木金土日][）)])?';
+  const clockSrc = '(?:[01]?\\d|2[0-3])[:：時][0-5]\\d(?:\\s*分)?';
+  const secondaryLabelRe = /\s+(?:出発地?|到着地?|出発空港|到着空港|乗車駅|降車駅|乗車地|降車地|発|着)[：:].*$/;
+  const dateOnlyRe = new RegExp(`^${datePrefixSrc}$`);
+  const labelOnlyRe = /^(?:出発地?|到着地?|出発空港|到着空港|乗車駅|降車駅|乗車地|降車地|発|着)[：:\s]*$/;
+  const timeOrDateOnlyRe = new RegExp(
+    `^(?:${datePrefixSrc}\\s*)?(?:${clockSrc}(?:\\s*(?:〜|~|-|–|—|→|➔)\\s*${clockSrc})?)?(?:\\s*(?:発|着|出発|到着))*$`,
+    'i'
+  );
+  const isTimeOrDateOnly = (val: string) => {
+    const trimmed = val.trim();
+    if (!trimmed || dateOnlyRe.test(trimmed) || labelOnlyRe.test(trimmed)) return true;
+    if (!/[\p{L}\p{N}]/u.test(trimmed)) return true;
+    const bare = trimmed
+      .replace(/[（(]?\s*(?:予定|JST|確定|仮)\s*[）)]?/gi, '')
+      .replace(/^[〜~\-–—→➔:：\s]+|[〜~\-–—→➔:：\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!bare || dateOnlyRe.test(bare) || labelOnlyRe.test(bare) || !/[\p{L}\p{N}]/u.test(bare)) return true;
+    return timeOrDateOnlyRe.test(bare);
+  };
   const stripEdgeClock = (val: string) =>
     val
-      .replace(/^(?:[01]?\d|2[0-3]):[0-5]\d\s*(?:発|着)?\s*/, '')
-      .replace(/\s+(?:[01]?\d|2[0-3]):[0-5]\d.*$/, '')
+      .replace(new RegExp(`^${datePrefixSrc}\\s+${clockSrc}\\s*(?:JST\\s*)?(?:発|着)?\\s*`, 'i'), '')
+      .replace(new RegExp(`^${clockSrc}\\s*(?:JST\\s*)?(?:発|着)?\\s*`, 'i'), '')
+      .replace(new RegExp(`\\s*[（(]\\s*${clockSrc}(?:\\s*(?:JST|発|着|予定))*\\s*[）)]\\s*$`, 'i'), '')
+      .replace(new RegExp(`\\s*(?:発|着)?\\s*${clockSrc}(?:\\s*(?:JST|発|着|予定|[（(]予定[）)]))*\\s*$`, 'i'), '')
+      .replace(new RegExp(`\\s+${datePrefixSrc}$`), '')
+      .replace(/[（(]\s*$/, '')
+      .replace(/^\s*[）)]/, '')
       .trim();
+  const cleanPlaceCandidate = (raw: string) => {
+    const bounded = raw.replace(secondaryLabelRe, '').trim();
+    if (!bounded || isTimeOrDateOnly(bounded)) return '';
+    const cleaned = stripEdgeClock(bounded);
+    return cleaned && !isTimeOrDateOnly(cleaned) ? cleaned : '';
+  };
   const matchPlaceLabel = (patterns: RegExp[]) => {
     for (const pattern of patterns) {
       for (const m of text.matchAll(pattern)) {
-        const candidate = m[1].trim();
-        if (!candidate || isTimeOrDateOnly(candidate)) continue;
-        const cleaned = stripEdgeClock(candidate);
-        if (cleaned && !isTimeOrDateOnly(cleaned)) return cleaned;
+        const cleaned = cleanPlaceCandidate(m[1]);
+        if (cleaned) return cleaned;
       }
     }
     return '';
@@ -369,8 +398,11 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
 
   if (!departure || !arrival) {
     const stripTimeRanges = (line: string) =>
-      line.replace(/(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)\s*(?:発)?\s*(?:→|➔|⇒|-->|ー>|〜|~|-|–|—|から)\s*(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/g, ' ');
-    const arrowRe = /([^\n→➔⇒>、,（(]{2,24})\s*(?:→|➔|⇒|-->|ー>)\s*([^\n→➔⇒>、,）)]{2,24})/;
+      line
+        .replace(new RegExp(`(?<!\\d)${clockSrc}(?!\\d)\\s*(?:発)?\\s*(?:→|➔|⇒|-->|ー>|〜|~|-|–|—|から)\\s*${clockSrc}(?!\\d)`, 'g'), ' ')
+        .replace(new RegExp(`[（(]\\s*${clockSrc}(?:\\s*(?:JST|発|着|予定))*\\s*[）)]`, 'gi'), '');
+    const arrowSegSrc = '(?:[^\\n→➔⇒>、,（()）]|[（(][^\\n→➔⇒>、,（()）]{1,12}[）)]){2,28}';
+    const arrowRe = new RegExp(`(${arrowSegSrc})\\s*(?:→|➔|⇒|-->|ー>)\\s*(${arrowSegSrc})`);
     const karaRe = /^([^※\n、,。]{2,20})\s*から\s*([^※\n、,。]{2,20})$/;
     let matchedPair: RegExpMatchArray | null = null;
     for (const rawLine of text.split('\n')) {
@@ -391,10 +423,15 @@ export function parseTransitPasteText(rawText: string): Partial<CardTransit> {
     }
     if (matchedPair) {
       if (!departure) {
-        departure = stripEdgeClock(matchedPair[1].replace(/^(?:出発地?|発|区間)[：:\s]+/g, '').trim());
+        departure = cleanPlaceCandidate(
+          matchedPair[1]
+            .replace(/^(?:出発地?|発|区間)[：:\s]+/g, '')
+            .replace(/^(?:[A-Z]{2,3}\s*\d{1,4}|(?:のぞみ|ひかり|こだま|はやぶさ|こまち|かがやき|はくたか|つばさ|やまびこ|みずほ|さくら|つばめ|かもめ)\s*\d{1,3}号)\s+/, '')
+            .trim()
+        );
       }
       if (!arrival) {
-        arrival = stripEdgeClock(matchedPair[2].replace(/^(?:到着地?|着)[：:\s]+/g, '').trim());
+        arrival = cleanPlaceCandidate(matchedPair[2].replace(/^(?:到着地?|着)[：:\s]+/g, '').trim());
       }
     }
   }

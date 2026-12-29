@@ -223,6 +223,7 @@ export function StudioWorkspace({
   const poiBusyRef = useRef(false);
   const [poiAdding, setPoiAdding] = useState(false);
   const adoptedSuggestionKeysRef = useRef<Set<string>>(new Set());
+  const adoptedSuggestionTargetsRef = useRef<Map<string, { cardId?: string; roomId: string; suggestionId: string }>>(new Map());
   const localPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLocalRecordRef = useRef<TripRecord | null>(null);
   const [undoCount, setUndoCount] = useState(0);
@@ -579,6 +580,7 @@ export function StudioWorkspace({
         targetDayKey
       );
       if (pt) setGeoByCardId((prev) => ({ ...prev, [card.cardId]: pt }));
+      adoptedSuggestionTargetsRef.current.set(sugKey, { cardId: card.cardId, roomId: s.roomId, suggestionId: s.id });
       commitChange({
         ...latestTrip,
         days: { ...latestTrip.days, [targetDayKey]: [...latestCards, card] },
@@ -595,6 +597,7 @@ export function StudioWorkspace({
         (c) => c.sourceSuggestion?.roomId === s.roomId && c.sourceSuggestion?.suggestionId === s.id
       );
       adoptedSuggestionKeysRef.current.add(sugKey);
+      adoptedSuggestionTargetsRef.current.set(sugKey, { roomId: s.roomId, suggestionId: s.id });
       if (alreadyAdopted) {
         onNotify(`提案「${s.title}」はすでに候補メモへ採用済みです。`, 'info');
       } else {
@@ -729,6 +732,15 @@ export function StudioWorkspace({
     editSeqRef.current += 1;
     setTrip(last.trip);
     setPlanning(last.planning);
+    for (const [sugKey, target] of Array.from(adoptedSuggestionTargetsRef.current.entries())) {
+      const stillPresent = target.cardId
+        ? Object.values(last.trip.days).some((list) => list.some((c) => c.cardId === target.cardId))
+        : last.planning.candidates.some(
+            (c) => c.sourceSuggestion?.roomId === target.roomId && c.sourceSuggestion?.suggestionId === target.suggestionId
+          );
+      if (!stillPresent) adoptedSuggestionKeysRef.current.delete(sugKey);
+      else adoptedSuggestionKeysRef.current.add(sugKey);
+    }
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
     setDirty(session.mode !== 'local');
@@ -761,6 +773,15 @@ export function StudioWorkspace({
     editSeqRef.current += 1;
     setTrip(last.trip);
     setPlanning(last.planning);
+    for (const [sugKey, target] of Array.from(adoptedSuggestionTargetsRef.current.entries())) {
+      const stillPresent = target.cardId
+        ? Object.values(last.trip.days).some((list) => list.some((c) => c.cardId === target.cardId))
+        : last.planning.candidates.some(
+            (c) => c.sourceSuggestion?.roomId === target.roomId && c.sourceSuggestion?.suggestionId === target.suggestionId
+          );
+      if (!stillPresent) adoptedSuggestionKeysRef.current.delete(sugKey);
+      else adoptedSuggestionKeysRef.current.add(sugKey);
+    }
     setUndoCount(undoStackRef.current.length);
     setRedoCount(redoStackRef.current.length);
     setDirty(session.mode !== 'local');
@@ -1148,7 +1169,7 @@ export function StudioWorkspace({
         </button>
         <button
           type="button"
-          onMouseDown={(e) => e.stopPropagation()}
+          data-mobile-search-toggle=""
           onClick={() => setMobileSearchOpen((v) => !v)}
           className={`glass-pill flex h-11 w-11 items-center justify-center rounded-full text-slate-700 transition hover:bg-white ${
             selectedCard ? 'xl:hidden md:ml-[356px] lg:ml-[388px]' : 'lg:hidden md:ml-[356px]'

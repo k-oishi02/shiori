@@ -128,6 +128,7 @@ export function SharePopover({
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupEmails, setNewGroupEmails] = useState('');
   const [savingGroup, setSavingGroup] = useState(false);
+  const [directoryLoaded, setDirectoryLoaded] = useState(session.mode !== 'cloud');
 
   // Tab 2: Guest Invite Links (passcode-protected)
   const [guestLabel, setGuestLabel] = useState('');
@@ -221,29 +222,42 @@ export function SharePopover({
       }
     };
     const seq = ++fetchSeqRef.current;
+    let cancelled = false;
     if (open) {
       document.addEventListener('mousedown', onOutside);
       document.addEventListener('keydown', onKey);
       if (session.mode === 'cloud') {
+        setDirectoryLoaded(false);
         void (async () => {
-          const [loadedGroups, loadedContacts] = await Promise.all([
-            loadMemberGroups(),
-            loadGoogleContacts(),
-          ]);
-          if (fetchSeqRef.current !== seq) return;
-          setGroups(loadedGroups);
-          setContacts(loadedContacts);
-          const discovered = await loadDiscoveredGoogleContacts(
-            distributionsRef.current,
-            loadedGroups,
-            session.email
-          );
-          if (fetchSeqRef.current !== seq) return;
-          setDiscoveredContacts(discovered);
+          try {
+            const [loadedGroups, loadedContacts] = await Promise.all([
+              loadMemberGroups(),
+              loadGoogleContacts(),
+            ]);
+            if (fetchSeqRef.current === seq) {
+              setGroups(loadedGroups);
+              setContacts(loadedContacts);
+              setDirectoryLoaded(true);
+            }
+            if (cancelled) return;
+            const discovered = await loadDiscoveredGoogleContacts(
+              distributionsRef.current,
+              loadedGroups,
+              session.email
+            );
+            if (cancelled) return;
+            setDiscoveredContacts(discovered);
+          } catch (err) {
+            if (!cancelled) {
+              console.error(err);
+              onNotify(`連絡先情報の取得に失敗しました: ${(err as Error).message}`, 'error');
+            }
+          }
         })();
       }
     }
     return () => {
+      cancelled = true;
       fetchSeqRef.current += 1;
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onKey);
@@ -335,7 +349,7 @@ export function SharePopover({
 
   const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingContact) return;
+    if (savingContact || (session.mode === 'cloud' && !directoryLoaded)) return;
     const email = normalizeEmail(newContactEmail);
     const nickname = newContactName.trim().slice(0, 40);
     if (!isValidEmail(email)) {
@@ -362,7 +376,7 @@ export function SharePopover({
   };
 
   const handleDeleteContact = async (email: string) => {
-    if (savingContact) return;
+    if (savingContact || (session.mode === 'cloud' && !directoryLoaded)) return;
     const clean = normalizeEmail(email);
     const next = contacts.filter((c) => normalizeEmail(c.email) !== clean);
     setSavingContact(true);
@@ -394,7 +408,7 @@ export function SharePopover({
 
   const handleSaveGroup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingGroup) return;
+    if (savingGroup || (session.mode === 'cloud' && !directoryLoaded)) return;
     const emails = parseEmailList(newGroupEmails);
     if (!newGroupName.trim() || !emails.length) {
       onNotify('グループ名と有効なメールアドレスを入力してください。', 'info');
@@ -429,7 +443,7 @@ export function SharePopover({
   };
 
   const handleDeleteGroup = async (id: string) => {
-    if (savingGroup) return;
+    if (savingGroup || (session.mode === 'cloud' && !directoryLoaded)) return;
     const next = groups.filter((g) => g.id !== id);
     setSavingGroup(true);
     try {
@@ -770,10 +784,10 @@ export function SharePopover({
                           />
                           <button
                             type="submit"
-                            disabled={savingContact || !newContactEmail.trim()}
+                            disabled={savingContact || (session.mode === 'cloud' && !directoryLoaded) || !newContactEmail.trim()}
                             className="w-full rounded-lg bg-[#6e7be2] py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
                           >
-                            {savingContact ? '保存中…' : '連絡先に追加'}
+                            {savingContact ? '保存中…' : !directoryLoaded && session.mode === 'cloud' ? '読込中…' : '連絡先に追加'}
                           </button>
                         </form>
                       )}
@@ -806,7 +820,7 @@ export function SharePopover({
                                 {isSaved && (
                                   <button
                                     type="button"
-                                    disabled={savingContact}
+                                    disabled={savingContact || (session.mode === 'cloud' && !directoryLoaded)}
                                     onClick={() => void handleDeleteContact(c.email)}
                                     className={`ml-0.5 rounded-full p-0.5 transition disabled:opacity-40 ${
                                       selected
@@ -918,8 +932,9 @@ export function SharePopover({
                               </button>
                               <button
                                 type="button"
+                                disabled={savingGroup || (session.mode === 'cloud' && !directoryLoaded)}
                                 onClick={() => void handleDeleteGroup(grp.id)}
-                                className="rounded-full p-0.5 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
+                                className="rounded-full p-0.5 text-slate-400 hover:bg-rose-100 hover:text-rose-600 disabled:opacity-40"
                                 aria-label="グループ削除"
                               >
                                 <Trash2 className="h-2.5 w-2.5" />
@@ -950,10 +965,10 @@ export function SharePopover({
                           />
                           <button
                             type="submit"
-                            disabled={savingGroup}
+                            disabled={savingGroup || (session.mode === 'cloud' && !directoryLoaded)}
                             className="w-full rounded-lg bg-[#6e7be2] py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
                           >
-                            {savingGroup ? '保存中…' : 'グループを保存'}
+                            {savingGroup ? '保存中…' : !directoryLoaded && session.mode === 'cloud' ? '読込中…' : 'グループを保存'}
                           </button>
                         </form>
                       )}

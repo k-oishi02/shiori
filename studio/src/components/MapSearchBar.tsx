@@ -83,6 +83,7 @@ export function MapSearchBar({
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest?.('[data-mobile-search-toggle]')) return;
       if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
         setOpen(false);
         onCloseMobile?.();

@@ -1148,22 +1148,36 @@ export function GoogleMapCanvas({
     if (offsetX !== 0) map.panBy(offsetX, 0);
   }, [selectedCardId, ready]);
 
-  // Escape dismissal for local modals & popovers
+  // Capture-phase Escape ONLY for the modal API key dialog
   useEffect(() => {
-    if (!keyModalOpen && !poiDetail && !selectedSuggestion) return;
+    if (!keyModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (keyModalOpen) setKeyModalOpen(false);
-        else if (poiDetail) setPoiDetail(null);
-        else if (selectedSuggestion) setSelectedSuggestion(null);
+        setKeyModalOpen(false);
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [keyModalOpen, poiDetail, selectedSuggestion]);
+  }, [keyModalOpen]);
+
+  // Bubble-phase Escape for non-modal map preview pills (after popovers & transit editors)
+  useEffect(() => {
+    if (!poiDetail && !selectedSuggestion) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('[data-studio-modal]') || document.querySelector('[data-transit-editor]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (poiDetail) setPoiDetail(null);
+      else if (selectedSuggestion) setSelectedSuggestion(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [poiDetail, selectedSuggestion]);
 
   const handleSaveKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1327,209 +1341,200 @@ export function GoogleMapCanvas({
         </div>
       )}
 
-      {/* Native Google Maps POI Click Preview Pill */}
-      {(poiLoading || poiDetail) && (
+      {/* Unified Map Status & Preview Overlay Stack (zero mutual occlusion or drawer overlap) */}
+      {(poiLoading || poiDetail || selectedSuggestion || (routeError && travelMode !== 'STRAIGHT') || (addMode && ready) || (ready && previewRoute)) && (
         <div
-          className={`fixed top-[72px] left-4 right-4 z-[45] mx-auto max-w-[480px] animate-popover-in ${
+          className={`pointer-events-none fixed top-[72px] left-4 right-4 z-[25] mx-auto max-w-[480px] flex-col items-center gap-2 ${
             rightDrawerOpen
-              ? 'xl:z-30 xl:left-[404px] xl:right-[420px]'
-              : 'md:z-30 md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'
+              ? mobileView === 'list'
+                ? 'hidden xl:flex'
+                : 'flex md:hidden xl:flex'
+              : mobileView === 'list'
+                ? 'hidden md:flex'
+                : 'flex'
+          } ${
+            rightDrawerOpen
+              ? 'xl:left-[404px] xl:right-[420px]'
+              : 'md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'
           }`}
         >
-          <div className="glass-panel-strong flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-4 py-2.5 text-slate-900">
-            {poiLoading ? (
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-                <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
-                スポット情報を取得中…
+          {/* Native Google Maps POI Click Preview Pill */}
+          {(poiLoading || poiDetail) && (
+            <div className="pointer-events-auto w-full animate-popover-in">
+              <div className="glass-panel-strong flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-4 py-2.5 text-slate-900">
+                {poiLoading ? (
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                    <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
+                    スポット情報を取得中…
+                  </div>
+                ) : poiDetail ? (
+                  <>
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+                        <MapPin className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-slate-900">{poiDetail.name}</div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                          {poiDetail.distanceKm != null && (
+                            <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 font-bold text-rose-600 tabular-time">
+                              {formatDistanceLabel(poiDetail.distanceKm)}
+                            </span>
+                          )}
+                          <span className="truncate">{poiDetail.address}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={poiAdding}
+                        onClick={() => {
+                          if (poiAdding) return;
+                          onAddPoiSpot(poiDetail);
+                          setPoiDetail(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl bg-[#6e7be2] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        日程へ
+                      </button>
+                      <button
+                        type="button"
+                        disabled={poiAdding}
+                        onClick={() => {
+                          if (poiAdding) return;
+                          onAddPoiCandidate(poiDetail);
+                          setPoiDetail(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                      >
+                        <BookmarkPlus className="h-3.5 w-3.5" />
+                        候補
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPoiDetail(null)}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        aria-label="閉じる"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </>
+                ) : null}
               </div>
-            ) : poiDetail ? (
-              <>
+            </div>
+          )}
+
+          {/* Participant Suggestion Pin Preview Pill */}
+          {selectedSuggestion && (
+            <div className="pointer-events-auto w-full animate-popover-in">
+              <div className="glass-panel-strong flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-200 px-4 py-2.5 text-slate-900">
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
-                    <MapPin className="h-4 w-4" />
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                    <Lightbulb className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-bold text-slate-900">{poiDetail.name}</div>
-                    <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                      {poiDetail.distanceKm != null && (
-                        <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 font-bold text-rose-600 tabular-time">
-                          {formatDistanceLabel(poiDetail.distanceKm)}
-                        </span>
-                      )}
-                      <span className="truncate">{poiDetail.address}</span>
+                    <div className="truncate text-xs font-bold text-slate-800">{selectedSuggestion.title}</div>
+                    <div className="flex items-center gap-1.5 text-[10px] text-amber-800">
+                      <span>{selectedSuggestion.creatorName}</span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
+                        {selectedSuggestion.likesCount}
+                      </span>
                     </div>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={poiAdding}
                     onClick={() => {
-                      if (poiAdding) return;
-                      onAddPoiSpot(poiDetail);
-                      setPoiDetail(null);
+                      onAdoptSuggestion(selectedSuggestion, 'day');
+                      setSelectedSuggestion(null);
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#6e7be2] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8] disabled:opacity-50"
+                    className="rounded-xl bg-[#6e7be2] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    日程へ
+                    日程へ採用
                   </button>
                   <button
                     type="button"
-                    disabled={poiAdding}
                     onClick={() => {
-                      if (poiAdding) return;
-                      onAddPoiCandidate(poiDetail);
-                      setPoiDetail(null);
+                      onAdoptSuggestion(selectedSuggestion, 'candidate');
+                      setSelectedSuggestion(null);
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                    className="rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100"
                   >
-                    <BookmarkPlus className="h-3.5 w-3.5" />
-                    候補
+                    候補へ
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPoiDetail(null)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    onClick={() => {
+                      onDeclineSuggestion(selectedSuggestion);
+                      setSelectedSuggestion(null);
+                    }}
+                    className="rounded-xl bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-200"
+                  >
+                    見送り
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSuggestion(null)}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
                     aria-label="閉じる"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
-              </>
-            ) : null}
-          </div>
-        </div>
-      )}
-
-      {/* Participant Suggestion Pin Preview Pill */}
-      {selectedSuggestion && (
-        <div
-          className={`fixed top-[72px] left-4 right-4 z-[45] mx-auto max-w-[480px] animate-popover-in ${
-            rightDrawerOpen
-              ? 'xl:z-30 xl:left-[404px] xl:right-[420px]'
-              : 'md:z-30 md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'
-          }`}
-        >
-          <div className="glass-panel-strong flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-200 px-4 py-2.5 text-slate-900">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                <Lightbulb className="h-4 w-4" />
               </div>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-bold text-slate-800">{selectedSuggestion.title}</div>
-                <div className="flex items-center gap-1.5 text-[10px] text-amber-800">
-                  <span>{selectedSuggestion.creatorName}</span>
-                  <span className="inline-flex items-center gap-0.5">
-                    <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
-                    {selectedSuggestion.likesCount}
+            </div>
+          )}
+
+          {/* Routes API error banner */}
+          {routeError && travelMode !== 'STRAIGHT' && (
+            <div className="pointer-events-auto w-full max-w-[460px] animate-popover-in">
+              <div className="glass-panel-strong flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/95 px-4 py-2.5 text-[11px] leading-relaxed font-medium text-amber-950 shadow-lg">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <span className="flex-1 break-words">{routeError}</span>
+                <button
+                  type="button"
+                  onClick={onDismissRouteError}
+                  className="shrink-0 rounded-lg p-1 text-amber-700 transition hover:bg-amber-100 hover:text-amber-950"
+                  aria-label="ルートエラーを閉じる"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Add-mode banner */}
+          {addMode && ready && (
+            <div className="pointer-events-none flex w-full max-w-[460px] justify-center">
+              <div className="glass-panel-strong flex items-center gap-2 rounded-full bg-[#6e7be2]/95 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/30">
+                <MapPinPlus className="h-4 w-4 shrink-0 text-sky-300" />
+                <span className="truncate">地図上の場所をクリックしてスポット追加</span>
+              </div>
+            </div>
+          )}
+
+          {/* Floating Route Preview Badge */}
+          {ready && previewRoute && (
+            <div className="pointer-events-none flex w-full max-w-[460px] justify-center animate-popover-in">
+              <div className="glass-panel-strong flex max-w-full items-center gap-2 rounded-full border border-white/90 px-3.5 py-2 text-[11px] font-bold text-slate-800 shadow-lg">
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white"
+                  style={{ backgroundColor: previewRoute.color }}
+                />
+                <span className="truncate">プレビュー中: {previewRoute.label}</span>
+                {previewRoute.meta && (
+                  <span className="tabular-time shrink-0 text-[10px] font-semibold text-slate-500">
+                    {previewRoute.meta}
                   </span>
-                </div>
+                )}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onAdoptSuggestion(selectedSuggestion, 'day');
-                  setSelectedSuggestion(null);
-                }}
-                className="rounded-xl bg-[#6e7be2] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#5c6ad8]"
-              >
-                日程へ採用
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onAdoptSuggestion(selectedSuggestion, 'candidate');
-                  setSelectedSuggestion(null);
-                }}
-                className="rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100"
-              >
-                候補へ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDeclineSuggestion(selectedSuggestion);
-                  setSelectedSuggestion(null);
-                }}
-                className="rounded-xl bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-200"
-              >
-                見送り
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedSuggestion(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-                aria-label="閉じる"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Routes API error banner */}
-      {routeError && travelMode !== 'STRAIGHT' && (
-        <div
-          className={`pointer-events-auto fixed top-[72px] left-4 right-4 z-[45] mx-auto max-w-[460px] animate-popover-in ${
-            mobileView === 'list' ? 'hidden md:block' : 'block'
-          } ${
-            rightDrawerOpen
-              ? 'xl:z-30 xl:left-[404px] xl:right-[420px]'
-              : 'md:z-30 md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'
-          }`}
-        >
-          <div className="glass-panel-strong flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/95 px-4 py-2.5 text-[11px] leading-relaxed font-medium text-amber-950 shadow-lg">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <span className="flex-1 break-words">{routeError}</span>
-            <button
-              type="button"
-              onClick={onDismissRouteError}
-              className="shrink-0 rounded-lg p-1 text-amber-700 transition hover:bg-amber-100 hover:text-amber-950"
-              aria-label="ルートエラーを閉じる"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Add-mode banner */}
-      {addMode && ready && (
-        <div
-          className={`pointer-events-none fixed top-[72px] left-4 right-4 z-30 mx-auto flex max-w-[460px] justify-center ${
-            mobileView === 'list' ? 'hidden md:flex' : 'flex'
-          } ${rightDrawerOpen ? 'xl:left-[404px] xl:right-[420px]' : 'md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'}`}
-        >
-          <div className="glass-panel-strong flex items-center gap-2 rounded-full bg-[#6e7be2]/95 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/30">
-            <MapPinPlus className="h-4 w-4 shrink-0 text-sky-300" />
-            <span className="truncate">地図上の場所をクリックしてスポット追加</span>
-          </div>
-        </div>
-      )}
-
-      {/* Floating Route Preview Badge */}
-      {ready && previewRoute && (
-        <div
-          className={`pointer-events-none fixed top-[72px] left-4 right-4 z-[35] mx-auto flex max-w-[460px] justify-center animate-popover-in ${
-            mobileView === 'list' ? 'hidden md:flex' : 'flex'
-          } ${rightDrawerOpen ? 'xl:left-[404px] xl:right-[420px]' : 'md:left-[372px] md:right-4 lg:left-[404px] lg:right-4'}`}
-        >
-          <div className="glass-panel-strong flex max-w-full items-center gap-2 rounded-full border border-white/90 px-3.5 py-2 text-[11px] font-bold text-slate-800 shadow-lg">
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white"
-              style={{ backgroundColor: previewRoute.color }}
-            />
-            <span className="truncate">プレビュー中: {previewRoute.label}</span>
-            {previewRoute.meta && (
-              <span className="tabular-time shrink-0 text-[10px] font-semibold text-slate-500">
-                {previewRoute.meta}
-              </span>
-            )}
-          </div>
+          )}
         </div>
       )}
 
